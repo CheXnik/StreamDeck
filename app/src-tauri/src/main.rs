@@ -28,7 +28,7 @@ use std::thread;
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 struct App {
@@ -296,7 +296,7 @@ fn main() {
         .run(|app, event| {
             // macOS: щелчок по иконке в Dock, когда окно спрятано
             #[cfg(target_os = "macos")]
-            if let RunEvent::Reopen { .. } = event {
+            if let tauri::RunEvent::Reopen { .. } = event {
                 show_window(app);
             }
             #[cfg(not(target_os = "macos"))]

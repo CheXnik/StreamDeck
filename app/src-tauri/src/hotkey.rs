@@ -1,9 +1,9 @@
 // ================================================ // СОЧЕТАНИЯ КЛАВИШ
 // Разбор строки вида "cmd+shift+4" в модификаторы и клавишу. Чистая логика без enigo - проверяется тестами.
 //
-// Буквы, цифры и знаки на macOS нажимаются по физическому коду клавиши, а не по символу: так "cmd+c"
-// работает и при русской раскладке (символа 'c' в ней нет, и нажатие по символу просто не находит клавишу).
-// По той же причине можно писать и русскими буквами: "cmd+с" - это та же клавиша C.
+// Буквы, цифры и знаки нажимаются по коду клавиши, а не по символу (macOS - физический код, Windows - виртуальный):
+// так "cmd+c" работает и при русской раскладке (символа 'c' в ней нет, и нажатие по символу просто не находит клавишу).
+// По той же причине можно писать и русскими или украинскими буквами: "cmd+с" - это та же клавиша C.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mod {
@@ -42,9 +42,9 @@ pub struct Combo {
 /// Клавиши-символы, которые можно указывать одной буквой
 pub const CHARS: &str = "abcdefghijklmnopqrstuvwxyz0123456789-=[]\\;',./`";
 
-// Русская раскладка -> те же физические клавиши в латинской
-const RU: &str = "йцукенгшщзхъфывапролджэячсмитьбюё";
-const EN: &str = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`";
+// Русская раскладка (и украинские і, ї, є на месте ы, ъ, э) -> те же физические клавиши в латинской
+const RU: &str = "йцукенгшщзхъфывапролджэячсмитьбюёіїє";
+const EN: &str = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`s]'";
 
 pub fn parse(s: &str) -> Result<Combo, String> {
     let s = s.trim();
@@ -118,6 +118,7 @@ fn key_name(p: &str) -> Option<KeyName> {
 }
 
 /// Физический код клавиши на macOS (kVK_* из Carbon). Не зависит от раскладки
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // на других ОС - только в тестах
 pub fn mac_keycode(k: KeyName) -> Option<u16> {
     use KeyName::*;
     Some(match k {
@@ -150,6 +151,28 @@ pub fn mac_keycode(k: KeyName) -> Option<u16> {
         Right => 0x7C,
         Down => 0x7D,
         Up => 0x7E,
+    })
+}
+
+/// Виртуальный код клавиши-символа на Windows (VK_*). У букв, цифр и знаков он один и тот же в латинской,
+/// русской и украинской раскладках (клавиша С/C - всегда VK_C), поэтому Ctrl+C срабатывает при любой из них
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))] // на других ОС - только в тестах
+pub fn win_vk(c: char) -> Option<u16> {
+    Some(match c {
+        'a'..='z' => c.to_ascii_uppercase() as u16, // VK_A..VK_Z - это коды 'A'..'Z'
+        '0'..='9' => c as u16,                       // VK_0..VK_9 - это коды '0'..'9'
+        ';' => 0xBA,  // VK_OEM_1
+        '=' => 0xBB,  // VK_OEM_PLUS
+        ',' => 0xBC,  // VK_OEM_COMMA
+        '-' => 0xBD,  // VK_OEM_MINUS
+        '.' => 0xBE,  // VK_OEM_PERIOD
+        '/' => 0xBF,  // VK_OEM_2
+        '`' => 0xC0,  // VK_OEM_3
+        '[' => 0xDB,  // VK_OEM_4
+        '\\' => 0xDC, // VK_OEM_5
+        ']' => 0xDD,  // VK_OEM_6
+        '\'' => 0xDE, // VK_OEM_7
+        _ => return None,
     })
 }
 
@@ -189,6 +212,8 @@ mod tests {
         assert_eq!(parse("cmd+с").unwrap().key, Some(Char('c'))); // кириллическая «с»
         assert_eq!(parse("cmd+я").unwrap().key, Some(Char('z')));
         assert_eq!(parse("ж").unwrap().key, Some(Char(';')));
+        assert_eq!(parse("ctrl+і").unwrap().key, Some(Char('s'))); // украинская «і»
+        assert_eq!(parse("ї").unwrap().key, Some(Char(']')));
     }
 
     // все «Готовые сочетания» из окна (SYS_KEYS в ui/index.html)
@@ -222,5 +247,15 @@ mod tests {
         }
         assert_eq!(mac_keycode(Char('c')), Some(0x08));
         assert_eq!(mac_keycode(F(13)), Some(0x69));
+    }
+
+    #[test]
+    fn every_char_has_win_vk() {
+        for c in CHARS.chars() {
+            assert!(win_vk(c).is_some(), "нет кода для {c}");
+        }
+        assert_eq!(win_vk('c'), Some(0x43)); // VK_C
+        assert_eq!(win_vk('7'), Some(0x37)); // VK_7
+        assert_eq!(win_vk(';'), Some(0xBA)); // VK_OEM_1 - там «ж»
     }
 }

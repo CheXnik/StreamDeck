@@ -311,6 +311,11 @@ fn key_of(k: KeyName) -> Result<Key, String> {
 fn key_of(k: KeyName) -> Result<Key, String> {
     use KeyName::*;
     Ok(match k {
+        // Windows: по виртуальному коду клавиши (см. hotkey.rs). По символу enigo ищет 'c' в текущей раскладке,
+        // в русской его нет - и вместо Ctrl+C он печатал «c» текстом
+        #[cfg(target_os = "windows")]
+        Char(c) => Key::Other(hotkey::win_vk(c).ok_or_else(|| format!("нет кода для клавиши «{c}»"))?.into()),
+        #[cfg(not(target_os = "windows"))]
         Char(c) => Key::Unicode(c),
         F(n) => [
             Key::F1, Key::F2, Key::F3, Key::F4, Key::F5, Key::F6, Key::F7, Key::F8, Key::F9, Key::F10,

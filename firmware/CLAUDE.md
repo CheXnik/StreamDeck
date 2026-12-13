@@ -20,7 +20,9 @@
 
 ## Команды
 
-`pio` не в PATH: он лежит в `~/.platformio/penv/bin/pio` (или запускать из расширения PlatformIO в VS Code).
+`pio` не в PATH: он лежит в `~/.platformio/penv/bin/pio`, на Windows — `%USERPROFILE%\.platformio\penv\Scripts\pio.exe`
+(или запускать из расширения PlatformIO в VS Code). Порт на Windows — `COMx`.
+`pio test -e native` собирает тесты компилятором компьютера: на Windows нужен `gcc`/`g++` (MinGW-w64) в PATH, MSVC не подходит.
 
 ```sh
 ~/.platformio/penv/bin/pio run -e esp32c3               # собрать прошивку

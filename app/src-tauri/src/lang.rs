@@ -11,6 +11,7 @@ pub struct Source {
 }
 
 /// Какой включить следующим: после текущего по кругу. Текущего в списке нет - первый
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // на других ОС - только в тестах
 pub fn next_index(ids: &[String], current: &str) -> Option<usize> {
     if ids.is_empty() {
         return None;

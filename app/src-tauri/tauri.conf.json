@@ -28,7 +28,8 @@
     "active": true,
     "targets": [
       "app",
-      "dmg"
+      "dmg",
+      "nsis"
     ],
     "category": "Utility",
     "shortDescription": "Бинды кнопок StreamDeck",

@@ -27,13 +27,19 @@
 
 ## Запуск
 
-Нужны Rust и Node.js.
+Нужны Rust и Node.js, на Windows ещё Visual Studio (или Build Tools) с C++ (MSVC). WebView2 в Windows 10/11 уже есть.
 
 ```sh
 npm install
 npm run dev        # окно сразу, отладочная сборка
-npm run build      # готовая программа: src-tauri/target/release/bundle/macos/StreamDeck.app (и .dmg)
+npm run build      # готовая программа, см. ниже
 ```
+
+`npm run build` собирает для той системы, на которой запущен (`bundle.targets` в `tauri.conf.json`: каждая ОС берёт свои):
+- macOS: `src-tauri/target/release/bundle/macos/StreamDeck.app` и `.dmg` в `bundle/dmg/`;
+- Windows: установщик `src-tauri/target/release/bundle/nsis/StreamDeck_<версия>_x64-setup.exe`
+  (сама программа без установщика — `src-tauri/target/release/streamdeck.exe`).
+  NSIS для установщика Tauri при первой сборке скачивает сам.
 
 Тесты логики (разбор сочетаний, протокол, бинды, связь с ненастоящей платой через псевдотерминал):
 
@@ -67,7 +73,8 @@ scripts/signing-cert.sh   # создаст сертификат и спроси�
 
 ## Где что лежит
 
-- Настройки: `~/Library/Application Support/local.streamdeck.host/config.json`. Пишутся сразу после правки в окне.
+- Настройки: `~/Library/Application Support/local.streamdeck.host/config.json` (на Windows —
+  `%APPDATA%\local.streamdeck.host\config.json`). Пишутся сразу после правки в окне.
   Если файл испорчен, программа отложит его в `config.json.broken` и запустится на стандартных настройках.
 - При подключении программа отправляет плате свои настройки: яркость, страницы, кнопку меню и т.д.
   Плата хранит их у себя, поэтому без программы показывает те же страницы.
@@ -78,7 +85,7 @@ scripts/signing-cert.sh   # создаст сертификат и спроси�
 | `src-tauri/src/deck.rs` | связь с платой: поиск порта, переподключение, пинг |
 | `src-tauri/src/session.rs` | что ответить плате и что выполнить на её сообщения (бинды) |
 | `src-tauri/src/actions.rs` | выполнение действий: клавиши, программы, команды, медиа |
-| `src-tauri/src/hotkey.rs` | разбор `cmd+shift+4`, коды клавиш macOS |
+| `src-tauri/src/hotkey.rs` | разбор `cmd+shift+4`, коды клавиш macOS и Windows |
 | `src-tauri/src/lang.rs` | языки ввода macOS: список включённых и переключение |
 | `src-tauri/src/config.rs` | настройки и config.json |
 | `src-tauri/src/protocol.rs` | сообщения протокола |

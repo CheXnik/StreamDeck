@@ -24,7 +24,7 @@
 ```sh
 npm install
 npm run dev                  # окно сразу, отладочная сборка
-npm run build                # src-tauri/target/release/bundle/macos/StreamDeck.app и .dmg
+npm run build                # macOS: bundle/macos/StreamDeck.app и .dmg; Windows: bundle/nsis/…-setup.exe (в src-tauri/target/release/)
 cd src-tauri && cargo test   # тесты логики: сочетания, протокол, настройки, бинды, связь с ненастоящей платой (псевдотерминал)
 scripts/signing-cert.sh      # один раз на Mac: сертификат подписи «StreamDeck Local Signing»
 npx tauri icon icon.svg      # все иконки из icon.svg
@@ -45,7 +45,7 @@ swift scripts/dmg-background.swift [предпросмотр.png]   # фон о�
 | `deck.rs` | поток связи с платой: поиск порта по VID:PID, открытие, `hello`, пинг, переподключение; поток чтения строк |
 | `session.rs` | **чистая логика разговора с платой** без порта и потоков: что ответить, какие бинды выполнить, слои ленты. Основные тесты здесь |
 | `actions.rs` | поток действий: клавиши (enigo), текст, открыть, команда оболочки, медиа, язык, светодиод, пауза; удержание |
-| `hotkey.rs` | разбор `cmd+shift+4` → модификаторы + клавиша, физические коды клавиш macOS |
+| `hotkey.rs` | разбор `cmd+shift+4` → модификаторы + клавиша, коды клавиш macOS и Windows (не зависят от раскладки) |
 | `lang.rs` | языки ввода macOS (Carbon TIS): список включённых, переключение |
 | `config.rs` | структура настроек, значения по умолчанию, `normalized()`, чтение/запись `config.json` |
 | `protocol.rs` | сообщения платы (`FromDeck`) и команды ей, `PROTOCOL_VERSION`, `USB_VID/PID` |
@@ -100,7 +100,8 @@ swift scripts/dmg-background.swift [предпросмотр.png]   # фон о�
 Пришёл `state` сам (плата перезагрузилась) — картинка ленты отправляется заново.
 
 ### Настройки программы (`config.rs`)
-- Файл: `~/Library/Application Support/local.streamdeck.host/config.json` (идентификатор `local.streamdeck.host`).
+- Файл: `~/Library/Application Support/local.streamdeck.host/config.json`, на Windows `%APPDATA%\local.streamdeck.host\config.json`
+  (идентификатор `local.streamdeck.host`).
   Запись через `.json.tmp` + rename. Испорченный файл откладывается в `config.json.broken`, программа стартует на стандартных.
 - JSON в camelCase, всё с `#[serde(default)]` — старые/неполные файлы читаются. `normalized()`: 1..8 страниц, по 6 кнопок,
   по 5 светодиодов, пределы `menuKey ≤ 6`, `holdMs 100..5000`, `pageShowMs ≤ 10000`, `pressMs 100..3000`.
@@ -119,8 +120,8 @@ swift scripts/dmg-background.swift [предпросмотр.png]   # фон о�
   `keyboard_allowed()` проверяет без запроса (`AXIsProcessTrusted`).
 - **App Nap** отключён (`no_app_nap`, `NSProcessInfo beginActivity`): иначе при закрытом окне таймеры опаздывают, пинг
   не успевает за 3 с, и плата показывает волну ожидания.
-- **Сочетания по физическому коду клавиши** (`hotkey::mac_keycode`, kVK_*): `cmd+c` работает при русской раскладке,
-  русские буквы в сочетании означают те же клавиши (`cmd+с` = `cmd+c`). Синонимы модификаторов: `cmd/command/meta/super/win/⌘`,
+- **Сочетания по физическому коду клавиши** (`hotkey::mac_keycode`, kVK_*; на Windows — виртуальный код `hotkey::win_vk`, VK_*):
+  `cmd+c` работает при русской раскладке, русские (и украинские і/ї/є) буквы в сочетании означают те же клавиши (`cmd+с` = `cmd+c`). Синонимы модификаторов: `cmd/command/meta/super/win/⌘`,
   `ctrl/control/⌃`, `alt/option/opt/⌥`, `shift/⇧`. Сочетание без клавиши (`ctrl`) допустимо — для push-to-talk.
 - **Запись сочетания в окне** временно выключает системные сочетания macOS закрытым API `CGSSetGlobalHotKeyOperatingMode`
   (через `dlsym`, чтобы программа запускалась и без него), со страховкой: через 15 с включаются обратно сами.
