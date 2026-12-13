@@ -160,6 +160,10 @@ pub enum Action {
         keys: String,
         #[serde(default)]
         mode: KeyMode,
+        // в удержании: повторять, пока держат, как настоящая клавиатура (Claude Code в терминале узнаёт удержание
+        // по повторам). Выключено - в файл не пишется
+        #[serde(default, skip_serializing_if = "is_false")]
+        repeat: bool,
     },
     // напечатать текст
     Text {
@@ -219,6 +223,9 @@ pub enum Action {
     },
 }
 
+fn is_false(b: &bool) -> bool {
+    !*b
+}
 fn default_page_to() -> String {
     "next".into()
 }
@@ -268,11 +275,14 @@ impl Action {
     /// Коротко для журнала
     pub fn describe(&self) -> String {
         match self {
-            Action::Hotkey { keys, mode } => match mode {
-                KeyMode::Tap => keys.clone(),
-                KeyMode::Down => format!("{keys} (зажать)"),
-                KeyMode::Up => format!("{keys} (отпустить)"),
-            },
+            Action::Hotkey { keys, mode, repeat } => {
+                let s = match mode {
+                    KeyMode::Tap => keys.clone(),
+                    KeyMode::Down => format!("{keys} (зажать)"),
+                    KeyMode::Up => format!("{keys} (отпустить)"),
+                };
+                if *repeat { format!("{s} с повтором") } else { s }
+            }
             Action::Text { text } => format!("текст «{}»", short(text, 24)),
             Action::Open { target } => format!("открыть {}", short(target, 40)),
             Action::Run { command } => format!("команда «{}»", short(command, 40)),
@@ -377,7 +387,7 @@ impl Default for Config {
         let m = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
         let on_press = |label: &str, a: Action| Binding { label: label.into(), press: vec![a], ..Default::default() };
         let media = |key| Action::Media { key };
-        let keys = |k: &str| Action::Hotkey { keys: k.into(), mode: KeyMode::Tap };
+        let keys = |k: &str| Action::Hotkey { keys: k.into(), mode: KeyMode::Tap, repeat: false };
         let open = |t: &str| Action::Open { target: t.into() };
         Config {
             device: Device::default(),
@@ -473,7 +483,7 @@ mod tests {
         let c = c.normalized();
         assert_eq!(c.device, Device::default());
         assert_eq!(c.pages[0].keys.len(), NUM_KEYS);
-        assert_eq!(c.pages[0].keys[0].press, vec![Action::Hotkey { keys: "cmd+c".into(), mode: KeyMode::Tap }]);
+        assert_eq!(c.pages[0].keys[0].press, vec![Action::Hotkey { keys: "cmd+c".into(), mode: KeyMode::Tap, repeat: false }]);
     }
 
     #[test]
@@ -490,10 +500,25 @@ mod tests {
             Action::Led { led: 2, mode: LedMode::Toggle, color: "#ff0000".into(), color2: "#000000".into(), pattern: Pattern::Solid, ms: 1000 }
         );
         assert_eq!(a[2], Action::Media { key: Media::PlayPause });
-        assert_eq!(a[5], Action::Hotkey { keys: "f13".into(), mode: KeyMode::Down });
+        assert_eq!(a[5], Action::Hotkey { keys: "f13".into(), mode: KeyMode::Down, repeat: false });
         assert_eq!(a[6], Action::Lang { to: "next".into() });
         assert_eq!(a[7].describe(), "язык Russian");
         assert_eq!(serde_json::to_value(&a[0]).unwrap(), serde_json::json!({"type":"ledsAuto"}));
+    }
+
+    // автоповтор: есть только там, где включили; выключенный в файл не пишется - старые настройки не меняются
+    #[test]
+    fn hotkey_repeat() {
+        let a: Vec<Action> = serde_json::from_str(
+            r#"[{"type":"hotkey","keys":"alt+k","repeat":true},{"type":"hotkey","keys":"alt+k","repeat":false},{"type":"hotkey","keys":"f16"}]"#,
+        )
+        .unwrap();
+        assert_eq!(a[0], Action::Hotkey { keys: "alt+k".into(), mode: KeyMode::Tap, repeat: true });
+        assert_eq!(a[0].describe(), "alt+k с повтором");
+        assert_eq!(a[1], Action::Hotkey { keys: "alt+k".into(), mode: KeyMode::Tap, repeat: false });
+        assert_eq!(serde_json::to_value(&a[1]).unwrap(), serde_json::json!({"type":"hotkey","keys":"alt+k","mode":"tap"}));
+        assert_eq!(a[2], Action::Hotkey { keys: "f16".into(), mode: KeyMode::Tap, repeat: false });
+        assert_eq!(serde_json::to_value(&a[0]).unwrap()["repeat"], serde_json::json!(true));
     }
 
     // узоры и эффект нажатия - номерами, как в прошивке

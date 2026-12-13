@@ -416,7 +416,7 @@ mod tests {
     }
 
     fn hk(k: &str) -> Action {
-        Action::Hotkey { keys: k.into(), mode: KeyMode::Tap }
+        Action::Hotkey { keys: k.into(), mode: KeyMode::Tap, repeat: false }
     }
 
     fn runs(out: &[Out]) -> Vec<(Vec<Action>, String)> {

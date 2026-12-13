@@ -6,6 +6,11 @@
 // Удержание действует, пока кнопку держат: сочетания клавиш зажаты, светодиоды горят. Отпустили кнопку -
 // клавиши отпускаются, светодиоды гаснут (лента возвращается как была). Остальное (текст, ссылки, команды,
 // медиа, язык) выполняется один раз, когда началось удержание.
+//
+// Автоповтор (галочка «Повторять, пока держат» у сочетания в удержании): пока кнопку держат, последняя клавиша
+// сочетания нажимается снова и снова, как у настоящей клавиатуры. Сама система программные нажатия не повторяет,
+// а Claude Code в терминале узнаёт удержание (диктовка в режиме hold) только по повторам: без них он через
+// пару секунд решает, что клавишу отпустили. По умолчанию выключено - Discord, игры и OBS видят зажатую клавишу и так.
 use crate::config::{color, Action, KeyMode, LedMode, Media, ShotTo};
 use crate::deck::DeckMsg;
 use crate::hotkey::{self, Combo, KeyName, Mod};
@@ -16,10 +21,10 @@ use crate::{shot, sound};
 use enigo::{Direction, Enigo, Key, Keyboard, NewConError, Settings};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MAX_DELAY_MS: u32 = 10_000; // пауза в макросе - не дольше
 
@@ -48,8 +53,23 @@ pub fn spawn(hub: Hub, deck: Sender<DeckMsg>, main: MainThread, shots: shot::Env
     thread::Builder::new()
         .name("actions".into())
         .spawn(move || {
-            let mut r = Runner { keyboard: KeyboardSlot::default(), hub, deck, main, shots, held: vec![] };
-            for job in rx {
+            let mut r = Runner { keyboard: KeyboardSlot::default(), hub, deck, main, shots, held: vec![], repeat: Repeat::default() };
+            loop {
+                // пока есть что повторять - ждём задание не дольше, чем до следующего повтора
+                let job = match r.repeat.wait(Instant::now()) {
+                    None => match rx.recv() {
+                        Ok(job) => job,
+                        Err(_) => break,
+                    },
+                    Some(wait) => match rx.recv_timeout(wait) {
+                        Ok(job) => job,
+                        Err(RecvTimeoutError::Timeout) => {
+                            r.repeat_held();
+                            continue;
+                        }
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    },
+                };
                 let hold = match job.hold {
                     Hold::End(k) => {
                         r.end_hold(k);
@@ -76,21 +96,33 @@ struct Runner {
     deck: Sender<DeckMsg>,
     main: MainThread,
     shots: shot::Env,
-    held: Vec<(u8, Combo)>, // сочетания, зажатые удержанием: кнопка и сочетание
+    held: Vec<Held>, // сочетания, зажатые удержанием, по порядку нажатия
+    repeat: Repeat,  // когда повторять зажатое с автоповтором
+}
+
+/// Сочетание, зажатое удержанием кнопки
+#[derive(Debug, Clone, PartialEq)]
+struct Held {
+    key: u8, // кнопка
+    combo: Combo,
+    repeat: bool, // повторять, пока держат
 }
 
 impl Runner {
     /// hold: Some(кнопка) - действие из удержания этой кнопки
     fn run(&mut self, a: &Action, hold: Option<u8>) -> Result<(), String> {
         match a {
-            Action::Hotkey { keys, mode } => {
+            Action::Hotkey { keys, mode, repeat } => {
                 let combo = hotkey::parse(&straight_quotes(keys))?;
                 let e = self.keyboard.get(&self.hub)?;
                 match (hold, mode) {
-                    // удержание: зажать, отпустит end_hold
+                    // удержание: зажать, отпустит end_hold. Новое зажатое с повтором - первый повтор с задержкой, как у клавиатуры
                     (Some(k), KeyMode::Tap | KeyMode::Down) => {
                         press(e, &combo, KeyMode::Down)?;
-                        self.held.push((k, combo));
+                        if *repeat {
+                            self.repeat.start(Instant::now());
+                        }
+                        self.held.push(Held { key: k, combo, repeat: *repeat });
                         Ok(())
                     }
                     _ => press(e, &combo, *mode),
@@ -141,7 +173,7 @@ impl Runner {
                 Ok(())
             }
             Action::Delay { ms } => {
-                thread::sleep(Duration::from_millis((*ms).min(MAX_DELAY_MS) as u64));
+                self.pause(Duration::from_millis((*ms).min(MAX_DELAY_MS) as u64));
                 Ok(())
             }
             Action::Screenshot { monitor, to } => self.screenshot(monitor, *to),
@@ -172,15 +204,59 @@ impl Runner {
 
     /// Кнопку k отпустили: отпустить её сочетания (в обратном порядке) и погасить её светодиоды
     fn end_hold(&mut self, k: u8) {
-        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held).into_iter().partition(|(key, _)| *key == k);
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held).into_iter().partition(|h| h.key == k);
         self.held = rest;
+        // отпустили последнее с повтором - повторять больше нечего
+        if repeating(&self.held).is_none() {
+            self.repeat.stop();
+        }
         if !mine.is_empty() {
-            let released = self.keyboard.get(&self.hub).and_then(|e| mine.iter().rev().try_for_each(|(_, c)| press(e, c, KeyMode::Up)));
+            let released = self.keyboard.get(&self.hub).and_then(|e| mine.iter().rev().try_for_each(|h| press(e, &h.combo, KeyMode::Up)));
             if let Err(e) = released {
                 self.hub.log(Level::Error, format!("Кнопка {k}: не удалось отпустить клавиши удержания: {e}"));
             }
         }
         let _ = self.deck.send(DeckMsg::HoldEnd(k));
+    }
+
+    /// Пора - повторить зажатое с автоповтором (последнее по времени, как клавиатура повторяет последнюю нажатую клавишу)
+    fn repeat_held(&mut self) {
+        if !self.repeat.due(Instant::now()) {
+            return;
+        }
+        let Some(h) = repeating(&self.held) else {
+            self.repeat.stop();
+            return;
+        };
+        let (k, combo) = (h.key, h.combo.clone());
+        let pressed = self.keyboard.get(&self.hub).and_then(|e| {
+            let key = repeat_key(&combo)?;
+            key.map_or(Ok(()), |key| e.key(key, Direction::Press).map_err(|e| format!("не удалось нажать: {e}")))
+        });
+        if let Err(e) = pressed {
+            // не повторяем ошибку в журнал 30 раз в секунду: повторы этой кнопки до её отпускания выключаются
+            self.hub.log(Level::Error, format!("Кнопка {k}: автоповтор остановлен: {e}"));
+            for h in self.held.iter_mut().filter(|h| h.key == k) {
+                h.repeat = false;
+            }
+            if repeating(&self.held).is_none() {
+                self.repeat.stop();
+            }
+        }
+    }
+
+    /// Пауза в макросе. Зажатое с автоповтором всё это время повторяется: иначе Claude Code решил бы, что клавишу отпустили
+    fn pause(&mut self, d: Duration) {
+        let end = Instant::now() + d;
+        loop {
+            let now = Instant::now();
+            if now >= end {
+                return;
+            }
+            let left = end - now;
+            thread::sleep(self.repeat.wait(now).map_or(left, |w| w.min(left)));
+            self.repeat_held();
+        }
     }
 
     fn on_main<T: Send + 'static>(&self, f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
@@ -292,6 +368,59 @@ pub fn open_keyboard_settings() {
 /// Windows Terminal проверяет Alt/Ctrl, когда уже обрабатывает букву, - а их к тому времени отпустили, и Alt+K
 /// доходил до Claude Code просто буквой. OBS опрашивает клавиши раз в 25 мс. Человек держит клавишу дольше
 const TAP_HOLD: Duration = Duration::from_millis(40);
+
+/// Автоповтор как у клавиатуры с самыми быстрыми настройками Windows: первый повтор через 250 мс, дальше ~30 в секунду.
+/// Удержание и так начинается не сразу (после «удержание, мс» на вкладке «Плата»), поэтому ждать дольше незачем
+const REPEAT_DELAY: Duration = Duration::from_millis(250);
+const REPEAT_EVERY: Duration = Duration::from_millis(33);
+
+/// Расписание автоповтора - отдельно от клавиатуры, чтобы проверять тестами
+#[derive(Debug, Default)]
+struct Repeat {
+    next: Option<Instant>, // когда следующий повтор; None - повторять нечего
+}
+
+impl Repeat {
+    /// Зажали новое сочетание с повтором: первый повтор - с задержкой
+    fn start(&mut self, now: Instant) {
+        self.next = Some(now + REPEAT_DELAY);
+    }
+
+    fn stop(&mut self) {
+        self.next = None;
+    }
+
+    /// Сколько ждать до повтора (0 - уже пора); None - повторять нечего
+    fn wait(&self, now: Instant) -> Option<Duration> {
+        self.next.map(|t| t.saturating_duration_since(now))
+    }
+
+    /// Пора повторить? Тогда следующий - через REPEAT_EVERY от сейчас: если поток был занят (скриншот),
+    /// пропущенные повторы не догоняются пачкой
+    fn due(&mut self, now: Instant) -> bool {
+        match self.next {
+            Some(t) if now >= t => {
+                self.next = Some(now + REPEAT_EVERY);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Что повторять: последнее зажатое сочетание с автоповтором
+fn repeating(held: &[Held]) -> Option<&Held> {
+    held.iter().rev().find(|h| h.repeat)
+}
+
+/// Какую клавишу повторять: как клавиатура - последнюю нажатую. В сочетании это сама клавиша
+/// (у alt+k - K, Alt просто остаётся зажатым), а если клавиши нет (push-to-talk на одном ctrl) - последний модификатор
+fn repeat_key(c: &Combo) -> Result<Option<Key>, String> {
+    match c.key {
+        Some(k) => key_of(k).map(Some),
+        None => Ok(c.mods.last().map(|m| mod_key(*m))),
+    }
+}
 
 fn press(e: &mut Enigo, c: &Combo, mode: KeyMode) -> Result<(), String> {
     let mods: Vec<Key> = c.mods.iter().map(|m| mod_key(*m)).collect();
@@ -604,6 +733,47 @@ mod tests {
         assert_eq!(mode(), 1);
         assert!(system_hotkeys(true));
         assert_eq!(mode(), 0);
+    }
+
+    // автоповтор: первый - с задержкой, дальше часто; занятый поток не вызывает пачку повторов; остановили - тишина
+    #[test]
+    fn repeat_schedule() {
+        let t0 = Instant::now();
+        let mut r = Repeat::default();
+        assert_eq!(r.wait(t0), None);
+        assert!(!r.due(t0));
+        r.start(t0);
+        assert_eq!(r.wait(t0), Some(REPEAT_DELAY));
+        assert!(!r.due(t0 + REPEAT_DELAY / 2));
+        assert!(r.due(t0 + REPEAT_DELAY));
+        assert_eq!(r.wait(t0 + REPEAT_DELAY), Some(REPEAT_EVERY));
+        assert!(!r.due(t0 + REPEAT_DELAY)); // в тот же миг второй раз - нет
+        // поток был занят секунду: один повтор, следующий - снова через REPEAT_EVERY
+        let late = t0 + Duration::from_secs(1);
+        assert!(r.due(late));
+        assert!(!r.due(late + REPEAT_EVERY / 2));
+        assert_eq!(r.wait(late + REPEAT_EVERY * 2), Some(Duration::ZERO)); // опоздали - ждать нечего
+        r.stop();
+        assert_eq!(r.wait(late), None);
+        assert!(!r.due(late + Duration::from_secs(5)));
+    }
+
+    // повторяется последнее зажатое с повтором и его последняя клавиша, как на клавиатуре
+    #[test]
+    fn what_repeats() {
+        let held = |key, keys: &str, repeat| Held { key, combo: hotkey::parse(keys).unwrap(), repeat };
+        assert_eq!(repeating(&[]), None);
+        assert_eq!(repeating(&[held(1, "f16", false)]), None);
+        let list = [held(5, "alt+k", true), held(2, "f16", false)];
+        assert_eq!(repeating(&list).map(|h| h.key), Some(5));
+        let list = [held(5, "alt+k", true), held(3, "ctrl+shift", true)];
+        assert_eq!(repeating(&list).map(|h| h.key), Some(3));
+
+        let k = |s: &str| repeat_key(&hotkey::parse(s).unwrap()).unwrap();
+        assert_eq!(k("alt+k"), Some(key_of(KeyName::Char('k')).unwrap()));
+        assert_eq!(k("f13"), Some(key_of(KeyName::F(13)).unwrap()));
+        assert_eq!(k("ctrl"), Some(mod_key(Mod::Ctrl)));
+        assert_eq!(k("ctrl+shift"), Some(mod_key(Mod::Shift)));
     }
 
     #[test]

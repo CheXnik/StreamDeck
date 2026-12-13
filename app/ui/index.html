@@ -108,6 +108,7 @@ input[type=color]::-webkit-color-swatch{border:0;border-radius:9px}
 .act{background:var(--in);border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:8px}
 .act .field{margin:10px 0 2px}
 .act .hint{margin:8px 0 0}
+.act .sw{margin:6px 0}
 .ah{display:flex;gap:6px;align-items:center;margin-bottom:8px}
 .ah select{width:auto;flex:1;min-width:0;padding:8px 10px;font-weight:650}
 .ib{flex:none;width:34px;height:34px;border-radius:9px;border:1px solid var(--line);background:var(--card2);cursor:pointer}
@@ -420,7 +421,7 @@ function prettyKeys(s) {
 }
 function describe(a) {
   switch (a.type) {
-    case 'hotkey': return (prettyKeys(a.keys) || 'клавиши?') + (a.mode === 'down' ? ' зажать' : a.mode === 'up' ? ' отпустить' : '');
+    case 'hotkey': return (prettyKeys(a.keys) || 'клавиши?') + (a.mode === 'down' ? ' зажать' : a.mode === 'up' ? ' отпустить' : '') + (a.repeat ? ' с повтором' : '');
     case 'text': return '«' + short(a.text, 14) + '»';
     case 'open': return 'Открыть ' + short((a.target || '').replace(/^https?:\/\/(www\.)?/, ''), 16);
     case 'run': return '$ ' + short(a.command, 16);
@@ -567,6 +568,10 @@ function actionBody(a, changed, hold) {
       field(null, select([['', 'Готовые сочетания…'], ...SYS_KEYS.map(([k, t]) => [k, t + ' — ' + prettyKeys(k)])], '',
         v => { if (v) { a.keys = v; changed(true); } })),
       !hold && field(null, seg([['tap', 'Нажать', 'нажать и отпустить'], ['down', 'Зажать', 'нажать и держать'], ['up', 'Отпустить', 'отпустить зажатые']], a.mode || 'tap', v => { a.mode = v; changed(true); })),
+      // автоповтор - только в удержании: у остальных нет «пока держат»
+      hold && field(null, toggle({ label: 'Повторять, пока держат',
+        hint: 'как настоящая клавиатура: ~30 раз в секунду. Нужно, например, для голосового ввода Claude Code в терминале — он узнаёт удержание по повторам. Discord, играм и OBS не нужно',
+        value: a.repeat, onChange: v => { a.repeat = v; changed(true); } })),
       h('div', { class: 'hint' }, !hold && a.mode === 'down'
         ? 'Клавиши останутся зажатыми, пока их не отпустит действие «Отпустить» с тем же сочетанием, — например, на отпускании кнопки (push-to-talk).'
         : (hold ? 'Клавиши зажаты, пока держишь кнопку, и отпускаются вместе с ней. ' : '') +

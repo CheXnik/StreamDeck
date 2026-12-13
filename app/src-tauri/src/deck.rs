@@ -427,7 +427,7 @@ mod tests {
 
         let mut cfg = Config::default();
         cfg.device.port = "fake".into();
-        cfg.pages[0].keys[0] = Binding { press: vec![Action::Hotkey { keys: "cmd+c".into(), mode: KeyMode::Tap }], ..Default::default() };
+        cfg.pages[0].keys[0] = Binding { press: vec![Action::Hotkey { keys: "cmd+c".into(), mode: KeyMode::Tap, repeat: false }], ..Default::default() };
         let hub = Hub::new(cfg, Arc::new(|_| {}));
         let (jobs_tx, jobs_rx) = mpsc::channel();
         let (tx, rx) = channel();
