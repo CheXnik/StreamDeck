@@ -1,0 +1,133 @@
+// ================================================ // ОБЩЕЕ СОСТОЯНИЕ
+// Настройки, состояние связи с платой и журнал. Их читают и меняют поток платы, поток действий и окно.
+// Всё, что меняется, сразу уходит в окно событиями: status, key, log.
+use crate::config::Config;
+use crate::protocol::KeyEvent;
+use serde::Serialize;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const LOG_LINES: usize = 300; // столько строк журнала окно получает при открытии
+
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    pub connected: bool,            // плата ответила и на связи
+    pub port: Option<String>,       // открытый порт
+    pub device: Option<DeviceInfo>, // кто ответил
+    pub page: u8,                   // текущая страница на плате, с 0
+    pub problem: Option<String>,    // почему не на связи - понятным языком
+    pub white: bool,                // лента залита белым (настройка баланса)
+    pub strip: Vec<u32>,            // цвета ленты для превью в окне; пусто - платы нет
+    pub keyboard: bool,             // есть разрешение нажимать клавиши (macOS: Универсальный доступ)
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct DeviceInfo {
+    pub name: String,
+    pub id: String,
+    pub proto: u32,
+    pub max: u8,
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    Info,
+    Warn,
+    Error,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct LogLine {
+    pub at: u64, // мс с 1970 - время окно покажет по-местному
+    pub level: Level,
+    pub text: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct KeyNote {
+    pub k: u8,
+    pub e: KeyEvent,
+    pub p: u8,
+}
+
+pub enum UiEvent {
+    Status(Status),
+    Key(KeyNote),
+    Log(LogLine),
+}
+
+/// Куда отдавать события для окна (в программе - в Tauri, в тестах - никуда)
+pub type Ui = Arc<dyn Fn(UiEvent) + Send + Sync>;
+
+struct Inner {
+    config: Arc<Config>,
+    status: Status,
+    log: VecDeque<LogLine>,
+}
+
+#[derive(Clone)]
+pub struct Hub {
+    inner: Arc<Mutex<Inner>>,
+    ui: Ui,
+}
+
+impl Hub {
+    pub fn new(config: Config, ui: Ui) -> Self {
+        let inner = Inner { config: Arc::new(config), status: Status::default(), log: VecDeque::new() };
+        Hub { inner: Arc::new(Mutex::new(inner)), ui }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()) // упавший поток не должен заблокировать остальных
+    }
+
+    pub fn config(&self) -> Arc<Config> {
+        self.lock().config.clone()
+    }
+
+    pub fn set_config(&self, c: Config) {
+        self.lock().config = Arc::new(c);
+    }
+
+    pub fn status(&self) -> Status {
+        self.lock().status.clone()
+    }
+
+    /// Поменять состояние; окно узнает, только если что-то правда поменялось
+    pub fn update_status(&self, f: impl FnOnce(&mut Status)) {
+        let changed = {
+            let mut g = self.lock();
+            let before = g.status.clone();
+            f(&mut g.status);
+            (g.status != before).then(|| g.status.clone())
+        };
+        if let Some(s) = changed {
+            (self.ui)(UiEvent::Status(s));
+        }
+    }
+
+    pub fn log(&self, level: Level, text: impl Into<String>) {
+        let at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+        let line = LogLine { at, level, text: text.into() };
+        eprintln!("[{:?}] {}", line.level, line.text); // видно и в терминале при запуске из него
+        {
+            let mut g = self.lock();
+            if g.log.len() >= LOG_LINES {
+                g.log.pop_front();
+            }
+            g.log.push_back(line.clone());
+        }
+        (self.ui)(UiEvent::Log(line));
+    }
+
+    pub fn log_lines(&self) -> Vec<LogLine> {
+        self.lock().log.iter().cloned().collect()
+    }
+
+    pub fn key(&self, k: u8, e: KeyEvent, p: u8) {
+        (self.ui)(UiEvent::Key(KeyNote { k, e, p }));
+    }
+}

@@ -1,0 +1,504 @@
+// ================================================ // НАСТРОЙКИ ПРОГРАММЫ
+// Страницы, бинды кнопок и настройки платы. Всё в одном файле config.json в папке настроек программы
+// (на macOS - ~/Library/Application Support/local.streamdeck.host/). Меняется в окне программы.
+// Пишется через временный файл: если программа упадёт посреди записи, старый файл останется целым.
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io;
+use std::path::Path;
+
+pub const NUM_KEYS: usize = 6; // как NUM_KEYS в прошивке
+pub const NUM_LEDS: usize = 5; // как NUM_LEDS в прошивке
+pub const MAX_PAGES: usize = 8; // как MAX_PAGES в прошивке (плата присылает его в state)
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Config {
+    pub device: Device,
+    pub pages: Vec<Page>,
+}
+
+// Настройки платы: при подключении программа отправляет их плате (команда set)
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Device {
+    pub port: String,          // "" - найти плату самому по USB
+    pub brightness: u8,        // общая яркость ленты
+    pub white_balance: [u8; 3],
+    pub reversed: bool,        // лента подключена с другого края
+    pub menu_key: u8,          // кнопка меню 1..6, 0 - нет: все кнопки биндятся
+    pub hold_ms: u16,          // через сколько мс нажатие становится удержанием
+    pub page_show_ms: u16,     // сколько показывать номер страницы после переключения
+    pub idle: bool,            // волна, пока программа не подключена
+    pub idle_color: String,
+    pub press_fx: PressFx,     // эффект на ленте при нажатии любой кнопки (рисует плата)
+    pub press_color: String,
+    pub press_ms: u16,         // длительность эффекта нажатия
+}
+
+// Эффект нажатия - по порядку как PressFx в прошивке (PF_OFF, PF_FLASH, PF_RUN, PF_WAVE)
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum PressFx {
+    #[default]
+    Off,
+    Flash, // вся лента вспыхивает и гаснет
+    Run,   // огонёк пробегает ленту
+    Wave,  // волна расходится от столбца кнопки
+}
+
+impl Default for Device {
+    fn default() -> Self {
+        Device {
+            port: String::new(),
+            brightness: 80,
+            white_balance: [255, 255, 255],
+            reversed: false,
+            menu_key: 6,
+            hold_ms: 600,
+            page_show_ms: 1500,
+            idle: true,
+            idle_color: "#0040ff".into(),
+            press_fx: PressFx::Off,
+            press_color: "#ffffff".into(),
+            press_ms: 400,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Page {
+    pub name: String,
+    pub color: String,          // цвет точки страницы на ленте
+    pub leds: Option<Vec<Led>>, // своя подсветка страницы; None - плата показывает номер страницы
+    pub keys: Vec<Binding>,     // кнопки 1..6 по порядку
+}
+
+impl Default for Page {
+    fn default() -> Self {
+        Page { name: "Страница".into(), color: "#0060ff".into(), leds: None, keys: vec![Binding::default(); NUM_KEYS] }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Led {
+    pub color: String,
+    pub color2: String, // второй цвет: фон / вторая фаза мигания
+    pub pattern: Pattern,
+    pub ms: u16,        // период узора
+}
+
+impl Default for Led {
+    fn default() -> Self {
+        Led { color: "#000000".into(), color2: "#000000".into(), pattern: Pattern::Solid, ms: 1000 }
+    }
+}
+
+// Узоры - по порядку как в прошивке (P_SOLID, P_BLINK, P_BREATHE, P_STROBE, P_RUN)
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Pattern {
+    #[default]
+    Solid,
+    Blink,
+    Breathe,
+    Strobe,
+    Run, // бегущие огни: огонёк с хвостом бежит по ленте и зажигает светодиоды с этим узором
+}
+
+// Что делает кнопка. Списки выполняются по порядку
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct Binding {
+    pub label: String,
+    pub press: Vec<Action>,   // сразу при нажатии
+    pub tap: Vec<Action>,     // короткое нажатие: отпустили, не дождавшись удержания
+    pub hold: Vec<Action>,    // удержание (срабатывает, не дожидаясь отпускания)
+    pub release: Vec<Action>, // отпускание после любого нажатия (конец push-to-talk)
+}
+
+impl Binding {
+    pub fn is_empty(&self) -> bool {
+        self.press.is_empty() && self.tap.is_empty() && self.hold.is_empty() && self.release.is_empty()
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Action {
+    // сочетание клавиш "cmd+shift+4"
+    Hotkey {
+        #[serde(default)]
+        keys: String,
+        #[serde(default)]
+        mode: KeyMode,
+    },
+    // напечатать текст
+    Text {
+        #[serde(default)]
+        text: String,
+    },
+    // ссылка, файл, папка или программа по имени
+    Open {
+        #[serde(default)]
+        target: String,
+    },
+    // команда оболочки
+    Run {
+        #[serde(default)]
+        command: String,
+    },
+    Media {
+        key: Media,
+    },
+    // "next", "prev", "first" или номер страницы с 1
+    Page {
+        #[serde(default = "default_page_to")]
+        to: String,
+    },
+    // индикатор на ленте: led 0 - все, 1..5 - один. Горит поверх подсветки страницы, пока его не погасят
+    Led {
+        #[serde(default)]
+        led: u8,
+        #[serde(default)]
+        mode: LedMode,
+        #[serde(default = "default_led_color")]
+        color: String,
+        #[serde(default = "default_black")]
+        color2: String,
+        #[serde(default)]
+        pattern: Pattern,
+        #[serde(default = "default_led_ms")]
+        ms: u16,
+    },
+    // погасить все индикаторы: лента снова показывает подсветку страницы
+    LedsAuto,
+    // язык ввода macOS: "next" - следующий по кругу, иначе id раскладки ("com.apple.keylayout.Russian")
+    Lang {
+        #[serde(default = "default_lang_to")]
+        to: String,
+    },
+    Delay {
+        #[serde(default)]
+        ms: u32,
+    },
+}
+
+fn default_page_to() -> String {
+    "next".into()
+}
+fn default_lang_to() -> String {
+    "next".into()
+}
+fn default_led_color() -> String {
+    "#ff0000".into()
+}
+fn default_black() -> String {
+    "#000000".into()
+}
+fn default_led_ms() -> u16 {
+    1000
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum KeyMode {
+    #[default]
+    Tap,  // нажать и отпустить
+    Down, // нажать и держать (до действия с режимом up)
+    Up,   // отпустить
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum LedMode {
+    #[default]
+    Toggle, // нажал - зажёгся, нажал ещё раз - погас
+    On,     // зажечь
+    Off,    // погасить (цвет и узор не важны)
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Media {
+    PlayPause,
+    Next,
+    Prev,
+    VolumeUp,
+    VolumeDown,
+    Mute,
+}
+
+impl Action {
+    /// Коротко для журнала
+    pub fn describe(&self) -> String {
+        match self {
+            Action::Hotkey { keys, mode } => match mode {
+                KeyMode::Tap => keys.clone(),
+                KeyMode::Down => format!("{keys} (зажать)"),
+                KeyMode::Up => format!("{keys} (отпустить)"),
+            },
+            Action::Text { text } => format!("текст «{}»", short(text, 24)),
+            Action::Open { target } => format!("открыть {}", short(target, 40)),
+            Action::Run { command } => format!("команда «{}»", short(command, 40)),
+            Action::Media { key } => match key {
+                Media::PlayPause => "пауза/воспроизведение",
+                Media::Next => "следующий трек",
+                Media::Prev => "предыдущий трек",
+                Media::VolumeUp => "громче",
+                Media::VolumeDown => "тише",
+                Media::Mute => "без звука",
+            }
+            .into(),
+            Action::Page { to } => match to.as_str() {
+                "next" => "следующая страница".into(),
+                "prev" => "предыдущая страница".into(),
+                "first" => "первая страница".into(),
+                n => format!("страница {n}"),
+            },
+            Action::Led { led, mode, .. } => {
+                let which = if *led == 0 { "все светодиоды".to_string() } else { format!("светодиод {led}") };
+                match mode {
+                    LedMode::Toggle => format!("{which}: вкл/выкл"),
+                    LedMode::On => format!("{which}: зажечь"),
+                    LedMode::Off => format!("{which}: погасить"),
+                }
+            }
+            Action::LedsAuto => "погасить все индикаторы".into(),
+            Action::Lang { to } => match to.as_str() {
+                "next" => "следующий язык".into(),
+                id => format!("язык {}", id.rsplit('.').next().unwrap_or(id)), // com.apple.keylayout.Russian -> Russian
+            },
+            Action::Delay { ms } => format!("пауза {ms} мс"),
+        }
+    }
+}
+
+fn short(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    s.chars().take(max - 1).chain(std::iter::once('…')).collect()
+}
+
+/// "#rrggbb" -> 0xRRGGBB, как цвета в протоколе. Не разобрался - чёрный
+pub fn color(s: &str) -> u32 {
+    u32::from_str_radix(s.trim().trim_start_matches('#'), 16).map(|v| v & 0xFF_FFFF).unwrap_or(0)
+}
+
+impl Config {
+    pub fn binding(&self, page: usize, key: usize) -> Option<&Binding> {
+        self.pages.get(page)?.keys.get(key)
+    }
+
+    /// Все действия «Светодиод» со своими местами. Поменялись - зажжённые ими индикаторы надо погасить:
+    /// иначе удалённое или изменённое действие так и оставит ленту в старом состоянии
+    pub fn led_actions_signature(&self) -> String {
+        let mut leds = vec![];
+        for (p, page) in self.pages.iter().enumerate() {
+            for (k, b) in page.keys.iter().enumerate() {
+                for list in [&b.press, &b.tap, &b.hold, &b.release] {
+                    leds.extend(list.iter().filter(|a| matches!(a, Action::Led { .. })).map(|a| (p, k, a)));
+                }
+            }
+        }
+        serde_json::to_string(&leds).unwrap_or_default()
+    }
+
+    /// Привести к тому, что умеет плата: 1..MAX_PAGES страниц, по NUM_KEYS кнопок и NUM_LEDS светодиодов
+    pub fn normalized(mut self) -> Config {
+        if self.pages.is_empty() {
+            self.pages.push(Page::default());
+        }
+        self.pages.truncate(MAX_PAGES);
+        for p in &mut self.pages {
+            p.keys.resize(NUM_KEYS, Binding::default());
+            if let Some(leds) = &mut p.leds {
+                leds.resize(NUM_LEDS, Led::default());
+            }
+        }
+        let d = &mut self.device;
+        d.menu_key = d.menu_key.min(NUM_KEYS as u8);
+        d.hold_ms = d.hold_ms.clamp(100, 5000);
+        d.page_show_ms = d.page_show_ms.min(10_000);
+        d.press_ms = d.press_ms.clamp(100, 3000);
+        self
+    }
+}
+
+// ================================================ // ПО УМОЛЧАНИЮ
+// Пример, с которого удобно начать: медиа на первой странице, правка текста на второй
+impl Default for Config {
+    fn default() -> Self {
+        let m = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
+        let on_press = |label: &str, a: Action| Binding { label: label.into(), press: vec![a], ..Default::default() };
+        let media = |key| Action::Media { key };
+        let keys = |k: &str| Action::Hotkey { keys: k.into(), mode: KeyMode::Tap };
+        let open = |t: &str| Action::Open { target: t.into() };
+        Config {
+            device: Device::default(),
+            pages: vec![
+                Page {
+                    name: "Медиа".into(),
+                    color: "#0060ff".into(),
+                    leds: None,
+                    keys: vec![
+                        on_press("Назад", media(Media::Prev)),
+                        on_press("Пауза", media(Media::PlayPause)),
+                        on_press("Вперёд", media(Media::Next)),
+                        on_press("Тише", media(Media::VolumeDown)),
+                        on_press("Громче", media(Media::VolumeUp)),
+                        Binding::default(),
+                    ],
+                },
+                Page {
+                    name: "Правка".into(),
+                    color: "#00d060".into(),
+                    leds: None,
+                    keys: vec![
+                        on_press("Копировать", keys(&format!("{m}+c"))),
+                        on_press("Вставить", keys(&format!("{m}+v"))),
+                        on_press("Отменить", keys(&format!("{m}+z"))),
+                        on_press("Вернуть", keys(&format!("{m}+shift+z"))),
+                        Binding {
+                            label: "Браузер".into(),
+                            tap: vec![open("https://www.google.com")],
+                            hold: vec![open("https://www.youtube.com")],
+                            ..Default::default()
+                        },
+                        Binding::default(),
+                    ],
+                },
+            ],
+        }
+    }
+}
+
+// ================================================ // ФАЙЛ
+/// Прочитать настройки. Второе значение - что сказать человеку (файл испорчен и т.п.)
+pub fn load(path: &Path) -> (Config, Option<String>) {
+    let text = match fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return (Config::default(), None), // первый запуск
+        Err(e) => {
+            return (
+                Config::default(),
+                Some(format!("Не удалось прочитать {}: {e}. Работаю на стандартных настройках", path.display())),
+            )
+        }
+    };
+    match serde_json::from_str::<Config>(&text) {
+        Ok(c) => (c.normalized(), None),
+        Err(e) => {
+            let bad = path.with_extension("json.broken"); // не затираем: вдруг его правили руками
+            let _ = fs::rename(path, &bad);
+            let note = format!("Файл настроек испорчен ({e}), он переименован в {}. Работаю на стандартных", bad.display());
+            (Config::default(), Some(note))
+        }
+    }
+}
+
+pub fn save(path: &Path, cfg: &Config) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, serde_json::to_string_pretty(cfg)?)?;
+    fs::rename(&tmp, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_roundtrip() {
+        let c = Config::default();
+        let text = serde_json::to_string(&c).unwrap();
+        assert_eq!(serde_json::from_str::<Config>(&text).unwrap(), c);
+        assert_eq!(c.clone().normalized(), c);
+    }
+
+    #[test]
+    fn partial_file_gets_defaults() {
+        let c: Config = serde_json::from_str(
+            r#"{"pages":[{"name":"A","keys":[{"press":[{"type":"hotkey","keys":"cmd+c"}]}]}]}"#,
+        )
+        .unwrap();
+        let c = c.normalized();
+        assert_eq!(c.device, Device::default());
+        assert_eq!(c.pages[0].keys.len(), NUM_KEYS);
+        assert_eq!(c.pages[0].keys[0].press, vec![Action::Hotkey { keys: "cmd+c".into(), mode: KeyMode::Tap }]);
+    }
+
+    #[test]
+    fn actions_from_ui_json() {
+        let a: Vec<Action> = serde_json::from_str(
+            r#"[{"type":"ledsAuto"},{"type":"led","led":2},{"type":"media","key":"playPause"},
+                {"type":"page","to":"3"},{"type":"delay","ms":200},{"type":"hotkey","keys":"f13","mode":"down"},
+                {"type":"lang"},{"type":"lang","to":"com.apple.keylayout.Russian"}]"#,
+        )
+        .unwrap();
+        assert_eq!(a[0], Action::LedsAuto);
+        assert_eq!(
+            a[1],
+            Action::Led { led: 2, mode: LedMode::Toggle, color: "#ff0000".into(), color2: "#000000".into(), pattern: Pattern::Solid, ms: 1000 }
+        );
+        assert_eq!(a[2], Action::Media { key: Media::PlayPause });
+        assert_eq!(a[5], Action::Hotkey { keys: "f13".into(), mode: KeyMode::Down });
+        assert_eq!(a[6], Action::Lang { to: "next".into() });
+        assert_eq!(a[7].describe(), "язык Russian");
+        assert_eq!(serde_json::to_value(&a[0]).unwrap(), serde_json::json!({"type":"ledsAuto"}));
+    }
+
+    // узоры и эффект нажатия - номерами, как в прошивке
+    #[test]
+    fn run_pattern_and_press_fx() {
+        assert_eq!(Pattern::Run as u8, 4);
+        assert_eq!(PressFx::Wave as u8, 3);
+        let d: Device = serde_json::from_str(r##"{"pressFx":"run","pressColor":"#ff8800","pressMs":9000}"##).unwrap();
+        assert_eq!(d.press_fx, PressFx::Run);
+        let c = Config { device: d, ..Default::default() }.normalized();
+        assert_eq!(c.device.press_ms, 3000);
+        assert_eq!(c.device.brightness, 80); // остальное - по умолчанию
+        let l: Led = serde_json::from_str(r##"{"color":"#00ff00","pattern":"run","ms":800}"##).unwrap();
+        assert_eq!(l.pattern, Pattern::Run);
+    }
+
+    #[test]
+    fn normalize_limits() {
+        let mut c = Config { pages: vec![], ..Default::default() };
+        c.device.menu_key = 9;
+        c.device.hold_ms = 5;
+        let c = c.normalized();
+        assert_eq!(c.pages.len(), 1);
+        assert_eq!(c.device.menu_key, NUM_KEYS as u8);
+        assert_eq!(c.device.hold_ms, 100);
+        let many = Config { pages: vec![Page::default(); 12], ..Default::default() }.normalized();
+        assert_eq!(many.pages.len(), MAX_PAGES);
+    }
+
+    #[test]
+    fn colors() {
+        assert_eq!(color("#ff0000"), 0xFF0000);
+        assert_eq!(color("0040FF"), 0x0040FF);
+        assert_eq!(color("nope"), 0);
+    }
+
+    #[test]
+    fn broken_file_is_kept_aside() {
+        let dir = std::env::temp_dir().join(format!("streamdeck-test-{}", std::process::id()));
+        let path = dir.join("config.json");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&path, "{не json").unwrap();
+        let (c, note) = load(&path);
+        assert_eq!(c, Config::default());
+        assert!(note.is_some());
+        assert!(dir.join("config.json.broken").exists());
+        save(&path, &c).unwrap();
+        assert_eq!(load(&path), (c, None));
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

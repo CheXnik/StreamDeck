@@ -1,0 +1,192 @@
+// ================================================ // ИМПОРТЫ
+#include "config.hpp"
+#include <FastLED.h>                         // только математика цветов (CRGB, смешивание, лимит тока)
+#include <LittleFS.h>
+#include <driver/rmt.h>                      // вывод на ленту (см. «ВЫВОД НА ЛЕНТУ»)
+#include <soc/soc_caps.h>                    // размер памяти RMT
+#include "App.h"
+#include "Effects.h"
+#include "Keys.h"
+#include "Store.h"
+#include "HostLink.h"
+
+
+CRGB leds[NUM_LEDS];                         // Кадр рисуется сюда, потом уходит на ленту в showLeds()
+Led hostLeds[NUM_LEDS];
+bool hostLedsOn = false;
+
+const uint32_t FRAME_US = 1000000UL / FPS;   // Период кадра в мкс
+uint32_t lastFrame = 0;
+
+
+// ================================================ // СТРАНИЦЫ (МЕНЮ)
+// Кнопка меню (cfg.menuKey) листает страницы прямо на плате: номер страницы на ленте виден сразу,
+// даже если программа на компьютере задумалась или не запущена. Программа получает событие page,
+// а в каждом событии кнопки - страницу, на которой нажали, и по ней выбирает бинд.
+//   нажать и отпустить - следующая страница (после последней - первая)
+//   удержать (cfg.holdMs) - первая страница
+// Кнопка меню программе как кнопка не приходит. cfg.menuKey = 0 - кнопки меню нет: все кнопки уходят
+// программе, и страницы она листает сама (команда page) - так меню можно повесить на любую кнопку или убрать.
+uint8_t page = 0;
+uint32_t pageAt = 0;                         // когда переключили страницу (0 - номер уже не показываем)
+
+uint8_t appPage() {
+  return page;
+}
+
+void appSetPage(uint8_t p) {
+  page = p < cfg.pages ? p : cfg.pages - 1;
+  pageAt = millis() | 1;
+  hostPage();
+}
+
+void onMenuKey(KeyEvent e, const Key& key) {
+  if (e == KE_HOLD) appSetPage(0);
+  else if (e == KE_UP && !key.held()) appSetPage((page + 1) % cfg.pages);
+}
+
+
+// ================================================ // КНОПКИ
+// Замкнутая кнопка тянет пин к GND: LOW = нажата
+const uint8_t keyPins[NUM_KEYS] = KEY_PINS;
+Key keys[NUM_KEYS];
+
+void keysTick() {
+  uint32_t ms = millis();
+  for (uint8_t i = 0; i < NUM_KEYS; i++) {
+    KeyEvent e = keys[i].tick(digitalRead(keyPins[i]) == LOW, ms, DEBOUNCE_MS, cfg.holdMs);
+    if (e == KE_NONE) continue;
+    uint8_t num = i + 1;                     // кнопки нумеруются с 1, как на корпусе
+    if (e == KE_DOWN) appPressFx(num);       // эффект нажатия - на любую кнопку, и на меню тоже
+    if (num == cfg.menuKey) onMenuKey(e, keys[i]);
+    else hostKey(num, e, keys[i]);
+  }
+}
+
+
+// ================================================ // ЭФФЕКТ НАЖАТИЯ
+// Рисует плата сама: срабатывает мгновенно и без программы на компьютере. Новое нажатие начинает эффект заново
+uint32_t pressAt = 0;                        // когда нажали (0 - эффекта нет)
+uint8_t pressKey = 1;
+
+void appPressFx(uint8_t key) {
+  if (!cfg.pressFx) return;
+  pressAt = millis() | 1;
+  pressKey = key;
+}
+
+
+// ================================================ // КАРТИНКА
+void render(uint32_t now) {
+  bool host = hostConnected();
+  if (!host) hostLedsOn = false;             // программа пропала - её картинку не держим
+  if (pageAt && now - pageAt >= cfg.pageMs) pageAt = 0;
+
+  if (pageAt || (host && !hostLedsOn)) drawPage(leds, page, cfg.pages, cfg.pageColor);
+  else if (hostLedsOn) drawLeds(leds, hostLeds, now);
+  else if (cfg.idle) drawIdle(leds, cfg.idleColor, now);
+  else fill_solid(leds, NUM_LEDS, CRGB::Black);
+
+  if (pressAt) {                             // эффект нажатия - поверх всего
+    uint32_t t = now - pressAt;
+    if (!cfg.pressFx || t >= cfg.pressMs) pressAt = 0;
+    else drawPress(leds, cfg.pressFx, cfg.pressColor, cfg.pressMs, t, pressKey);
+  }
+}
+
+
+// ================================================ // ВЫВОД НА ЛЕНТУ
+// Сигнал формирует периферия RMT. Весь кадр (24 бита на светодиод) кладётся в память RMT целиком, до начала
+// отправки: подкачивать его по прерываниям не нужно, и ни USB, ни запись во флеш не исказят кадр посреди отправки.
+// Кадр уходит на ленту, только если изменился: неподвижная картинка не передаётся заново 100 раз в секунду.
+//
+// Тайминги WS2812B: «0» - 0.3 мкс высокий + 0.9 низкий, «1» - 0.8 + 0.4. «0» короче, чем у многих библиотек (0.4):
+// у новых WS2812B (V5) он не длиннее 0.38 мкс, а слишком длинный «0» лента читает как «1» - и вспыхивает белым.
+// Пауза между кадрами (сброс ленты, нужно > 0.3 мс) получается сама: кадры идут не чаще FPS.
+//
+// Драйвер RMT - старый, из driver/rmt.h: его же тянет в прошивку FastLED, а старый и новый драйверы
+// в одной прошивке не уживаются - плата падает при старте (rmtInit/rmtWrite из ядра - новый драйвер).
+static const rmt_channel_t RMT_CH = RMT_CHANNEL_0;
+static const uint8_t RMT_DIV = 4;            // 80 МГц / 4: такт RMT 50 нс
+static const uint16_t STRIP_BITS = NUM_LEDS * 24;
+// столько блоков памяти RMT вмещает весь кадр и метку конца (на ESP32-C3 блок - 48 импульсов, у канала 0 их до 4)
+static const int RMT_BLOCKS = min((STRIP_BITS + SOC_RMT_MEM_WORDS_PER_CHANNEL) / SOC_RMT_MEM_WORDS_PER_CHANNEL, SOC_RMT_CHANNELS_PER_GROUP);
+
+rmt_item32_t stripBits[STRIP_BITS];          // кадр импульсами RMT
+uint8_t stripSent[NUM_LEDS * 3];             // что сейчас на ленте: байты в порядке ленты
+bool stripOk = false;                        // stripSent правда на ленте (false - отправить кадр, даже если он не менялся)
+
+static rmt_item32_t pulse(uint16_t highNs, uint16_t lowNs) {
+  rmt_item32_t p;
+  p.level0 = 1;
+  p.duration0 = highNs / 50;
+  p.level1 = 0;
+  p.duration1 = lowNs / 50;
+  return p;
+}
+
+void stripBegin() {
+  rmt_config_t c = RMT_DEFAULT_CONFIG_TX((gpio_num_t)LED_PIN, RMT_CH);   // в паузах на линии низкий уровень
+  c.clk_div = RMT_DIV;
+  c.mem_block_num = RMT_BLOCKS;
+  if (rmt_config(&c) != ESP_OK) {            // не дали столько памяти - лента всё равно заработает, с подкачкой по прерываниям
+    c.mem_block_num = 1;
+    rmt_config(&c);
+  }
+  rmt_driver_install(RMT_CH, 0, 0);
+}
+
+// Общая яркость, лимит тока и баланс белого
+void showLeds() {
+  uint8_t bri = cfg.bright;
+  if (CURRENT_LIMIT > 0) bri = calculate_max_brightness_for_power_vmA(leds, NUM_LEDS, bri, 5, CURRENT_LIMIT);
+  CRGB k(cfg.wb[0], cfg.wb[1], cfg.wb[2]);   // приглушает слишком яркие каналы конкретной ленты, чтобы белый был белым
+  k.nscale8(bri);
+  uint8_t out[NUM_LEDS * 3];
+  for (uint8_t i = 0; i < NUM_LEDS; i++) {
+    uint8_t pos = cfg.reversed ? NUM_LEDS - 1 - i : i;
+    CRGB c(scale8(leds[i].r, k.r), scale8(leds[i].g, k.g), scale8(leds[i].b, k.b));
+    out[pos * 3 + 0] = c.raw[RGB_BYTE0(COLOR_ORDER)];
+    out[pos * 3 + 1] = c.raw[RGB_BYTE1(COLOR_ORDER)];
+    out[pos * 3 + 2] = c.raw[RGB_BYTE2(COLOR_ORDER)];
+  }
+  if (stripOk && !memcmp(out, stripSent, sizeof(out))) return;   // на ленте уже это
+
+  static const rmt_item32_t ZERO = pulse(300, 900), ONE = pulse(800, 400);
+  rmt_item32_t* p = stripBits;
+  for (uint8_t b : out) {
+    for (uint8_t m = 0x80; m; m >>= 1) *p++ = (b & m) ? ONE : ZERO;
+  }
+  stripOk = rmt_write_items(RMT_CH, stripBits, STRIP_BITS, true) == ESP_OK;   // ждёт 0.15 мс, пока кадр уйдёт
+  memcpy(stripSent, out, sizeof(out));
+}
+
+
+void setup() {
+  for (uint8_t i = 0; i < NUM_KEYS; i++) pinMode(keyPins[i], INPUT_PULLUP);
+
+  stripBegin();
+  showLeds();                                // погасить ленту: кадр пока чёрный
+
+  LittleFS.begin(true);                      // true - на новой плате раздел пустой: отформатировать
+  storeLoad();                               // настройки из флеша (или стандартные)
+
+  hostBegin();                               // USB-порт для программы на компьютере
+
+  lastFrame = micros();
+}
+
+
+void loop() {
+  hostTick();                                // команды от программы по USB
+  keysTick();                                // кнопки -> программе, кнопка меню -> страницы
+  storeTick();                               // отложенное сохранение настроек
+
+  uint32_t now = micros();
+  if (now - lastFrame >= FRAME_US) {         // ровно FPS кадров в секунду
+    lastFrame += FRAME_US;
+    if (now - lastFrame >= FRAME_US) lastFrame = now;   // отстали -> не догоняем пачкой кадров
+    render(millis());
+    showLeds();
+  }
+}

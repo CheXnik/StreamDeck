@@ -1,0 +1,832 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>StreamDeck</title>
+<style>
+:root{--bg:#0b0d10;--card:#14181e;--card2:#1b2028;--in:#0f1216;--line:#262d37;--text:#e9edf2;--muted:#8b95a4;--acc:#ff5a1f;--ok:#2fd27a;--bad:#ff4d4f;--r:14px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+button{font:inherit;color:inherit}
+.wrap{max-width:680px;margin:0 auto}
+header{position:sticky;top:0;z-index:5;background:rgba(11,13,16,.93);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-bottom:1px solid var(--line);padding:10px 16px 0}
+.top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.brand{font-weight:800;letter-spacing:.04em;display:flex;align-items:center;gap:8px;white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--bad);box-shadow:0 0 8px var(--bad)}
+.dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.strip{display:flex;gap:4px;justify-content:center;padding:12px 10px;margin:10px 0 8px;background:#050607;border:1px solid var(--line);border-radius:12px}
+.led{flex:1;aspect-ratio:1;max-width:30px;border-radius:50%;background:#1a1e24}
+.led.lit{box-shadow:0 0 12px 1px var(--c)}
+.chips{display:flex;gap:6px;min-width:0;font-size:12px;color:var(--muted)}
+.chip:last-child{overflow:hidden;text-overflow:ellipsis}
+.chip{padding:3px 9px;border-radius:99px;background:var(--card2);border:1px solid var(--line);white-space:nowrap}
+.chip.acc{color:#fff;border-color:var(--acc);background:rgba(255,90,31,.16)}
+.chip.bad{color:#fff;border-color:var(--bad);background:rgba(255,77,79,.16)}
+nav{display:flex;margin-top:8px;user-select:none}
+nav button{flex:1;background:none;border:0;color:var(--muted);padding:10px 0 12px;font-weight:650;border-bottom:2px solid transparent;cursor:pointer}
+nav button.on{color:var(--text);border-color:var(--acc)}
+main{padding:14px 16px 90px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px;margin-bottom:12px}
+.card h2{margin:0 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted)}
+.sub{margin:18px 0 2px;font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted)}
+.hint{color:var(--muted);font-size:13px;margin:6px 0}
+.center{text-align:center}
+.field{display:block;margin:12px 0}
+.field>.row{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px}
+.val{color:var(--muted);font-variant-numeric:tabular-nums}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:28px;background:transparent;margin:0;cursor:pointer}
+input[type=range]:focus{outline:none}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--tc,var(--acc)) var(--p,50%),#2a313b var(--p,50%))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;border-radius:50%;background:#fff;margin-top:-8px;box-shadow:0 1px 4px rgba(0,0,0,.6)}
+input[type=text],select,textarea{width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--in);color:var(--text);font:inherit}
+input[type=text]:focus,select:focus,textarea:focus{outline:none;border-color:var(--acc)}
+textarea{resize:vertical;min-height:44px}
+.sw{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:14px 0;cursor:pointer}
+.sw>span small{display:block;color:var(--muted);font-size:12.5px}
+.sw input{position:absolute;opacity:0;pointer-events:none}
+.sw i{flex:none;width:44px;height:26px;border-radius:13px;background:#2a313b;position:relative;transition:background .2s}
+.sw i::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:transform .2s}
+.sw input:checked+i{background:var(--acc)}
+.sw input:checked+i::after{transform:translateX(18px)}
+.seg{display:flex;background:var(--in);border:1px solid var(--line);border-radius:10px;padding:3px;gap:3px}
+.seg button{flex:1;border:0;background:none;color:var(--muted);padding:8px 4px;border-radius:7px;font-size:13.5px;cursor:pointer}
+.seg button.on{background:var(--card2);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.45)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line);background:var(--card2);padding:10px 14px;border-radius:10px;font-weight:650;cursor:pointer;white-space:nowrap}
+.btn.acc{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn.danger{color:var(--bad)}
+.btn.sm{padding:6px 11px;font-size:13.5px}
+.btn.add{color:var(--muted)}
+.btn:disabled{opacity:.35;cursor:default}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.btns .btn{flex:1 1 auto}
+.inrow{display:flex;gap:8px}
+.banner{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:12px 14px;border-radius:12px;background:rgba(255,90,31,.12);border:1px solid rgba(255,90,31,.4);margin-bottom:12px;font-size:14px}
+.colors{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.colors.two{grid-template-columns:repeat(2,1fr)}
+.color{display:flex;flex-direction:column;gap:6px;font-size:12.5px;color:var(--muted)}
+input[type=color]{width:100%;height:40px;border:1px solid var(--line);border-radius:10px;background:none;padding:0;cursor:pointer}
+input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+input[type=color]::-webkit-color-swatch{border:0;border-radius:9px}
+.pats{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:10px}
+.pats.three{grid-template-columns:repeat(3,1fr);margin-top:0}
+.pats button{border:1px solid var(--line);background:var(--in);color:var(--muted);padding:9px 4px;border-radius:9px;font-size:12.5px;cursor:pointer}
+.pats button.on{color:var(--text);border-color:var(--acc);background:rgba(255,90,31,.12)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:14px;margin-top:8px}
+.kv dt{color:var(--muted)}
+.kv dd{margin:0;word-break:break-all}
+.empty{color:var(--muted);text-align:center;padding:40px 0}
+#toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,16px);background:#232b35;padding:10px 16px;border-radius:10px;opacity:0;transition:.25s;pointer-events:none;z-index:10;box-shadow:0 6px 20px rgba(0,0,0,.45);max-width:90vw}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+
+/* страницы */
+.pages{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;user-select:none}
+.pg{display:flex;align-items:center;gap:8px;padding:8px 13px;border-radius:99px;border:1px solid var(--line);background:var(--card2);font-weight:650;cursor:pointer;max-width:220px}
+.pg span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pg .d{width:10px;height:10px;border-radius:50%;background:var(--c);flex:none;box-shadow:0 0 8px var(--c)}
+.pg.on{border-color:var(--acc);background:rgba(255,90,31,.14)}
+.pg.add{color:var(--muted);padding:8px 15px}
+.pg:disabled{opacity:.35;cursor:default}
+/* панель кнопок - как на корпусе: [1][2][3] / [4][5][6] */
+.deck{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:14px;background:#050607;border:1px solid var(--line);border-radius:18px;margin-bottom:12px;user-select:none}
+.key{position:relative;aspect-ratio:1.3;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:10px;border-radius:14px;border:1px solid var(--line);background:var(--card2);cursor:pointer;text-align:center;transition:box-shadow .12s,background .12s,border-color .12s,transform .08s}
+.key .n{position:absolute;top:7px;left:10px;font-size:11px;color:var(--muted)}
+.key b{font-weight:650;line-height:1.2;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.key small{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.key.none b{color:var(--muted);font-weight:500}
+.key.on{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}
+.key.menu{background:repeating-linear-gradient(135deg,#161a20 0 8px,#1b2028 8px 16px)}
+.key.down{background:var(--acc);border-color:var(--acc);color:#fff;transform:scale(.97);box-shadow:0 0 22px -4px var(--acc)}
+.key.down small,.key.down .n,.key.down b{color:#fff}
+.key.held{box-shadow:0 0 0 3px #fff,0 0 26px -2px var(--acc)}
+/* редактор кнопки */
+.trig{border-top:1px solid var(--line);padding:12px 0 2px;margin-top:12px}
+.th{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.th b{font-weight:650}
+.th small{display:block;color:var(--muted);font-size:12.5px}
+.act{background:var(--in);border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:8px}
+.act .field{margin:10px 0 2px}
+.act .hint{margin:8px 0 0}
+.ah{display:flex;gap:6px;align-items:center;margin-bottom:8px}
+.ah select{width:auto;flex:1;min-width:0;padding:8px 10px;font-weight:650}
+.ib{flex:none;width:34px;height:34px;border-radius:9px;border:1px solid var(--line);background:var(--card2);cursor:pointer}
+.ib:disabled{opacity:.3;cursor:default}
+.ib.danger{color:var(--bad)}
+/* своя подсветка страницы */
+.ledrows{display:flex;flex-direction:column;gap:6px;margin-top:4px}
+.ledrow{display:flex;gap:6px;align-items:center}
+.ledrow .n{width:18px;color:var(--muted);font-size:13px;text-align:center;flex:none}
+.ledrow input[type=color]{width:56px;height:36px;flex:none}
+.ledrow select{flex:1;width:auto;min-width:0;padding:8px}
+/* журнал */
+.logbox{font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;background:#050607;border:1px solid var(--line);border-radius:12px;padding:6px 10px;max-height:calc(100vh - 250px);overflow:auto}
+.ll{display:flex;gap:10px;padding:4px 0;border-bottom:1px solid #12161b}
+.ll:last-child{border:0}
+.ll time{color:var(--muted);flex:none}
+.ll span{overflow-wrap:anywhere}
+.ll.warn span{color:#ffb347}
+.ll.error span{color:var(--bad)}
+@media (max-width:480px){.pats{grid-template-columns:repeat(2,1fr)}.key{aspect-ratio:1}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="top">
+      <div class="brand"><span class="dot" id="dot"></span>STREAM DECK</div>
+      <div class="chips"><span class="chip" id="connChip">Нет платы</span><span class="chip" id="pageChip">—</span></div>
+    </div>
+    <div class="strip" id="strip" title="Так сейчас светится лента (без мигания)"></div>
+    <nav>
+      <button data-tab="keys" class="on">Кнопки</button>
+      <button data-tab="dev">Плата</button>
+      <button data-tab="log">Журнал</button>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <section id="keys"><div class="empty">Загружаю…</div></section>
+  <section id="dev" hidden></section>
+  <section id="log" hidden></section>
+</main>
+<div id="toast"></div>
+<script>
+'use strict';
+// ================= утилиты =================
+const $ = (s, el = document) => el.querySelector(s);
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'style') el.style.cssText = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k in el) el[k] = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat(3)) if (c != null && c !== false) el.append(c.nodeType ? c : String(c));
+  return el;
+}
+const short = (s, n) => !s ? '…' : s.length > n ? s.slice(0, n - 1) + '…' : s;
+const clone = o => JSON.parse(JSON.stringify(o));
+let toastT;
+function toast(t) {
+  const el = $('#toast');
+  el.textContent = t;
+  el.classList.add('show');
+  clearTimeout(toastT);
+  toastT = setTimeout(() => el.classList.remove('show'), 3500);
+}
+
+// ================= связь с программой =================
+// Программа (Rust) держит связь с платой и выполняет бинды. Окно только правит настройки:
+// после каждой правки они целиком уходят программе (save_config), а программа присылает события:
+// status - связь с платой, key - нажатия (подсветить кнопку), log - журнал
+const T = window.__TAURI__;
+const invoke = (cmd, args) => T.core.invoke(cmd, args);
+const MAC = /Mac/.test(navigator.platform || navigator.userAgent);
+const NUM_KEYS = 6, NUM_LEDS = 5;
+
+let C = null;              // настройки программы (config.json)
+let S = {};                // связь с платой
+let LOG = [];
+let sel = 0;               // страница в окне - она же на плате
+let key = 0;               // выбранная кнопка 1..6, 0 - никакая
+let ports = [], autostart = false, cfgPath = '', version = '';
+let rec = null;            // запись сочетания клавиш
+const down = new Set(), held = new Set();   // кнопки, нажатые сейчас на плате
+
+let saveT = null;
+function saveNow() {
+  clearTimeout(saveT);
+  saveT = null;
+  return invoke('save_config', { config: C }).catch(e => toast(String(e)));
+}
+// частые правки (текст, ползунки) - одной отправкой через 250 мс
+function save(now) {
+  if (now) return saveNow();
+  clearTimeout(saveT);
+  saveT = setTimeout(saveNow, 250);
+}
+
+function onStatus(s) {
+  const prev = S;
+  S = s;
+  if (!C) return;
+  paintStatus();
+  paintConn();
+  const wt = $('#wtSw');
+  if (wt) wt.checked = !!s.white;          // белый снимает и смена страницы - галка показывает правду
+  if (prev.keyboard !== s.keyboard) paintProblem();
+  // переключили страницу на плате - окно показывает её же
+  if (s.connected && (!prev.connected || s.page !== prev.page) && s.page !== sel && s.page < C.pages.length) {
+    sel = s.page;
+    renderKeys();
+  } else if (!!prev.connected !== !!s.connected || prev.problem !== s.problem || prev.port !== s.port) {
+    paintProblem();
+  }
+}
+function onKey(m) {
+  if (m.e === 'up') { down.delete(m.k); held.delete(m.k); }
+  else { down.add(m.k); if (m.e === 'hold') held.add(m.k); }
+  paintKeyState(m.k);
+  // нажали кнопку на плате - открыть её в редакторе (если сейчас ничего не печатают)
+  if (m.e === 'down' && tab === 'keys' && key !== m.k && !typing()) {
+    key = m.k;
+    renderDeck();
+    renderEditor();
+  }
+}
+function onLog(l) {
+  LOG.push(l);
+  if (LOG.length > 500) LOG.shift();
+  const box = $('#logbox');
+  if (box) box.prepend(logLine(l));
+  if (l.level === 'error') toast(l.text);
+}
+const typing = () => {
+  const a = document.activeElement;
+  return a && (a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || (a.tagName === 'INPUT' && a.type === 'text'));
+};
+
+// ================= шапка: связь и лента =================
+function paintStatus() {
+  $('#dot').classList.toggle('on', !!S.connected);
+  const c = $('#connChip');
+  if (S.connected) { c.textContent = (S.device && S.device.name) || 'Плата'; c.className = 'chip acc'; c.title = S.port || ''; }
+  else { c.textContent = S.port ? 'Жду ответа…' : 'Нет платы'; c.className = 'chip bad'; c.title = S.problem || ''; }
+  const p = C.pages[S.page];
+  $('#pageChip').textContent = S.connected && p ? 'Стр. ' + (S.page + 1) + ' · ' + (p.name || '—') : '—';
+  paintStrip();
+}
+// Превью ленты: цвета считает программа - подсветка страницы, индикаторы, заливка белым (без мигания)
+const css = n => '#' + ((n >>> 0) & 0xffffff).toString(16).padStart(6, '0');
+function paintStrip() {
+  const st = $('#strip');
+  if (st.children.length !== NUM_LEDS) st.replaceChildren(...Array.from({ length: NUM_LEDS }, () => h('div', { class: 'led' })));
+  const cols = S.strip || [];
+  [...st.children].forEach((el, i) => {
+    const c = cols[i] ? css(cols[i]) : null;
+    el.style.background = c || '';
+    el.style.setProperty('--c', c || 'transparent');
+    el.classList.toggle('lit', !!c);
+  });
+}
+function paintProblem() {
+  const el = $('#problem');
+  if (!el) return;
+  el.replaceChildren(
+    S.connected ? '' : h('div', { class: 'banner' },
+      h('span', {}, S.problem || (S.port ? 'Порт ' + S.port + ' открыт, жду ответа платы…' : 'Ищу плату…')),
+      h('button', { class: 'btn', onclick: () => showTab('dev') }, 'Плата')),
+    S.keyboard === false ? h('div', { class: 'banner' },
+      h('span', {}, 'Нет разрешения нажимать клавиши: сочетания, текст и медиа не сработают. Включи StreamDeck в «Универсальном доступе». ' +
+        'Если он там уже включён — удали его кнопкой «−», добавь заново и перезапусти программу.'),
+      h('button', { class: 'btn', onclick: () => invoke('open_keyboard_settings') }, 'Открыть')) : '');
+}
+// вернулись в окно (например, из Системных настроек) - проверить разрешение ещё раз
+window.addEventListener('focus', () => { if (C) invoke('check_keyboard'); });
+// ушли из окна посреди записи сочетания - запись закончить, системные сочетания вернуть
+window.addEventListener('blur', () => { if (rec) rec.stop(); });
+
+// ================= элементы формы =================
+const card = (title, ...kids) => h('section', { class: 'card' }, h('h2', {}, title), ...kids);
+function field(label, control, hint) {
+  return h('div', { class: 'field' }, label && h('div', { class: 'row' }, h('span', {}, label)), control, hint && h('div', { class: 'hint' }, hint));
+}
+function slider({ label, min, max, step = 1, value, fmt = v => v, onInput, color }) {
+  const out = h('span', { class: 'val' }, fmt(value));
+  const inp = h('input', { type: 'range', min, max, step, value });
+  const paint = () => inp.style.setProperty('--p', ((inp.value - min) / (max - min) * 100) + '%');
+  if (color) inp.style.setProperty('--tc', color);
+  inp.addEventListener('input', () => { const v = +inp.value; out.textContent = fmt(v); paint(); onInput(v); });
+  paint();
+  return h('label', { class: 'field' }, h('div', { class: 'row' }, h('span', {}, label), out), inp);
+}
+function toggle({ label, hint, value, onChange, id }) {
+  const inp = h('input', { type: 'checkbox', checked: !!value, id, onchange: e => onChange(e.target.checked) });
+  return h('label', { class: 'sw' }, label && h('span', {}, label, hint && h('small', {}, hint)), inp, h('i'));
+}
+function seg(opts, value, onChange) {
+  const el = h('div', { class: 'seg' });
+  for (const [v, t, title] of opts) {
+    el.append(h('button', {
+      type: 'button', class: v === value ? 'on' : '', title,
+      onclick: e => { el.querySelectorAll('button').forEach(b => b.classList.remove('on')); e.currentTarget.classList.add('on'); onChange(v); },
+    }, t));
+  }
+  return el;
+}
+function colorField(label, val, onInput) {
+  const inp = h('input', { type: 'color', value: val || '#000000' });
+  inp.addEventListener('input', () => onInput(inp.value));
+  return h('label', { class: 'color' }, h('span', {}, label), inp);
+}
+const select = (opts, value, onChange, props) =>
+  h('select', Object.assign({ onchange: e => onChange(e.target.value) }, props), opts.map(([v, t]) => h('option', { value: v, selected: String(v) === String(value) }, t)));
+
+// ================= вкладки =================
+let tab = 'keys';
+try { tab = localStorage.getItem('tab') || 'keys'; } catch (e) {}
+function showTab(t) {
+  tab = t;
+  try { localStorage.setItem('tab', t); } catch (e) {}
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  document.querySelectorAll('main>section').forEach(s => s.hidden = s.id !== t);
+  if (t === 'dev') refreshPorts();
+}
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+showTab(tab);
+
+function renderAll() {
+  paintStatus();
+  renderKeys();
+  renderDev();
+  renderLog();
+}
+
+// ================= действия =================
+const ACTIONS = [
+  ['hotkey', 'Сочетание клавиш'], ['text', 'Напечатать текст'], ['open', 'Открыть'], ['run', 'Команда'],
+  ['media', 'Медиа'], ...(MAC ? [['lang', 'Язык ввода']] : []), ['page', 'Страница'], ['led', 'Светодиод'],
+  ['ledsAuto', 'Погасить все индикаторы'], ['delay', 'Пауза'],
+];
+// Языки, включённые в macOS (для действия «Язык ввода»): спрашиваем у программы один раз
+let LANGS = null;
+function langs() {
+  if (LANGS === null) {
+    LANGS = [];
+    invoke('list_input_sources').then(l => { LANGS = l; renderDeck(); renderEditor(); }).catch(() => {});
+  }
+  return LANGS;
+}
+const langName = id => (langs().find(l => l.id === id) || {}).name || id.split('.').pop();
+const MEDIA = [['prev', '⏮ Назад'], ['playPause', '⏯ Пауза'], ['next', '⏭ Вперёд'], ['volumeDown', '🔉 Тише'], ['volumeUp', '🔊 Громче'], ['mute', '🔇 Без звука']];
+const PAT = [['solid', 'Горит'], ['blink', 'Мигает'], ['breathe', 'Дыхание'], ['strobe', 'Вспышка'], ['run', 'Бегущие огни']];
+const PRESS_FX = [['off', 'Выкл'], ['flash', 'Вспышка'], ['run', 'Бегущие огни'], ['wave', 'Волна']];
+const PRESS_HINT = {
+  flash: 'Вся лента вспыхивает цветом и плавно гаснет.',
+  run: 'Огонёк с хвостом пробегает ленту слева направо.',
+  wave: 'Волна расходится от нажатой кнопки: от левого края, середины или правого края — по столбцу кнопки на корпусе.',
+};
+const PAGE_COLORS = ['#0060ff', '#00d060', '#ff8a00', '#a040ff', '#00d0d0', '#ff3060', '#ffd000', '#ff40c0'];
+function newAction(type) {
+  return {
+    hotkey: { type, keys: '', mode: 'tap' }, text: { type, text: '' }, open: { type, target: '' }, run: { type, command: '' },
+    media: { type, key: 'playPause' }, lang: { type, to: 'next' }, page: { type, to: 'next' },
+    led: { type, led: 0, mode: 'toggle', color: '#ff0000', color2: '#000000', pattern: 'solid', ms: 1000 },
+    ledsAuto: { type }, delay: { type, ms: 200 },
+  }[type];
+}
+const emptyBinding = () => ({ label: '', press: [], tap: [], hold: [], release: [] });
+function trigs() {
+  return [
+    ['press', 'Нажатие', 'сразу, как только нажали'],
+    ['tap', 'Короткое нажатие', 'когда отпустили, не дождавшись удержания'],
+    ['hold', 'Удержание', 'держат дольше ' + C.device.holdMs + ' мс — и действует, пока держат: клавиши зажаты, светодиоды горят. Отпустил — всё вернулось'],
+    ['release', 'Отпускание', 'когда отпустили после любого нажатия: конец push-to-talk'],
+  ];
+}
+
+// "cmd+shift+4" -> ⌘⇧4
+function prettyKeys(s) {
+  if (!s) return '';
+  const sym = MAC ? { cmd: '⌘', command: '⌘', meta: '⌘', ctrl: '⌃', control: '⌃', alt: '⌥', option: '⌥', opt: '⌥', shift: '⇧' }
+    : { cmd: 'Win', win: 'Win', meta: 'Win', ctrl: 'Ctrl', control: 'Ctrl', alt: 'Alt', shift: 'Shift' };
+  const named = { enter: '↩', return: '↩', space: 'Space', tab: '⇥', esc: 'Esc', escape: 'Esc', backspace: '⌫', delete: '⌦', up: '↑', down: '↓', left: '←', right: '→' };
+  return s.split('+').map(p => p.trim().toLowerCase()).map(p => sym[p] || named[p] || p.toUpperCase()).join(MAC ? '' : '+');
+}
+function describe(a) {
+  switch (a.type) {
+    case 'hotkey': return (prettyKeys(a.keys) || 'клавиши?') + (a.mode === 'down' ? ' зажать' : a.mode === 'up' ? ' отпустить' : '');
+    case 'text': return '«' + short(a.text, 14) + '»';
+    case 'open': return 'Открыть ' + short((a.target || '').replace(/^https?:\/\/(www\.)?/, ''), 16);
+    case 'run': return '$ ' + short(a.command, 16);
+    case 'media': return (MEDIA.find(m => m[0] === a.key) || [0, '?'])[1];
+    case 'lang': return a.to === 'next' ? 'Язык →' : 'Язык: ' + langName(a.to);
+    case 'page': return { next: 'Страница →', prev: '← Страница', first: 'Первая страница' }[a.to] || 'Страница ' + a.to;
+    case 'led': return (a.led ? 'Светодиод ' + a.led : 'Все светодиоды') + { toggle: ' вкл/выкл', on: ' зажечь', off: ' погасить' }[a.mode || 'toggle'];
+    case 'ledsAuto': return 'Погасить индикаторы';
+    case 'delay': return 'Пауза ' + a.ms + ' мс';
+  }
+  return '?';
+}
+function summary(b) {
+  const all = [b.press, b.tap, b.hold, b.release].flat();
+  if (!all.length) return '';
+  return describe(all[0]) + (all.length > 1 ? ' +' + (all.length - 1) : '');
+}
+// Выполнить из окна. Клавиши и текст уйдут в окно, где фокус, поэтому - через 2 с, чтобы успеть переключиться.
+// hold - удержание: программа «подержит кнопку» полторы секунды и отпустит
+function test(list, what, hold) {
+  let actions = clone(list);
+  if (actions.some(a => a.type === 'hotkey' || a.type === 'text')) {
+    actions = [{ type: 'delay', ms: 2000 }, ...actions];
+    toast('Через 2 секунды — переключись в нужное окно');
+  }
+  invoke('test_actions', { actions, what: 'Проверка: ' + what, hold: !!hold });
+}
+
+// ================= Кнопки =================
+function renderKeys() {
+  if (sel >= C.pages.length) sel = C.pages.length - 1;
+  $('#keys').replaceChildren(
+    h('div', { id: 'problem' }),
+    h('div', { class: 'pages', id: 'pages' }),
+    h('div', { class: 'deck', id: 'deck' }),
+    h('div', { id: 'editor' }),
+    h('div', { id: 'pageCard' }),
+  );
+  paintProblem();
+  renderPageChips();
+  renderDeck();
+  renderEditor();
+  renderPageCard();
+}
+
+function renderPageChips() {
+  const box = $('#pages');
+  if (!box) return;
+  const max = (S.device && S.device.max) || 8;
+  box.replaceChildren(
+    ...C.pages.map((p, i) => h('button', { class: 'pg' + (i === sel ? ' on' : ''), onclick: () => selectPage(i) },
+      h('span', { class: 'd', style: '--c:' + p.color }), h('span', {}, p.name || 'Без названия'))),
+    h('button', { class: 'pg add', disabled: C.pages.length >= max, title: 'Добавить страницу (не больше ' + max + ')', onclick: addPage }, '+'));
+}
+
+function renderDeck() {
+  const box = $('#deck');
+  if (!box) return;
+  const p = C.pages[sel];
+  box.replaceChildren(...p.keys.map((b, i) => {
+    const k = i + 1, menu = C.device.menuKey === k, sum = summary(b);
+    const title = menu ? 'Меню' : b.label || sum || 'Пусто';
+    const note = menu ? 'листает страницы' : b.label ? sum : '';
+    const cls = 'key' + (k === key ? ' on' : '') + (menu ? ' menu' : '') + (!menu && !sum ? ' none' : '')
+      + (down.has(k) ? ' down' : '') + (held.has(k) ? ' held' : '');
+    return h('button', { class: cls, 'data-k': k, onclick: () => { key = key === k ? 0 : k; renderDeck(); renderEditor(); } },
+      h('span', { class: 'n' }, k), h('b', {}, title), note && h('small', {}, note));
+  }));
+}
+function paintKeyState(k) {
+  const el = document.querySelector('.key[data-k="' + k + '"]');
+  if (!el) return;
+  el.classList.toggle('down', down.has(k));
+  el.classList.toggle('held', held.has(k));
+}
+
+function renderEditor() {
+  const box = $('#editor');
+  if (!box) return;
+  if (rec) rec.stop();
+  if (!key) {
+    box.replaceChildren(h('p', { class: 'hint center' }, 'Выбери кнопку, чтобы назначить ей действия, — или просто нажми её на самой плате.'));
+    return;
+  }
+  const k = key, p = C.pages[sel], b = p.keys[k - 1];
+  const menu = C.device.menuKey === k;
+  box.replaceChildren(card('Кнопка ' + k + ' · ' + (p.name || 'страница'),
+    menu && h('div', { class: 'banner' },
+      h('span', {}, 'Сейчас это кнопка меню: она листает страницы прямо на плате (удержание — на первую). Её бинды ниже не работают.'),
+      h('button', { class: 'btn', onclick: () => { C.device.menuKey = 0; save(true); renderDeck(); renderEditor(); renderDev(); } }, 'Сделать обычной')),
+    field('Подпись', h('input', { type: 'text', value: b.label, placeholder: summary(b) || 'например, «Копировать»',
+      oninput: e => { b.label = e.target.value; save(); renderDeck(); } })),
+    trigs().map(([t, title, hint]) => trigBlock(b, t, title, hint))));
+}
+
+function trigBlock(b, t, title, hint) {
+  const list = b[t];
+  return h('div', { class: 'trig' },
+    h('div', { class: 'th' }, h('div', {}, h('b', {}, title), h('small', {}, hint)),
+      list.length ? h('button', { class: 'btn sm', title: 'Выполнить сейчас', onclick: () => test(list, title.toLowerCase(), t === 'hold') }, '▶ Проверить') : ''),
+    list.map((a, i) => actionRow(list, i, t)),
+    h('button', { class: 'btn sm add', onclick: () => { list.push(newAction('hotkey')); save(); renderDeck(); renderEditor(); } }, '+ Действие'));
+}
+
+function actionRow(list, i, t) {
+  const a = list[i];
+  const changed = rebuild => { save(); renderDeck(); if (rebuild) renderEditor(); };
+  const swap = j => { [list[i], list[j]] = [list[j], list[i]]; changed(true); };
+  return h('div', { class: 'act' },
+    h('div', { class: 'ah' },
+      select(ACTIONS, a.type, v => { list[i] = newAction(v); changed(true); }),
+      h('button', { class: 'ib', title: 'Выше', disabled: i === 0, onclick: () => swap(i - 1) }, '↑'),
+      h('button', { class: 'ib', title: 'Ниже', disabled: i === list.length - 1, onclick: () => swap(i + 1) }, '↓'),
+      h('button', { class: 'ib danger', title: 'Удалить', onclick: () => { list.splice(i, 1); changed(true); } }, '✕')),
+    actionBody(a, changed, t === 'hold'));
+}
+
+// macOS сама меняет "кавычки" на “типографские”: в команде `say “привет"` оболочка падает. Выпрямляем на лету
+function straighten(inp) {
+  if (!/[“”„«»‘’‚]/.test(inp.value)) return;
+  const pos = inp.selectionStart;
+  inp.value = inp.value.replace(/[“”„«»]/g, '"').replace(/[‘’‚]/g, "'");
+  inp.setSelectionRange(pos, pos);
+}
+// hold - действие из удержания: действует, пока держат кнопку
+function actionBody(a, changed, hold) {
+  // команды, ссылки, сочетания: без автозамены macOS, кавычки - прямые
+  const text = (k, ph) => {
+    const inp = h('input', { type: 'text', value: a[k] || '', placeholder: ph, spellcheck: false, autocomplete: 'off',
+      oninput: e => { straighten(e.target); a[k] = e.target.value; changed(); } });
+    inp.setAttribute('autocorrect', 'off');
+    inp.setAttribute('autocapitalize', 'off');
+    return inp;
+  };
+  switch (a.type) {
+    case 'hotkey': return [
+      h('div', { class: 'inrow' }, text('keys', MAC ? 'cmd+shift+4' : 'ctrl+shift+s'), recordBtn(a, changed)),
+      field(null, select([['', 'Готовые сочетания…'], ...SYS_KEYS.map(([k, t]) => [k, t + ' — ' + prettyKeys(k)])], '',
+        v => { if (v) { a.keys = v; changed(true); } })),
+      !hold && field(null, seg([['tap', 'Нажать', 'нажать и отпустить'], ['down', 'Зажать', 'нажать и держать'], ['up', 'Отпустить', 'отпустить зажатые']], a.mode || 'tap', v => { a.mode = v; changed(true); })),
+      h('div', { class: 'hint' }, !hold && a.mode === 'down'
+        ? 'Клавиши останутся зажатыми, пока их не отпустит действие «Отпустить» с тем же сочетанием, — например, на отпускании кнопки (push-to-talk).'
+        : (hold ? 'Клавиши зажаты, пока держишь кнопку, и отпускаются вместе с ней. ' : '') +
+          'Нажми «Записать» и само сочетание: системные (' + (MAC ? '⌘⇧5, ⌘Space' : 'Win+Shift+S') + ') на время записи не срабатывают. ' +
+          'Или выбери из готовых, или впиши: модификаторы cmd, ctrl, alt (option), shift; клавиши — буквы, цифры, f1–f20, enter, tab, space, esc, up/down/left/right. ' +
+          'Раскладка не важна. ⌘Q, ⌘W, ⌘H занимает само окно — их впиши руками.'),
+    ];
+    case 'text': return [h('textarea', { rows: 2, placeholder: 'Что напечатать', value: a.text || '', oninput: e => { a.text = e.target.value; changed(); } })];
+    case 'open': return [text('target', MAC ? 'https://…, ~/Documents или Safari' : 'https://… или путь'),
+      h('div', { class: 'hint' }, 'Ссылка, файл, папка' + (MAC ? ' или название программы.' : '.'))];
+    case 'run': return [text('command', MAC ? 'say "Привет"' : 'notepad'),
+      h('div', { class: 'hint' }, 'Команда оболочки, выполняется в фоне. Если она завершится с ошибкой — будет видно в журнале.')];
+    case 'media': return [h('div', { class: 'pats three' }, MEDIA.map(([v, t]) =>
+      h('button', { type: 'button', class: v === a.key ? 'on' : '', onclick: () => { a.key = v; changed(true); } }, t)))];
+    case 'lang': {
+      const list = langs();
+      const opts = [['next', 'Следующий — по кругу, как ⌃Space'], ...list.map(l => [l.id, l.name])];
+      if (a.to !== 'next' && !list.some(l => l.id === a.to)) opts.push([a.to, langName(a.to) + ' — не включён в системе']);
+      return [select(opts, a.to, v => { a.to = v; changed(true); }),
+        h('div', { class: 'hint' }, 'Переключает язык ввода macOS: по кругу или сразу на нужный — например, одна кнопка на русский, другая на английский. ' +
+          'Список языков — из Системных настроек → Клавиатура → Источники ввода.')];
+    }
+    case 'page': return [select(
+      [['next', 'Следующая'], ['prev', 'Предыдущая'], ['first', 'Первая'], ...C.pages.map((p, i) => [String(i + 1), 'Страница ' + (i + 1) + ' · ' + (p.name || '—')])],
+      a.to, v => { a.to = v; changed(); })];
+    case 'led': if (hold) return [
+      field('Светодиод', seg([[0, 'Все'], [1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5']], a.led, v => { a.led = v; changed(); })),
+      field(null, seg([['on', 'Зажечь'], ['off', 'Погасить']], a.mode === 'off' ? 'off' : 'on', v => { a.mode = v; changed(true); })),
+      ...(a.mode === 'off' ? [] : ledLook(a, changed)),
+      h('div', { class: 'hint' }, (a.mode === 'off' ? 'Светодиод не горит' : 'Светодиод горит') +
+        ', пока держишь кнопку. Отпустил — на ленте снова то, что было до удержания.'),
+    ];
+    return [
+      field('Светодиод', seg([[0, 'Все'], [1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5']], a.led, v => { a.led = v; changed(); })),
+      field(null, seg([['toggle', 'Вкл/выкл', 'нажал — зажёгся, нажал ещё раз — погас'], ['on', 'Зажечь'], ['off', 'Погасить']], a.mode || 'toggle', v => { a.mode = v; changed(true); })),
+      ...(a.mode === 'off' ? [] : ledLook(a, changed)),
+      h('div', { class: 'hint' }, a.mode === 'off'
+        ? 'Гасит индикатор на этом светодиоде: там снова подсветка страницы.'
+        : 'Индикатор: горит поверх подсветки страницы на всех страницах, пока его не погасят — ' +
+          (a.mode === 'on' ? 'действием «Погасить» на другой кнопке' : 'повторным нажатием') + ' или действием «Погасить все индикаторы». ' +
+          'Удалишь или изменишь это действие — индикатор погаснет сам.'),
+    ];
+    case 'ledsAuto': return [h('div', { class: 'hint' }, 'Гасит все индикаторы, зажжённые действиями «Светодиод»: лента снова показывает подсветку страницы.')];
+    case 'delay': return [slider({ label: 'Сколько ждать', min: 50, max: 5000, step: 50, value: a.ms, fmt: v => v + ' мс', onInput: v => { a.ms = v; changed(); } })];
+  }
+  return [];
+}
+
+function ledLook(o, changed) {
+  const blinks = o.pattern !== 'solid';
+  return [
+    h('div', { class: 'pats' }, PAT.map(([v, t]) => h('button', { type: 'button', class: v === o.pattern ? 'on' : '', onclick: () => { o.pattern = v; changed(true); } }, t))),
+    h('div', { class: 'colors two' }, colorField('Цвет', o.color, v => { o.color = v; changed(); }),
+      blinks && colorField('Второй цвет', o.color2, v => { o.color2 = v; changed(); })),
+    blinks && slider({ label: 'Период', min: 100, max: 3000, step: 50, value: o.ms, fmt: v => (v / 1000).toFixed(2) + ' с', onInput: v => { o.ms = v; changed(); } }),
+  ];
+}
+
+// Записать сочетание: нажать его на клавиатуре. Esc - отмена
+const MODS = new Set(['MetaLeft', 'MetaRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'ShiftLeft', 'ShiftRight', 'CapsLock', 'Fn', 'OSLeft', 'OSRight']);
+function codeName(code) {
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  if (/^F([1-9]|1[0-9]|20)$/.test(code)) return code.toLowerCase();
+  return {
+    Enter: 'enter', NumpadEnter: 'enter', Tab: 'tab', Space: 'space', Escape: 'esc', Backspace: 'backspace', Delete: 'delete',
+    ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Home: 'home', End: 'end', PageUp: 'pageup', PageDown: 'pagedown',
+    Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/', Backquote: '`',
+  }[code];
+}
+// Системные сочетания - чтобы взять их, не нажимая (и на случай, если выключить их на время записи не выйдет)
+const SYS_KEYS = MAC ? [
+  ['cmd+shift+4', 'Снимок области'], ['cmd+shift+3', 'Снимок всего экрана'], ['cmd+shift+5', 'Снимки и запись экрана'],
+  ['cmd+ctrl+shift+4', 'Снимок области в буфер обмена'], ['cmd+space', 'Spotlight'], ['ctrl+up', 'Mission Control'],
+  ['ctrl+space', 'Сменить раскладку'], ['cmd+ctrl+q', 'Заблокировать экран'], ['cmd+tab', 'Предыдущая программа'],
+] : [['win+shift+s', 'Снимок области'], ['win+d', 'Рабочий стол'], ['win+l', 'Заблокировать'], ['alt+tab', 'Предыдущая программа']];
+// Запись: системные сочетания на это время выключает программа (capture_hotkeys), иначе macOS выполнит их сама.
+// Включаются обратно при любом выходе из записи: записали, Esc, клик по кнопке, ушли из окна
+function recordBtn(a, changed) {
+  const b = h('button', { class: 'btn', type: 'button' }, 'Записать');
+  b.onclick = () => {
+    if (rec) { rec.stop(); return; }
+    invoke('capture_hotkeys', { on: true }).then(ok => {
+      if (!ok && rec) toast('Системные сочетания выключить не вышло: их выбери из готовых или впиши руками');
+    });
+    const onKey = e => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (MODS.has(e.code)) return;                 // ждём основную клавишу
+      const mods = [];
+      if (e.metaKey) mods.push(MAC ? 'cmd' : 'win');
+      if (e.ctrlKey) mods.push('ctrl');
+      if (e.altKey) mods.push('alt');
+      if (e.shiftKey) mods.push('shift');
+      if (e.code === 'Escape' && !mods.length) { stop(); return; }
+      const name = codeName(e.code);
+      if (!name) { toast('Эту клавишу не знаю — впиши руками'); return; }
+      a.keys = [...mods, name].join('+');
+      stop();
+      changed(true);
+    };
+    const stop = () => {
+      window.removeEventListener('keydown', onKey, true);
+      invoke('capture_hotkeys', { on: false });
+      rec = null;
+      b.textContent = 'Записать';
+      b.classList.remove('acc');
+    };
+    window.addEventListener('keydown', onKey, true);
+    rec = { stop };
+    b.textContent = 'Нажми сочетание…';
+    b.classList.add('acc');
+  };
+  return b;
+}
+
+// ---------- страница ----------
+function renderPageCard() {
+  const el = $('#pageCard');
+  if (!el) return;
+  const p = C.pages[sel], n = C.pages.length, max = (S.device && S.device.max) || 8;
+  const changed = rebuild => { save(); paintStrip(); if (rebuild) renderPageCard(); };
+  el.replaceChildren(card('Страница ' + (sel + 1),
+    field('Название', h('input', { type: 'text', value: p.name, oninput: e => { p.name = e.target.value; save(); renderPageChips(); paintStatus(); } })),
+    h('div', { class: 'colors two' }, colorField('Цвет точки на ленте', p.color, v => { p.color = v; save(); renderPageChips(); paintStrip(); })),
+    toggle({ label: 'Своя подсветка ленты', hint: 'пока открыта эта страница, вместо точек с номером — свои цвета',
+      value: !!p.leds, onChange: v => {
+        p.leds = v ? Array.from({ length: NUM_LEDS }, () => ({ color: p.color, color2: '#000000', pattern: 'solid', ms: 1000 })) : null;
+        changed(true);
+      } }),
+    p.leds && h('div', { class: 'ledrows' }, p.leds.map((l, i) => ledRow(l, i, changed))),
+    h('div', { class: 'btns' },
+      h('button', { class: 'btn', disabled: sel === 0, onclick: () => movePage(-1) }, '← Левее'),
+      h('button', { class: 'btn', disabled: sel === n - 1, onclick: () => movePage(1) }, 'Правее →'),
+      h('button', { class: 'btn', disabled: n >= max, onclick: dupPage }, 'Копия'),
+      h('button', { class: 'btn danger', disabled: n <= 1, onclick: delPage }, 'Удалить'))));
+}
+function ledRow(l, i, changed) {
+  const periods = [...new Set([250, 500, 1000, 2000, 3000, l.ms])].sort((x, y) => x - y);
+  return h('div', { class: 'ledrow' },
+    h('span', { class: 'n' }, i + 1),
+    h('input', { type: 'color', value: l.color, title: 'Цвет', oninput: e => { l.color = e.target.value; changed(); } }),
+    select(PAT, l.pattern, v => { l.pattern = v; changed(true); }),
+    l.pattern !== 'solid' && h('input', { type: 'color', value: l.color2, title: 'Второй цвет', oninput: e => { l.color2 = e.target.value; changed(); } }),
+    l.pattern !== 'solid' && select(periods.map(ms => [ms, ms < 1000 ? ms + ' мс' : ms / 1000 + ' с']), l.ms, v => { l.ms = +v; changed(); }, { title: 'Период' }));
+}
+// Выбрали страницу в окне - она же включается на плате
+function selectPage(i) {
+  sel = i;
+  if (S.connected) invoke('set_page', { page: i });
+  renderKeys();
+}
+// Страниц стало больше/меньше или они переехали: сначала настройки, потом страница на плате
+function pagesChanged() {
+  renderKeys();
+  saveNow().then(() => { if (S.connected) invoke('set_page', { page: sel }); });
+}
+function addPage() {
+  const n = C.pages.length;
+  C.pages.push({ name: 'Страница ' + (n + 1), color: PAGE_COLORS[n % PAGE_COLORS.length], leds: null, keys: Array.from({ length: NUM_KEYS }, emptyBinding) });
+  sel = n;
+  pagesChanged();
+}
+function dupPage() {
+  const c = clone(C.pages[sel]);
+  c.name = (c.name || 'Страница') + ' 2';
+  C.pages.splice(sel + 1, 0, c);
+  sel++;
+  pagesChanged();
+}
+function delPage() {
+  if (!confirm('Удалить страницу «' + (C.pages[sel].name || 'без названия') + '» со всеми её кнопками?')) return;
+  C.pages.splice(sel, 1);
+  sel = Math.max(0, sel - 1);
+  pagesChanged();
+}
+function movePage(d) {
+  [C.pages[sel], C.pages[sel + d]] = [C.pages[sel + d], C.pages[sel]];
+  sel += d;
+  pagesChanged();
+}
+
+// ================= Плата =================
+function renderDev() {
+  const d = C.device;
+  const set = (p, rebuild) => { Object.assign(d, p); save(); if (rebuild) renderDev(); };
+  $('#dev').replaceChildren(
+    card('Подключение', h('dl', { class: 'kv', id: 'conn' }),
+      field('Порт', h('div', { class: 'inrow', id: 'portRow' }, portSelect(), h('button', { class: 'btn', onclick: refreshPorts }, 'Обновить'))),
+      h('p', { class: 'hint' }, 'Порт может быть открыт только в одной программе: если открыт монитор порта (PlatformIO), закрой его.')),
+    card('Кнопки',
+      slider({ label: 'Удержание — дольше', min: 200, max: 2000, step: 50, value: d.holdMs, fmt: v => v + ' мс', onInput: v => set({ holdMs: v }) }),
+      field('Кнопка меню', seg([[0, 'Нет'], [1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5'], [6, '6']], d.menuKey,
+        v => { set({ menuKey: v }); renderDeck(); renderEditor(); }),
+        'Листает страницы прямо на плате: нажать — следующая, удержать — первая. «Нет» — все 6 кнопок свободны, страницы листай действием «Страница».')),
+    card('Лента',
+      toggle({ label: 'Перевернуть ленту', hint: 'если светодиоды идут справа налево: порядок переворачивает прошивка, перепаивать не нужно',
+        value: d.reversed, onChange: v => set({ reversed: v }) }),
+      slider({ label: 'Яркость', min: 1, max: 255, value: d.brightness, fmt: v => Math.round(v / 2.55) + ' %', onInput: v => set({ brightness: v }) }),
+      slider({ label: 'Номер страницы после переключения', min: 0, max: 5000, step: 100, value: d.pageShowMs,
+        fmt: v => v ? (v / 1000).toFixed(1) + ' с' : 'не показывать', onInput: v => set({ pageShowMs: v }) }),
+      toggle({ label: 'Волна, пока программа не запущена', hint: 'иначе без программы лента тёмная', value: d.idle, onChange: v => set({ idle: v }, true) }),
+      d.idle && h('div', { class: 'colors two' }, colorField('Цвет волны', d.idleColor, v => set({ idleColor: v })))),
+    card('Эффект нажатия',
+      h('p', { class: 'hint' }, 'При нажатии любой кнопки — короткий эффект на ленте поверх всего. Рисует его сама плата: срабатывает сразу и даже без программы.'),
+      field(null, seg(PRESS_FX, d.pressFx, v => set({ pressFx: v }, true))),
+      d.pressFx !== 'off' && [
+        h('p', { class: 'hint' }, PRESS_HINT[d.pressFx]),
+        h('div', { class: 'colors two' }, colorField('Цвет', d.pressColor, v => set({ pressColor: v }))),
+        slider({ label: 'Длительность', min: 100, max: 2000, step: 50, value: d.pressMs, fmt: v => v + ' мс', onInput: v => set({ pressMs: v }) }),
+        // сначала настройки на плату, потом показ - иначе плата покажет старый эффект
+        h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => saveNow().then(() => invoke('preview_press_fx')) }, '▶ Показать на ленте')),
+      ]),
+    card('Баланс белого',
+      h('p', { class: 'hint' }, 'Залей ленту белым и убавь канал, который перебивает: белый в красноту — убавь красный, в голубизну — синий, в зелень — зелёный.'),
+      toggle({ label: 'Залить ленту белым', hint: 'пока двигаешь баланс, лента остаётся белой', value: S.white, id: 'wtSw', onChange: v => invoke('set_white', { on: v }) }),
+      ['Красный', 'Зелёный', 'Синий'].map((t, k) => slider({ label: t, min: 0, max: 255, value: d.whiteBalance[k], color: ['#ff4d4f', '#2fd27a', '#3d8bff'][k],
+        onInput: v => { d.whiteBalance[k] = v; save(); } })),
+      h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => set({ whiteBalance: [255, 255, 255] }, true) }, 'Сбросить баланс'))),
+    card('Программа',
+      toggle({ label: 'Запускать при входе в систему', hint: 'сразу в трей, без окна', value: autostart, id: 'autoSw',
+        onChange: v => invoke('set_autostart', { on: v }).then(() => autostart = v).catch(e => { toast(String(e)); $('#autoSw').checked = autostart; }) }),
+      h('dl', { class: 'kv' }, h('dt', {}, 'Версия'), h('dd', {}, version), h('dt', {}, 'Настройки'), h('dd', {}, cfgPath)),
+      MAC && h('p', { class: 'hint' }, 'Чтобы кнопки могли нажимать клавиши, macOS попросит разрешение: Системные настройки → Конфиденциальность и безопасность → Универсальный доступ → StreamDeck.'),
+      h('p', { class: 'hint' }, 'Закрытое окно не выключает программу: она работает в трее. Выход — через меню иконки в трее.')),
+  );
+  paintConn();
+}
+function paintConn() {
+  const el = $('#conn');
+  if (!el) return;
+  const d = S.device;
+  const rows = [
+    ['Связь', S.connected ? 'на связи' : S.port ? 'порт открыт, жду ответа' : 'нет'],
+    ['Порт', S.port || '—'],
+  ];
+  if (d) rows.push(['Плата', d.name + ' · ' + d.id], ['Протокол', 'версия ' + d.proto]);
+  if (!S.connected && S.problem) rows.push(['Что не так', S.problem]);
+  el.replaceChildren(...rows.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
+}
+function portSelect() {
+  const cur = C.device.port || '';
+  const opts = [['', 'Найти плату автоматически'], ...ports.map(p => [p.name, p.name.replace('/dev/', '') + (p.deck ? ' — StreamDeck' : p.label ? ' — ' + p.label : '')])];
+  if (cur && !ports.some(p => p.name === cur)) opts.push([cur, cur + ' (не подключён)']);
+  return select(opts, cur, v => { C.device.port = v; save(true); }, { id: 'portSel' });
+}
+function refreshPorts() {
+  if (!C) return;
+  invoke('list_ports').then(l => {
+    ports = l;
+    const s = $('#portSel');
+    if (s) s.replaceWith(portSelect());
+  });
+}
+
+// ================= Журнал =================
+const two = n => String(n).padStart(2, '0');
+const fmtTime = ms => { const d = new Date(ms); return two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds()); };
+const logLine = l => h('div', { class: 'll ' + l.level }, h('time', {}, fmtTime(l.at)), h('span', {}, l.text));
+function renderLog() {
+  $('#log').replaceChildren(
+    h('p', { class: 'hint' }, 'Что нажали и что выполнилось, ошибки и связь с платой. Новое — сверху.'),
+    h('div', { class: 'logbox', id: 'logbox' }, LOG.slice().reverse().map(logLine)),
+    h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => { LOG = []; renderLog(); } }, 'Очистить')));
+}
+
+// ================= старт =================
+async function start() {
+  if (!T) {
+    $('#keys').replaceChildren(h('div', { class: 'empty' }, 'Это окно программы StreamDeck: открой его через саму программу.'));
+    return;
+  }
+  await T.event.listen('status', e => onStatus(e.payload));
+  await T.event.listen('key', e => onKey(e.payload));
+  await T.event.listen('log', e => onLog(e.payload));
+  const st = await invoke('get_state');
+  C = st.config;
+  S = st.status;
+  LOG = st.log;
+  cfgPath = st.configPath;
+  version = st.version;
+  sel = S.connected && S.page < C.pages.length ? S.page : 0;
+  renderAll();
+  refreshPorts();
+  invoke('get_autostart').then(v => { autostart = v; const s = $('#autoSw'); if (s) s.checked = v; });
+}
+start().catch(e => toast('Ошибка: ' + e));
+</script>
+</body>
+</html>

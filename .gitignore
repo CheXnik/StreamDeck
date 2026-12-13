@@ -1,0 +1,6 @@
+# Свои .gitignore ещё в firmware/ (сборка PlatformIO, clangd) и app/ (node_modules, сборка Rust)
+.DS_Store
+
+# 3D-модели: блокировка открытого файла и резервные копии SolidCraft
+.~*.lock
+*.bak

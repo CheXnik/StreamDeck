@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Иконка программы: корпус, полоска из 5 светодиодов и 6 кнопок. Из неё: npm run tauri icon icon.svg -->
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="#14181e"/>
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="none" stroke="#262d37" stroke-width="16"/>
+  <g>
+    <circle cx="312" cy="230" r="30" fill="#ff5a1f"/>
+    <circle cx="412" cy="230" r="30" fill="#3a2a22"/>
+    <circle cx="512" cy="230" r="30" fill="#3a2a22"/>
+    <circle cx="612" cy="230" r="30" fill="#3a2a22"/>
+    <circle cx="712" cy="230" r="30" fill="#3a2a22"/>
+  </g>
+  <g>
+    <rect x="182" y="340" width="200" height="200" rx="44" fill="#ff5a1f"/>
+    <rect x="412" y="340" width="200" height="200" rx="44" fill="#262d37"/>
+    <rect x="642" y="340" width="200" height="200" rx="44" fill="#262d37"/>
+    <rect x="182" y="570" width="200" height="200" rx="44" fill="#262d37"/>
+    <rect x="412" y="570" width="200" height="200" rx="44" fill="#262d37"/>
+    <rect x="642" y="570" width="200" height="200" rx="44" fill="#262d37"/>
+    <path d="M712 670 h60 M712 670 l26 -26 M712 670 l26 26" stroke="#8b95a4" stroke-width="22" stroke-linecap="round" fill="none" transform="rotate(180 742 670)"/>
+  </g>
+</svg>

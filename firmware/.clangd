@@ -1,0 +1,29 @@
+# Настройка clangd для прошивки ESP32-C3 (PlatformIO, тулчейн riscv32-esp-elf GCC 13.2).
+# База компиляции: pio run -t compiledb -e esp32c3  (пересобрать после изменения platformio.ini/библиотек)
+CompileFlags:
+  CompilationDatabase: .
+  Remove:
+    - -fstrict-volatile-bitfields
+    - -fno-tree-switch-conversion
+    - -fno-shrink-wrap
+    - -mlongcalls
+  Add:
+    - --target=riscv32-unknown-elf
+    - -nostdlibinc
+    # В тулчейне ESP int32_t = long (как у GCC), у clang для riscv32 по умолчанию int
+    - -U__INT32_TYPE__
+    - -D__INT32_TYPE__=long
+    - -U__UINT32_TYPE__
+    - -D__UINT32_TYPE__=unsigned long
+    - -U__INT_LEAST32_TYPE__
+    - -D__INT_LEAST32_TYPE__=long
+    - -U__UINT_LEAST32_TYPE__
+    - -D__UINT_LEAST32_TYPE__=unsigned long
+    - -isystem/Users/chexnik/.platformio/packages/toolchain-riscv32-esp/riscv32-esp-elf/include/c++/13.2.0
+    - -isystem/Users/chexnik/.platformio/packages/toolchain-riscv32-esp/riscv32-esp-elf/include/c++/13.2.0/riscv32-esp-elf/rv32imc_zicsr_zifencei/ilp32
+    - -isystem/Users/chexnik/.platformio/packages/toolchain-riscv32-esp/riscv32-esp-elf/include/c++/13.2.0/backward
+    - -isystem/Users/chexnik/.platformio/packages/toolchain-riscv32-esp/riscv32-esp-elf/include
+Diagnostics:
+  Suppress:
+    - drv_unknown_argument
+    - drv_unsupported_option_argument

@@ -1,0 +1,17 @@
+[package]
+name = "streamdeck"
+version = "0.1.0"
+description = "Программа для StreamDeck на ESP32-C3: бинды кнопок по страницам, подсветка"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }    # окно с интерфейсом из ui/, иконка в трее
+tauri-plugin-autostart = "2"                          # запуск при входе в систему
+tauri-plugin-single-instance = "2"                    # второй запуск открывает окно первого, а не дерётся за порт
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"                                      # протокол с платой и config.json
+serialport = "4"                                      # USB-порт платы
+enigo = "0.6"                                         # нажатия клавиш, текст, медиаклавиши

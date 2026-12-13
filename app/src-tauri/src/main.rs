@@ -1,0 +1,305 @@
+// ================================================ // ПРОГРАММА STREAMDECK
+// Окно настроек (ui/index.html) и работа в фоне: связь с платой (deck.rs) и выполнение биндов (actions.rs).
+// Закрыл окно - программа работает дальше, иконка в трее. Выход - через меню этой иконки.
+//
+// Окно говорит с программой командами (get_state, save_config, ...), а программа сообщает окну
+// события: status (связь с платой), key (нажатия - подсветить кнопку), log (журнал).
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")] // без чёрного окна консоли на Windows
+
+mod actions;
+mod config;
+mod deck;
+mod hotkey;
+mod lang;
+mod protocol;
+mod session;
+mod state;
+
+use actions::{Hold, Job, MainThread};
+use config::{Action, Config};
+use deck::{DeckMsg, PortInfo};
+use serde::Serialize;
+use state::{Hub, Level, LogLine, Status, Ui, UiEvent};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::Sender;
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+
+struct App {
+    hub: Hub,
+    deck: Sender<DeckMsg>,
+    jobs: Sender<Job>,
+    config_path: PathBuf,
+    capture: AtomicU64, // номер записи сочетания в окне - для страховки ниже
+}
+
+const CAPTURE_MAX: Duration = Duration::from_secs(15); // дольше системные сочетания выключенными не держим
+
+// ================================================ // КОМАНДЫ ОКНА
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Snapshot {
+    config: Config,
+    status: Status,
+    log: Vec<LogLine>,
+    config_path: String,
+    version: &'static str,
+}
+
+#[tauri::command]
+fn get_state(app: State<'_, App>) -> Snapshot {
+    Snapshot {
+        config: (*app.hub.config()).clone(),
+        status: app.hub.status(),
+        log: app.hub.log_lines(),
+        config_path: app.config_path.display().to_string(),
+        version: env!("CARGO_PKG_VERSION"),
+    }
+}
+
+// Окно присылает настройки целиком после каждой правки
+#[tauri::command]
+fn save_config(app: State<'_, App>, config: Config) -> Result<(), String> {
+    let config = config.normalized();
+    config::save(&app.config_path, &config).map_err(|e| format!("Не удалось сохранить настройки: {e}"))?;
+    app.hub.set_config(config);
+    let _ = app.deck.send(DeckMsg::ConfigChanged);
+    Ok(())
+}
+
+// Кнопка «Проверить» в окне. hold - проверка удержания: подержать кнопку полторы секунды и отпустить
+#[tauri::command]
+fn test_actions(app: State<'_, App>, actions: Vec<Action>, what: String, hold: Option<bool>) {
+    if hold != Some(true) {
+        let _ = app.jobs.send(Job { actions, what, hold: Hold::No });
+        return;
+    }
+    const TEST_KEY: u8 = 0; // у настоящих кнопок номера 1..6
+    let wait = vec![Action::Delay { ms: 1500 }];
+    let _ = app.jobs.send(Job { actions, what: what.clone(), hold: Hold::Start(TEST_KEY) });
+    let _ = app.jobs.send(Job { actions: wait, what: what.clone(), hold: Hold::No });
+    let _ = app.jobs.send(Job { actions: vec![], what, hold: Hold::End(TEST_KEY) });
+}
+
+// Включённые в системе языки ввода - для действия «Язык ввода». Без async: выполняется на главном потоке,
+// а функции языков macOS работают только там
+#[tauri::command]
+fn list_input_sources() -> Vec<lang::Source> {
+    lang::sources()
+}
+
+// Выбрали страницу в окне - она же включается на плате
+#[tauri::command]
+fn set_page(app: State<'_, App>, page: u8) {
+    let _ = app.deck.send(DeckMsg::Page((page as u16 + 1).to_string()));
+}
+
+// Окно записывает сочетание: на это время выключить системные сочетания macOS, иначе ⌘⇧5 и т.п. выполнятся,
+// а не запишутся. Вернёт false, если выключить не вышло - окно подскажет выбрать из списка
+#[tauri::command]
+fn capture_hotkeys(app: AppHandle, state: State<'_, App>, on: bool) -> bool {
+    let n = state.capture.fetch_add(1, Ordering::SeqCst) + 1;
+    let ok = actions::system_hotkeys(!on);
+    if on && ok {
+        // страховка: окно не сказало «хватит» (закрыли, зависло) - включить обратно самим
+        thread::spawn(move || {
+            thread::sleep(CAPTURE_MAX);
+            if app.state::<App>().capture.load(Ordering::SeqCst) == n {
+                let _ = app.run_on_main_thread(|| {
+                    actions::system_hotkeys(true);
+                });
+            }
+        });
+    }
+    ok
+}
+
+// Кнопка «Показать» у эффекта нажатия: плата покажет его, как будто нажали кнопку
+#[tauri::command]
+fn preview_press_fx(app: State<'_, App>) {
+    let _ = app.deck.send(DeckMsg::PressFx);
+}
+
+// «Залить ленту белым» для настройки баланса
+#[tauri::command]
+fn set_white(app: State<'_, App>, on: bool) {
+    let _ = app.deck.send(DeckMsg::White(on));
+}
+
+// Окно спрашивает, когда возвращается в фокус: вдруг разрешение на клавиши только что выдали
+#[tauri::command]
+fn check_keyboard(app: State<'_, App>) -> bool {
+    let ok = actions::keyboard_allowed();
+    app.hub.update_status(|s| s.keyboard = ok);
+    ok
+}
+
+#[tauri::command]
+fn open_keyboard_settings() {
+    actions::open_keyboard_settings();
+}
+
+#[tauri::command]
+fn list_ports() -> Vec<PortInfo> {
+    deck::list_ports()
+}
+
+#[tauri::command]
+fn get_autostart(app: AppHandle) -> bool {
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+#[tauri::command]
+fn set_autostart(app: AppHandle, on: bool) -> Result<(), String> {
+    let a = app.autolaunch();
+    if on { a.enable() } else { a.disable() }.map_err(|e| format!("Не удалось изменить автозапуск: {e}"))
+}
+
+
+// ================================================ // APP NAP
+// macOS «усыпляет» фоновую программу (App Nap), когда окно закрыто: её таймеры срабатывают с опозданием на секунды.
+// Тогда пинг уходит позже, чем через 3 с, плата считает программу отключённой, и лента вспыхивает волной ожидания.
+// Программа объявляет, что работает для человека, - App Nap её не трогает (уснуть сам Mac при этом может)
+#[cfg(target_os = "macos")]
+fn no_app_nap() {
+    use std::ffi::{c_char, c_void};
+    type Id = *mut c_void;
+    #[link(name = "objc")]
+    extern "C" {
+        fn objc_getClass(name: *const c_char) -> Id;
+        fn sel_registerName(name: *const c_char) -> Id;
+        fn objc_msgSend();
+    }
+    #[link(name = "Foundation", kind = "framework")]
+    extern "C" {}
+    const USER_INITIATED_ALLOWING_IDLE_SYSTEM_SLEEP: u64 = 0x00FF_FFFF & !(1 << 20); // NSActivity...
+    unsafe {
+        let send = objc_msgSend as unsafe extern "C" fn();
+        let msg: unsafe extern "C" fn(Id, Id) -> Id = std::mem::transmute(send);
+        let msg_str: unsafe extern "C" fn(Id, Id, *const c_char) -> Id = std::mem::transmute(send);
+        let begin: unsafe extern "C" fn(Id, Id, u64, Id) -> Id = std::mem::transmute(send);
+        let info = msg(objc_getClass(c"NSProcessInfo".as_ptr()), sel_registerName(c"processInfo".as_ptr()));
+        let reason = msg_str(objc_getClass(c"NSString".as_ptr()), sel_registerName(c"stringWithUTF8String:".as_ptr()), c"StreamDeck: связь с платой".as_ptr());
+        if info.is_null() || reason.is_null() {
+            return;
+        }
+        let activity = begin(info, sel_registerName(c"beginActivityWithOptions:reason:".as_ptr()), USER_INITIATED_ALLOWING_IDLE_SYSTEM_SLEEP, reason);
+        if !activity.is_null() {
+            msg(activity, sel_registerName(c"retain".as_ptr())); // действует, пока объект жив: держим до выхода
+        }
+    }
+}
+
+
+// ================================================ // ОКНО И ТРЕЙ
+fn show_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+fn tray(app: &tauri::App) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "Открыть StreamDeck", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &quit])?;
+    let mut tray = TrayIconBuilder::with_id("main").tooltip("StreamDeck").menu(&menu).on_menu_event(|app, e| {
+        match e.id().as_ref() {
+            "open" => show_window(app),
+            "quit" => app.exit(0),
+            _ => {}
+        }
+    });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
+}
+
+
+fn main() {
+    tauri::Builder::default()
+        // второй запуск (например, ещё раз из Launchpad) не дерётся за порт, а показывает окно первого
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_window(app)))
+        // при входе в систему запускается с --hidden: сразу в трей, без окна
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
+        .setup(|app| {
+            let config_path = app.path().app_config_dir()?.join("config.json");
+            let (config, note) = config::load(&config_path);
+
+            let handle = app.handle().clone();
+            let ui: Ui = Arc::new(move |ev| {
+                let _ = match ev {
+                    UiEvent::Status(s) => handle.emit("status", s),
+                    UiEvent::Key(k) => handle.emit("key", k),
+                    UiEvent::Log(l) => handle.emit("log", l),
+                };
+            });
+            let hub = Hub::new(config, ui);
+            hub.log(Level::Info, format!("StreamDeck {} запущен. Настройки: {}", env!("CARGO_PKG_VERSION"), config_path.display()));
+            if let Some(note) = note {
+                hub.log(Level::Warn, note);
+            }
+            let keyboard = actions::keyboard_allowed(); // без системного запроса: он будет при первом нажатии
+            hub.update_status(|s| s.keyboard = keyboard);
+            if !keyboard {
+                hub.log(Level::Warn, "Нет разрешения нажимать клавиши (Универсальный доступ): сочетания, текст и медиаклавиши не сработают");
+            }
+
+            #[cfg(target_os = "macos")]
+            no_app_nap();
+
+            let main_handle = app.handle().clone();
+            let main: MainThread = Arc::new(move |f| main_handle.run_on_main_thread(f).is_ok());
+            let (deck_tx, deck_rx) = deck::channel();
+            let jobs = actions::spawn(hub.clone(), deck_tx.clone(), main);
+            deck::spawn(hub.clone(), jobs.clone(), deck_tx.clone(), deck_rx);
+            app.manage(App { hub, deck: deck_tx, jobs, config_path, capture: AtomicU64::new(0) });
+
+            tray(app)?;
+            if !std::env::args().any(|a| a == "--hidden") {
+                show_window(app.handle());
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close(); // окно прячется, а программа продолжает слушать плату
+                let _ = window.hide();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_state,
+            save_config,
+            test_actions,
+            set_page,
+            set_white,
+            preview_press_fx,
+            capture_hotkeys,
+            check_keyboard,
+            open_keyboard_settings,
+            list_ports,
+            list_input_sources,
+            get_autostart,
+            set_autostart
+        ])
+        .build(tauri::generate_context!())
+        .expect("не удалось запустить программу")
+        .run(|app, event| {
+            // macOS: щелчок по иконке в Dock, когда окно спрятано
+            #[cfg(target_os = "macos")]
+            if let RunEvent::Reopen { .. } = event {
+                show_window(app);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
+}
