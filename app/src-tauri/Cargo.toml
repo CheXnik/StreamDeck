@@ -15,3 +15,38 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"                                      # протокол с платой и config.json
 serialport = "4"                                      # USB-порт платы
 enigo = "0.6"                                         # нажатия клавиш, текст, медиаклавиши
+png = "0.18"                                          # скриншоты: PNG без потерь (уже был в сборке через Tauri)
+tauri-plugin-dialog = "2"                             # окно: выбрать папку скриншотов и файл звука
+tauri-plugin-clipboard-manager = "2"                  # скриншот в буфер обмена
+
+# Снимок экрана на Windows: DXGI Desktop Duplication (COM) и названия мониторов. Крейт уже был в сборке через Tauri
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Devices_Display",
+    "Win32_Media_Multimedia",
+    "Win32_System_SystemInformation",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# Снимок экрана на macOS: ScreenCaptureKit, CoreGraphics, названия мониторов из AppKit. Семейство objc2 уже было
+# в сборке через Tauri; новый только objc2-screen-capture-kit (из того же семейства)
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSError", "NSObject", "NSString", "NSValue"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "CFString"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = [
+    "std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGDirectDisplay", "CGDisplayConfiguration", "CGError", "CGEvent",
+    "CGEventTypes", "CGImage", "CGWindow", "libc",
+] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSGraphics", "NSScreen", "objc2-core-foundation"] }
+objc2-screen-capture-kit = { version = "0.3", default-features = false, features = [
+    "std", "SCScreenshotManager", "SCShareableContent", "SCStream", "block2", "objc2-core-foundation", "objc2-core-graphics",
+] }

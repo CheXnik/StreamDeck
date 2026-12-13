@@ -13,6 +13,8 @@ mod hotkey;
 mod lang;
 mod protocol;
 mod session;
+mod shot;
+mod sound;
 mod state;
 
 use actions::{Hold, Job, MainThread};
@@ -30,13 +32,16 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_dialog::DialogExt;
 
 struct App {
     hub: Hub,
     deck: Sender<DeckMsg>,
     jobs: Sender<Job>,
     config_path: PathBuf,
-    capture: AtomicU64, // номер записи сочетания в окне - для страховки ниже
+    shot_folder: PathBuf, // папка скриншотов, если в настройках не задана
+    capture: AtomicU64,   // номер записи сочетания в окне - для страховки ниже
 }
 
 const CAPTURE_MAX: Duration = Duration::from_secs(15); // дольше системные сочетания выключенными не держим
@@ -49,6 +54,7 @@ struct Snapshot {
     status: Status,
     log: Vec<LogLine>,
     config_path: String,
+    shot_folder: String,
     version: &'static str,
 }
 
@@ -59,8 +65,32 @@ fn get_state(app: State<'_, App>) -> Snapshot {
         status: app.hub.status(),
         log: app.hub.log_lines(),
         config_path: app.config_path.display().to_string(),
+        shot_folder: app.shot_folder.display().to_string(),
         version: env!("CARGO_PKG_VERSION"),
     }
+}
+
+// Мониторы для действия «Скриншот», слева направо. Без async: на macOS названия мониторов даёт только главный поток
+#[tauri::command]
+fn list_monitors() -> Result<Vec<shot::Monitor>, String> {
+    shot::monitors()
+}
+
+// Выбор папки и звука - системным окном. async: окно ждёт ответа человека не на главном потоке
+#[tauri::command]
+async fn pick_folder(app: AppHandle) -> Option<String> {
+    app.dialog().file().set_title("Папка для скриншотов").blocking_pick_folder().map(|p| p.to_string())
+}
+
+#[tauri::command]
+async fn pick_sound(app: AppHandle) -> Option<String> {
+    app.dialog().file().set_title("Звук скриншота").add_filter("Звук", &["wav", "mp3"]).blocking_pick_file().map(|p| p.to_string())
+}
+
+// Кнопка «▶» у звука скриншота
+#[tauri::command]
+fn play_sound(path: String) -> Result<(), String> {
+    sound::play(&path)
 }
 
 // Окно присылает настройки целиком после каждой правки
@@ -231,6 +261,8 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_window(app)))
         // при входе в систему запускается с --hidden: сразу в трей, без окна
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let config_path = app.path().app_config_dir()?.join("config.json");
             let (config, note) = config::load(&config_path);
@@ -259,10 +291,19 @@ fn main() {
 
             let main_handle = app.handle().clone();
             let main: MainThread = Arc::new(move |f| main_handle.run_on_main_thread(f).is_ok());
+            // скриншоты по умолчанию - в «Изображения/Screenshots», туда же кладёт и Win+PrintScreen
+            let shot_folder = app.path().picture_dir().unwrap_or_else(|_| config_path.with_file_name("")).join("Screenshots");
+            let clip_handle = app.handle().clone();
+            let shots = shot::Env {
+                default_folder: shot_folder.clone(),
+                clipboard: Arc::new(move |f: shot::Frame| {
+                    clip_handle.clipboard().write_image(&tauri::image::Image::new_owned(f.rgba, f.width, f.height)).map_err(|e| e.to_string())
+                }),
+            };
             let (deck_tx, deck_rx) = deck::channel();
-            let jobs = actions::spawn(hub.clone(), deck_tx.clone(), main);
+            let jobs = actions::spawn(hub.clone(), deck_tx.clone(), main, shots);
             deck::spawn(hub.clone(), jobs.clone(), deck_tx.clone(), deck_rx);
-            app.manage(App { hub, deck: deck_tx, jobs, config_path, capture: AtomicU64::new(0) });
+            app.manage(App { hub, deck: deck_tx, jobs, config_path, shot_folder, capture: AtomicU64::new(0) });
 
             tray(app)?;
             if !std::env::args().any(|a| a == "--hidden") {
@@ -289,7 +330,11 @@ fn main() {
             list_ports,
             list_input_sources,
             get_autostart,
-            set_autostart
+            set_autostart,
+            list_monitors,
+            pick_folder,
+            pick_sound,
+            play_sound
         ])
         .build(tauri::generate_context!())
         .expect("не удалось запустить программу")

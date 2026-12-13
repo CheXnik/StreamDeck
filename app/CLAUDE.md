@@ -26,6 +26,10 @@ npm install
 npm run dev                  # окно сразу, отладочная сборка
 npm run build                # macOS: bundle/macos/StreamDeck.app и .dmg; Windows: bundle/nsis/…-setup.exe (в src-tauri/target/release/)
 cd src-tauri && cargo test   # тесты логики: сочетания, протокол, настройки, бинды, связь с ненастоящей платой (псевдотерминал)
+cargo test real_capture -- --ignored --nocapture   # настоящий снимок всех мониторов этого компьютера (PNG в SHOT_DIR)
+# с Windows: проверить, что код для Mac компилируется (запустить нельзя). Нужно: rustup target add aarch64-apple-darwin.
+# --config подменяет сборку кусочка на Objective-C (для неё нужен SDK Apple) - при проверке типов он не нужен
+cargo check --target aarch64-apple-darwin --all-targets --config 'target.aarch64-apple-darwin.objc2_exception_helper_0_1.rustc-link-search=[]'
 scripts/signing-cert.sh      # один раз на Mac: сертификат подписи «StreamDeck Local Signing»
 npx tauri icon icon.svg      # все иконки из icon.svg
 swift scripts/dmg-background.swift [предпросмотр.png]   # фон окна установщика → src-tauri/dmg/background.tiff
@@ -47,6 +51,10 @@ swift scripts/dmg-background.swift [предпросмотр.png]   # фон о�
 | `actions.rs` | поток действий: клавиши (enigo), текст, открыть, команда оболочки, медиа, язык, светодиод, пауза; удержание |
 | `hotkey.rs` | разбор `cmd+shift+4` → модификаторы + клавиша, коды клавиш macOS и Windows (не зависят от раскладки) |
 | `lang.rs` | языки ввода macOS (Carbon TIS): список включённых, переключение |
+| `shot.rs` | скриншот: общее и проверяемое тестами (номера мониторов, имя файла, пиксели, поворот, PNG), местное время |
+| `shot/win.rs` | снимок на Windows: DXGI Desktop Duplication, названия и постоянные id мониторов из DisplayConfig |
+| `shot/mac.rs` | снимок на macOS: ScreenCaptureKit, дисплеи и курсор из CoreGraphics, названия из NSScreen |
+| `sound.rs` | проиграть звук (WAV, MP3): Windows — MCI, macOS — `afplay` |
 | `config.rs` | структура настроек, значения по умолчанию, `normalized()`, чтение/запись `config.json` |
 | `protocol.rs` | сообщения платы (`FromDeck`) и команды ей, `PROTOCOL_VERSION`, `USB_VID/PID` |
 | `state.rs` | `Hub`: общие настройки, статус связи, журнал (300 строк); события окну |
@@ -65,7 +73,8 @@ swift scripts/dmg-background.swift [предпросмотр.png]   # фон о�
 ### Окно ↔ программа
 - Команды окна: `get_state`, `save_config` (настройки **целиком** после каждой правки → `normalized()` → файл → `DeckMsg::ConfigChanged`),
   `test_actions` (кнопка «Проверить», с `hold` — проверка удержания на 1.5 с), `set_page`, `set_white`, `preview_press_fx`,
-  `capture_hotkeys`, `check_keyboard`, `open_keyboard_settings`, `list_ports`, `list_input_sources`, `get_autostart`, `set_autostart`.
+  `capture_hotkeys`, `check_keyboard`, `open_keyboard_settings`, `list_ports`, `list_input_sources`, `get_autostart`, `set_autostart`,
+  `list_monitors`, `pick_folder`, `pick_sound` (системные окна выбора — плагин `dialog`, async), `play_sound`.
 - События окну: `status` (связь, страница, превью ленты, разрешение клавиатуры — только если правда изменилось), `key` (подсветить кнопку), `log`.
 - Вкладки окна: «Кнопки» (страницы, кнопки, редактор действий), «Плата» (порт, яркость, баланс, меню, удержание, эффекты, автозапуск), «Журнал».
 
@@ -107,9 +116,12 @@ swift scripts/dmg-background.swift [предпросмотр.png]   # фон о�
   по 5 светодиодов, пределы `menuKey ≤ 6`, `holdMs 100..5000`, `pageShowMs ≤ 10000`, `pressMs 100..3000`.
 - Цвета — строки `#rrggbb` (в протокол → число `0xRRGGBB` через `config::color`).
 - Действия — `{"type": …}`: `hotkey {keys, mode: tap|down|up}`, `text {text}`, `open {target}` (URL, путь, `~/…` или имя
-  программы → `open -a`), `run {command}`, `media {key: playPause|next|prev|volumeUp|volumeDown|mute}`,
+  программы → `open -a`; на Windows — `ShellExecuteEx`), `run {command}`, `media {key: playPause|next|prev|volumeUp|volumeDown|mute}`,
   `page {to: next|prev|first|N с 1}`, `led {led: 0 — все | 1..5, mode: toggle|on|off, color, color2, pattern, ms}`,
-  `ledsAuto`, `lang {to: next | id раскладки}`, `delay {ms ≤ 10000}`.
+  `ledsAuto`, `lang {to: next | id раскладки}`, `delay {ms ≤ 10000}`, `screenshot {monitor: id | "" — под курсором,
+  to: file|clipboard|both}`.
+- `screenshots {folder, name, sound}` — общее для всех скриншотов: папка (пусто — «Изображения/Screenshots»), шаблон имени
+  (`%Y %m %d %H %M %S %N`), звук (пусто — без звука). Снимок — в потоке действий (быстро), PNG и буфер обмена — в своём потоке.
 - По умолчанию две страницы: «Медиа» и «Правка» (пример для старта).
 
 ## macOS: подводные камни (не ломать)
@@ -118,6 +130,8 @@ swift scripts/dmg-background.swift [предпросмотр.png]   # фон о�
   подписывается постоянным самоподписанным сертификатом «StreamDeck Local Signing» (`bundle.macOS.signingIdentity`),
   иначе разрешение слетало бы после каждой пересборки. Системный запрос — не чаще раза за запуск (`KeyboardSlot`).
   `keyboard_allowed()` проверяет без запроса (`AXIsProcessTrusted`).
+- **Разрешение «Запись экрана»** нужно для скриншота (ScreenCaptureKit), держится на той же подписи. Нет его —
+  `CGRequestScreenCaptureAccess` (системный запрос) и понятная ошибка в журнале.
 - **App Nap** отключён (`no_app_nap`, `NSProcessInfo beginActivity`): иначе при закрытом окне таймеры опаздывают, пинг
   не успевает за 3 с, и плата показывает волну ожидания.
 - **Сочетания по физическому коду клавиши** (`hotkey::mac_keycode`, kVK_*; на Windows — виртуальный код `hotkey::win_vk`, VK_*):
@@ -130,6 +144,23 @@ swift scripts/dmg-background.swift [предпросмотр.png]   # фон о�
 - Язык ввода переключается через Carbon TIS, а не нажатием ⌃Space — работает при любых настройках переключения.
 - Закрытие окна только прячет его (`prevent_close`); выход — через трей. Второй запуск показывает окно первого
   (`single-instance`); автозапуск — LaunchAgent с `--hidden` (сразу в трей).
+
+## Windows: подводные камни (не ломать)
+
+- **Сочетания — по виртуальному коду клавиши** (`hotkey::win_vk`, VK_*), не по символу: enigo ищет символ в текущей
+  раскладке, при кириллической не находит `c` и печатает её текстом вместо Ctrl+C.
+- **Нажатие — как у клавиатуры:** модификаторы левые (`LControl`, `LMenu`, `LShift`, `LWin`), а не «общие», и в режиме
+  «Нажать» клавиша держится `TAP_HOLD` = 40 мс (на всех ОС). Мгновенное нажатие-отпускание одной пачкой Windows Terminal
+  не понимал: Alt+K доходил до Claude Code просто буквой. OBS опрашивает клавиши раз в 25 мс — тоже пропускал.
+- **«Открыть» — через `ShellExecuteEx`** (как двойной щелчок в Проводнике: ссылка, файл, папка, программа по имени),
+  не через `cmd /C start`: cmd режет ссылку по `&` и мелькает окном консоли. `SEE_MASK_FLAG_NO_UI` — без окон
+  с ошибками, ошибка уходит в журнал. `~/…` раскрывается от `USERPROFILE` (`HOME` в Windows обычно нет).
+- **«Команда» — `cmd /S /C "…"` через `raw_arg`**: обычное экранирование аргументов Rust (`\"`) cmd не понимает,
+  команды с кавычками ломались. Запускается без окна консоли (`CREATE_NO_WINDOW`); своё окно — через `start`.
+- **Скриншот — DXGI Desktop Duplication**, не GDI: GDI при включённом HDR даёт блёклый снимок. `DuplicateOutput1`
+  отказывает (`DXGI_ERROR_UNSUPPORTED`), если поток не Per-Monitor V2 — `DpiAware` ставит это на время снимка.
+  Id монитора — путь устройства из DisplayConfig (`\\?\DISPLAY#…`), а не `\\.\DISPLAY1`: номер может смениться.
+- Установщик — NSIS (`nsis` в `bundle.targets`; macOS берёт из того же списка `app` и `dmg`).
 
 ## Что держать в согласии с прошивкой (`../firmware`)
 

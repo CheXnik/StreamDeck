@@ -194,6 +194,7 @@ let LOG = [];
 let sel = 0;               // страница в окне - она же на плате
 let key = 0;               // выбранная кнопка 1..6, 0 - никакая
 let ports = [], autostart = false, cfgPath = '', version = '';
+let shotFolder = '';       // папка скриншотов по умолчанию (если в настройках пусто)
 let rec = null;            // запись сочетания клавиш
 const down = new Set(), held = new Set();   // кнопки, нажатые сейчас на плате
 
@@ -348,7 +349,7 @@ function renderAll() {
 
 // ================= действия =================
 const ACTIONS = [
-  ['hotkey', 'Сочетание клавиш'], ['text', 'Напечатать текст'], ['open', 'Открыть'], ['run', 'Команда'],
+  ['hotkey', 'Сочетание клавиш'], ['text', 'Напечатать текст'], ['open', 'Открыть'], ['run', 'Команда'], ['screenshot', 'Скриншот'],
   ['media', 'Медиа'], ...(MAC ? [['lang', 'Язык ввода']] : []), ['page', 'Страница'], ['led', 'Светодиод'],
   ['ledsAuto', 'Погасить все индикаторы'], ['delay', 'Пауза'],
 ];
@@ -362,6 +363,26 @@ function langs() {
   return LANGS;
 }
 const langName = id => (langs().find(l => l.id === id) || {}).name || id.split('.').pop();
+// Мониторы для действия «Скриншот» (слева направо): спрашиваем у программы, когда понадобятся
+let MONITORS = null, monitorsErr = '';
+function monitors() {
+  if (MONITORS === null) {
+    MONITORS = [];
+    invoke('list_monitors').then(l => { MONITORS = l; monitorsErr = ''; renderDeck(); renderEditor(); })
+      .catch(e => { monitorsErr = String(e); renderEditor(); });
+  }
+  return MONITORS;
+}
+const monLabel = id => { const m = monitors().find(m => m.id === id); return m ? 'монитор ' + m.n : 'монитор не подключён'; };
+const SHOT_TO = [['file', 'В папку'], ['clipboard', 'В буфер'], ['both', 'Туда и туда']];
+// Имя файла по шаблону - как его сделает программа (shot::file_name)
+function shotName(pattern, n) {
+  const d = new Date(), z = v => String(v).padStart(2, '0');
+  const map = { Y: d.getFullYear(), m: z(d.getMonth() + 1), d: z(d.getDate()), H: z(d.getHours()), M: z(d.getMinutes()), S: z(d.getSeconds()), N: n, '%': '%' };
+  const s = (pattern || '').replace(/%(.)/g, (all, c) => c in map ? map[c] : all)
+    .replace(/[\\/:*?"<>|\x00-\x1f]/g, '-').trim().replace(/[. ]+$/, '');
+  return (s || 'Скриншот') + '.png';
+}
 const MEDIA = [['prev', '⏮ Назад'], ['playPause', '⏯ Пауза'], ['next', '⏭ Вперёд'], ['volumeDown', '🔉 Тише'], ['volumeUp', '🔊 Громче'], ['mute', '🔇 Без звука']];
 const PAT = [['solid', 'Горит'], ['blink', 'Мигает'], ['breathe', 'Дыхание'], ['strobe', 'Вспышка'], ['run', 'Бегущие огни']];
 const PRESS_FX = [['off', 'Выкл'], ['flash', 'Вспышка'], ['run', 'Бегущие огни'], ['wave', 'Волна']];
@@ -376,7 +397,7 @@ function newAction(type) {
     hotkey: { type, keys: '', mode: 'tap' }, text: { type, text: '' }, open: { type, target: '' }, run: { type, command: '' },
     media: { type, key: 'playPause' }, lang: { type, to: 'next' }, page: { type, to: 'next' },
     led: { type, led: 0, mode: 'toggle', color: '#ff0000', color2: '#000000', pattern: 'solid', ms: 1000 },
-    ledsAuto: { type }, delay: { type, ms: 200 },
+    ledsAuto: { type }, delay: { type, ms: 200 }, screenshot: { type, monitor: '', to: 'file' },
   }[type];
 }
 const emptyBinding = () => ({ label: '', press: [], tap: [], hold: [], release: [] });
@@ -409,6 +430,7 @@ function describe(a) {
     case 'led': return (a.led ? 'Светодиод ' + a.led : 'Все светодиоды') + { toggle: ' вкл/выкл', on: ' зажечь', off: ' погасить' }[a.mode || 'toggle'];
     case 'ledsAuto': return 'Погасить индикаторы';
     case 'delay': return 'Пауза ' + a.ms + ' мс';
+    case 'screenshot': return 'Скриншот: ' + (a.monitor ? monLabel(a.monitor) : 'под курсором') + { file: '', clipboard: ' → буфер', both: ' → папка+буфер' }[a.to || 'file'];
   }
   return '?';
 }
@@ -486,13 +508,18 @@ function renderEditor() {
   }
   const k = key, p = C.pages[sel], b = p.keys[k - 1];
   const menu = C.device.menuKey === k;
+  const setMenu = v => { C.device.menuKey = v; save(true); renderDeck(); renderEditor(); renderDev(); };
   box.replaceChildren(card('Кнопка ' + k + ' · ' + (p.name || 'страница'),
     menu && h('div', { class: 'banner' },
       h('span', {}, 'Сейчас это кнопка меню: она листает страницы прямо на плате (удержание — на первую). Её бинды ниже не работают.'),
-      h('button', { class: 'btn', onclick: () => { C.device.menuKey = 0; save(true); renderDeck(); renderEditor(); renderDev(); } }, 'Сделать обычной')),
+      h('button', { class: 'btn', onclick: () => setMenu(0) }, 'Сделать обычной')),
     field('Подпись', h('input', { type: 'text', value: b.label, placeholder: summary(b) || 'например, «Копировать»',
       oninput: e => { b.label = e.target.value; save(); renderDeck(); } })),
-    trigs().map(([t, title, hint]) => trigBlock(b, t, title, hint))));
+    trigs().map(([t, title, hint]) => trigBlock(b, t, title, hint)),
+    // обратно в кнопку меню - здесь же, а не только на вкладке «Плата»: кнопка меню одна на все страницы
+    !menu && h('div', { class: 'btns' }, h('button', { class: 'btn sm', onclick: () => setMenu(k),
+      title: 'Будет листать страницы прямо на плате (удержание — на первую) на всех страницах. Её бинды перестанут работать' },
+      C.device.menuKey ? 'Сделать кнопкой меню вместо ' + C.device.menuKey : 'Сделать кнопкой меню'))));
 }
 
 function trigBlock(b, t, title, hint) {
@@ -548,10 +575,12 @@ function actionBody(a, changed, hold) {
           'Раскладка не важна. ⌘Q, ⌘W, ⌘H занимает само окно — их впиши руками.'),
     ];
     case 'text': return [h('textarea', { rows: 2, placeholder: 'Что напечатать', value: a.text || '', oninput: e => { a.text = e.target.value; changed(); } })];
-    case 'open': return [text('target', MAC ? 'https://…, ~/Documents или Safari' : 'https://… или путь'),
-      h('div', { class: 'hint' }, 'Ссылка, файл, папка' + (MAC ? ' или название программы.' : '.'))];
+    case 'open': return [text('target', MAC ? 'https://…, ~/Documents или Safari' : 'https://…, ~/Documents или notepad'),
+      h('div', { class: 'hint' }, MAC ? 'Ссылка, файл, папка или название программы.'
+        : 'Ссылка, файл, папка или программа: имя (notepad, chrome) или полный путь к .exe.')];
     case 'run': return [text('command', MAC ? 'say "Привет"' : 'notepad'),
-      h('div', { class: 'hint' }, 'Команда оболочки, выполняется в фоне. Если она завершится с ошибкой — будет видно в журнале.')];
+      h('div', { class: 'hint' }, (MAC ? 'Команда оболочки, выполняется в фоне.' : 'Команда cmd, выполняется в фоне без окна (нужно окно — через start).') +
+        ' Если она завершится с ошибкой — будет видно в журнале.')];
     case 'media': return [h('div', { class: 'pats three' }, MEDIA.map(([v, t]) =>
       h('button', { type: 'button', class: v === a.key ? 'on' : '', onclick: () => { a.key = v; changed(true); } }, t)))];
     case 'lang': {
@@ -584,6 +613,17 @@ function actionBody(a, changed, hold) {
     ];
     case 'ledsAuto': return [h('div', { class: 'hint' }, 'Гасит все индикаторы, зажжённые действиями «Светодиод»: лента снова показывает подсветку страницы.')];
     case 'delay': return [slider({ label: 'Сколько ждать', min: 50, max: 5000, step: 50, value: a.ms, fmt: v => v + ' мс', onInput: v => { a.ms = v; changed(); } })];
+    case 'screenshot': {
+      const list = monitors();
+      const opts = [['', 'Тот, где курсор'], ...list.map(m => [m.id,
+        m.n + ' · ' + (m.name || 'Монитор') + ' · ' + m.width + '×' + m.height + (m.primary ? ' · основной' : '') + (m.hdr ? ' · HDR' : '')])];
+      if (a.monitor && !list.some(m => m.id === a.monitor)) opts.push([a.monitor, 'Монитор не подключён']);
+      return [field('Монитор', select(opts, a.monitor || '', v => { a.monitor = v; changed(true); })),
+        field('Куда', seg(SHOT_TO, a.to || 'file', v => { a.to = v; changed(); })),
+        monitorsErr && h('div', { class: 'hint' }, 'Мониторы не получить: ' + monitorsErr),
+        h('div', { class: 'hint' }, 'Весь монитор, PNG без потерь. Мониторы пронумерованы слева направо. Папка, имя файла и звук — общие для всех скриншотов: ',
+          h('a', { href: '#', onclick: e => { e.preventDefault(); showTab('dev'); } }, 'вкладка «Плата» → «Скриншоты»'), '.')];
+    }
   }
   return [];
 }
@@ -759,6 +799,7 @@ function renderDev() {
       ['Красный', 'Зелёный', 'Синий'].map((t, k) => slider({ label: t, min: 0, max: 255, value: d.whiteBalance[k], color: ['#ff4d4f', '#2fd27a', '#3d8bff'][k],
         onInput: v => { d.whiteBalance[k] = v; save(); } })),
       h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => set({ whiteBalance: [255, 255, 255] }, true) }, 'Сбросить баланс'))),
+    shotsCard(),
     card('Программа',
       toggle({ label: 'Запускать при входе в систему', hint: 'сразу в трей, без окна', value: autostart, id: 'autoSw',
         onChange: v => invoke('set_autostart', { on: v }).then(() => autostart = v).catch(e => { toast(String(e)); $('#autoSw').checked = autostart; }) }),
@@ -768,6 +809,29 @@ function renderDev() {
   );
   paintConn();
 }
+// Общее для всех действий «Скриншот»: папка, имя файла, звук
+function shotsCard() {
+  const s = C.screenshots;
+  const path = (key, ph) => h('input', { type: 'text', value: s[key] || '', placeholder: ph, spellcheck: false, autocomplete: 'off',
+    oninput: e => { s[key] = e.target.value; save(); } });
+  const example = h('div', { class: 'hint' }, 'Например: ' + shotName(s.name, 1));
+  return card('Скриншоты',
+    h('p', { class: 'hint' }, 'Для действия «Скриншот» на кнопках: весь монитор, PNG без потерь — в папку и/или в буфер обмена.'),
+    field('Папка', h('div', { class: 'inrow' }, path('folder', shotFolder),
+      h('button', { class: 'btn', onclick: () => invoke('pick_folder').then(p => { if (p) { s.folder = p; save(true); renderDev(); } }) }, 'Выбрать…'),
+      h('button', { class: 'btn', title: 'Открыть папку', onclick: () => invoke('test_actions', { actions: [{ type: 'open', target: s.folder.trim() || shotFolder }], what: 'Папка скриншотов' }) }, 'Открыть')),
+      'Пусто — ' + shotFolder),
+    field('Имя файла', h('input', { type: 'text', value: s.name, spellcheck: false, autocomplete: 'off',
+      oninput: e => { s.name = e.target.value; save(); example.textContent = 'Например: ' + shotName(s.name, 1); } }),
+      '%Y-%m-%d — дата, %H-%M-%S — время, %N — номер монитора. Два снимка в одну секунду получат « (2)» в конце.'),
+    example,
+    field('Звук', h('div', { class: 'inrow' }, path('sound', 'без звука'),
+      h('button', { class: 'btn', onclick: () => invoke('pick_sound').then(p => { if (p) { s.sound = p; save(true); renderDev(); } }) }, 'Выбрать…'),
+      h('button', { class: 'btn', title: 'Послушать', onclick: () => invoke('play_sound', { path: s.sound || '' }).catch(e => toast(String(e))) }, '▶'),
+      h('button', { class: 'btn', title: 'Без звука', onclick: () => { s.sound = ''; save(true); renderDev(); } }, '✕')),
+      'WAV или MP3: щелчок в момент снимка. Пусто — без звука.'));
+}
+
 function paintConn() {
   const el = $('#conn');
   if (!el) return;
@@ -820,6 +884,7 @@ async function start() {
   S = st.status;
   LOG = st.log;
   cfgPath = st.configPath;
+  shotFolder = st.shotFolder;
   version = st.version;
   sel = S.connected && S.page < C.pages.length ? S.page : 0;
   renderAll();

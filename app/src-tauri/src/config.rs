@@ -16,6 +16,32 @@ pub const MAX_PAGES: usize = 8; // как MAX_PAGES в прошивке (пла�
 pub struct Config {
     pub device: Device,
     pub pages: Vec<Page>,
+    pub screenshots: Screenshots,
+}
+
+// Общее для всех действий «Скриншот»: куда класть файлы, как их называть, каким звуком щёлкать
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Screenshots {
+    pub folder: String, // "" - «Изображения/Screenshots» пользователя
+    pub name: String,   // шаблон имени файла без .png: %Y %m %d %H %M %S - дата и время, %N - номер монитора
+    pub sound: String,  // "" - без звука, иначе путь к WAV или MP3
+}
+
+impl Default for Screenshots {
+    fn default() -> Self {
+        Screenshots { folder: String::new(), name: "Скриншот %Y-%m-%d %H-%M-%S".into(), sound: String::new() }
+    }
+}
+
+// Куда девать скриншот
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ShotTo {
+    #[default]
+    File,      // PNG в папку
+    Clipboard, // в буфер обмена
+    Both,
 }
 
 // Настройки платы: при подключении программа отправляет их плате (команда set)
@@ -184,6 +210,13 @@ pub enum Action {
         #[serde(default)]
         ms: u32,
     },
+    // снимок монитора: monitor - id из списка мониторов, "" - тот, где сейчас курсор
+    Screenshot {
+        #[serde(default)]
+        monitor: String,
+        #[serde(default)]
+        to: ShotTo,
+    },
 }
 
 fn default_page_to() -> String {
@@ -272,6 +305,15 @@ impl Action {
                 id => format!("язык {}", id.rsplit('.').next().unwrap_or(id)), // com.apple.keylayout.Russian -> Russian
             },
             Action::Delay { ms } => format!("пауза {ms} мс"),
+            Action::Screenshot { monitor, to } => format!(
+                "скриншот{} {}",
+                if monitor.is_empty() { " монитора под курсором" } else { "" },
+                match to {
+                    ShotTo::File => "в папку",
+                    ShotTo::Clipboard => "в буфер обмена",
+                    ShotTo::Both => "в папку и буфер обмена",
+                }
+            ),
         }
     }
 }
@@ -339,6 +381,7 @@ impl Default for Config {
         let open = |t: &str| Action::Open { target: t.into() };
         Config {
             device: Device::default(),
+            screenshots: Screenshots::default(),
             pages: vec![
                 Page {
                     name: "Медиа".into(),
@@ -465,6 +508,19 @@ mod tests {
         assert_eq!(c.device.brightness, 80); // остальное - по умолчанию
         let l: Led = serde_json::from_str(r##"{"color":"#00ff00","pattern":"run","ms":800}"##).unwrap();
         assert_eq!(l.pattern, Pattern::Run);
+    }
+
+    #[test]
+    fn screenshot_from_ui_json() {
+        let a: Vec<Action> = serde_json::from_str(r#"[{"type":"screenshot"},{"type":"screenshot","monitor":"m2","to":"both"}]"#).unwrap();
+        assert_eq!(a[0], Action::Screenshot { monitor: String::new(), to: ShotTo::File });
+        assert_eq!(a[1], Action::Screenshot { monitor: "m2".into(), to: ShotTo::Both });
+        assert_eq!(a[0].describe(), "скриншот монитора под курсором в папку");
+        // старый config.json без раздела скриншотов читается, раздел - по умолчанию
+        let c: Config = serde_json::from_str(r#"{"pages":[]}"#).unwrap();
+        assert_eq!(c.screenshots, Screenshots::default());
+        let s: Screenshots = serde_json::from_str(r#"{"folder":"D:\\Shots"}"#).unwrap();
+        assert_eq!((s.folder.as_str(), s.name.as_str()), ("D:\\Shots", "Скриншот %Y-%m-%d %H-%M-%S"));
     }
 
     #[test]

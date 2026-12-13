@@ -6,13 +6,15 @@
 // Удержание действует, пока кнопку держат: сочетания клавиш зажаты, светодиоды горят. Отпустили кнопку -
 // клавиши отпускаются, светодиоды гаснут (лента возвращается как была). Остальное (текст, ссылки, команды,
 // медиа, язык) выполняется один раз, когда началось удержание.
-use crate::config::{color, Action, KeyMode, LedMode, Media};
+use crate::config::{color, Action, KeyMode, LedMode, Media, ShotTo};
 use crate::deck::DeckMsg;
 use crate::hotkey::{self, Combo, KeyName, Mod};
 use crate::lang;
 use crate::session::Look;
 use crate::state::{Hub, Level};
+use crate::{shot, sound};
 use enigo::{Direction, Enigo, Key, Keyboard, NewConError, Settings};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
@@ -41,12 +43,12 @@ pub enum Hold {
 /// false - программа закрывается
 pub type MainThread = Arc<dyn Fn(Box<dyn FnOnce() + Send>) -> bool + Send + Sync>;
 
-pub fn spawn(hub: Hub, deck: Sender<DeckMsg>, main: MainThread) -> Sender<Job> {
+pub fn spawn(hub: Hub, deck: Sender<DeckMsg>, main: MainThread, shots: shot::Env) -> Sender<Job> {
     let (tx, rx) = mpsc::channel::<Job>();
     thread::Builder::new()
         .name("actions".into())
         .spawn(move || {
-            let mut r = Runner { keyboard: KeyboardSlot::default(), hub, deck, main, held: vec![] };
+            let mut r = Runner { keyboard: KeyboardSlot::default(), hub, deck, main, shots, held: vec![] };
             for job in rx {
                 let hold = match job.hold {
                     Hold::End(k) => {
@@ -73,6 +75,7 @@ struct Runner {
     hub: Hub,
     deck: Sender<DeckMsg>,
     main: MainThread,
+    shots: shot::Env,
     held: Vec<(u8, Combo)>, // сочетания, зажатые удержанием: кнопка и сочетание
 }
 
@@ -97,7 +100,13 @@ impl Runner {
             Action::Media { key } => {
                 self.keyboard.get(&self.hub)?.key(media_key(*key), Direction::Click).map_err(|e| format!("не удалось нажать: {e}"))
             }
-            Action::Open { target } => start(open_command(straight_quotes(target).trim())?, &self.hub, a.describe()),
+            Action::Open { target } => {
+                let target = straight_quotes(target);
+                if target.trim().is_empty() {
+                    return Err("не задано, что открыть".into());
+                }
+                open(target.trim(), &self.hub, a.describe())
+            }
             Action::Run { command } => {
                 let command = straight_quotes(command);
                 if command.trim().is_empty() {
@@ -135,7 +144,30 @@ impl Runner {
                 thread::sleep(Duration::from_millis((*ms).min(MAX_DELAY_MS) as u64));
                 Ok(())
             }
+            Action::Screenshot { monitor, to } => self.screenshot(monitor, *to),
         }
+    }
+
+    /// Снять монитор здесь (это быстро), щёлкнуть звуком, а PNG и буфер обмена - в своём потоке
+    fn screenshot(&self, monitor: &str, to: ShotTo) -> Result<(), String> {
+        let at = shot::now();
+        let (m, frame) = shot::capture(monitor)?;
+        let cfg = self.hub.config().screenshots.clone();
+        if !cfg.sound.trim().is_empty() {
+            if let Err(e) = sound::play(&expand_home(cfg.sound.trim())) {
+                self.hub.log(Level::Warn, format!("Звук скриншота: {e}"));
+            }
+        }
+        let dir = match cfg.folder.trim() {
+            "" => self.shots.default_folder.clone(),
+            f => PathBuf::from(expand_home(f)),
+        };
+        let (hub, env) = (self.hub.clone(), self.shots.clone());
+        thread::spawn(move || match shot::deliver(&m, frame, to, &cfg, &dir, &env, at) {
+            Ok(done) => hub.log(Level::Info, format!("Скриншот: {} → {done}", m.title())),
+            Err(e) => hub.log(Level::Error, format!("Скриншот: {} — {e}", m.title())),
+        });
+        Ok(())
     }
 
     /// Кнопку k отпустили: отпустить её сочетания (в обратном порядке) и погасить её светодиоды
@@ -256,6 +288,11 @@ pub fn open_keyboard_settings() {
     let _ = Command::new("open").arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility").spawn();
 }
 
+/// Сколько держится клавиша в режиме «Нажать». Мгновенное нажатие-отпускание (одной пачкой) замечают не все:
+/// Windows Terminal проверяет Alt/Ctrl, когда уже обрабатывает букву, - а их к тому времени отпустили, и Alt+K
+/// доходил до Claude Code просто буквой. OBS опрашивает клавиши раз в 25 мс. Человек держит клавишу дольше
+const TAP_HOLD: Duration = Duration::from_millis(40);
+
 fn press(e: &mut Enigo, c: &Combo, mode: KeyMode) -> Result<(), String> {
     let mods: Vec<Key> = c.mods.iter().map(|m| mod_key(*m)).collect();
     let key = c.key.map(key_of).transpose()?;
@@ -266,7 +303,11 @@ fn press(e: &mut Enigo, c: &Combo, mode: KeyMode) -> Result<(), String> {
                 e.key(*m, Direction::Press).map_err(err)?;
             }
             if let Some(k) = key {
-                e.key(k, Direction::Click).map_err(err)?;
+                e.key(k, Direction::Press).map_err(err)?;
+            }
+            thread::sleep(TAP_HOLD);
+            if let Some(k) = key {
+                e.key(k, Direction::Release).map_err(err)?;
             }
             for m in mods.iter().rev() {
                 e.key(*m, Direction::Release).map_err(err)?;
@@ -292,6 +333,19 @@ fn press(e: &mut Enigo, c: &Combo, mode: KeyMode) -> Result<(), String> {
     Ok(())
 }
 
+// Windows: левые модификаторы, как у настоящей клавиатуры. Windows Terminal смотрит именно левый или правый
+// Alt/Ctrl, а «общий» VK_MENU/VK_CONTROL от SendInput может не увидеть
+#[cfg(windows)]
+fn mod_key(m: Mod) -> Key {
+    match m {
+        Mod::Cmd => Key::LWin,
+        Mod::Ctrl => Key::LControl,
+        Mod::Alt => Key::LMenu,
+        Mod::Shift => Key::LShift,
+    }
+}
+
+#[cfg(not(windows))]
 fn mod_key(m: Mod) -> Key {
     match m {
         Mod::Cmd => Key::Meta,
@@ -355,43 +409,129 @@ fn media_key(m: Media) -> Key {
 
 // ================================================ // ПРОГРАММЫ, ССЫЛКИ, КОМАНДЫ
 // Ссылка (https://...), путь (/... или ~/...) - открыть; иначе на macOS - программа по имени ("Safari")
-fn open_command(target: &str) -> Result<Command, String> {
-    if target.is_empty() {
-        return Err("не задано, что открыть".into());
-    }
+#[cfg(not(windows))]
+fn open(target: &str, hub: &Hub, what: String) -> Result<(), String> {
     let path = expand_home(target);
     #[cfg(target_os = "macos")]
-    {
+    let c = {
         let mut c = Command::new("open");
         if target.contains("://") || target.starts_with('/') || target.starts_with('~') {
             c.arg(path);
         } else {
             c.arg("-a").arg(target);
         }
-        Ok(c)
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let mut c = Command::new("cmd");
-        c.args(["/C", "start", ""]).arg(path);
-        Ok(c)
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
+        c
+    };
+    #[cfg(not(target_os = "macos"))]
+    let c = {
         let mut c = Command::new("xdg-open");
         c.arg(path);
-        Ok(c)
-    }
+        c
+    };
+    start(c, hub, what)
 }
 
+/// Windows: как двойной щелчок в Проводнике (ShellExecuteEx) - ссылка, файл, папка или программа по имени (notepad, chrome).
+/// Не через `cmd /C start`: cmd режет ссылку по & (…watch?v=x&t=10 открывалась без &t=10) и мелькает окном консоли
+#[cfg(windows)]
+fn open(target: &str, _hub: &Hub, _what: String) -> Result<(), String> {
+    use std::ffi::{c_void, OsStr};
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr::{null, null_mut};
+
+    #[repr(C)]
+    struct ShellExecuteInfoW {
+        cb_size: u32,
+        f_mask: u32,
+        hwnd: *mut c_void,
+        verb: *const u16,
+        file: *const u16,
+        parameters: *const u16,
+        directory: *const u16,
+        show: i32,
+        inst_app: *mut c_void,
+        id_list: *mut c_void,
+        class: *const u16,
+        hkey_class: *mut c_void,
+        hot_key: u32,
+        icon_or_monitor: *mut c_void,
+        process: *mut c_void,
+    }
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteExW(info: *mut ShellExecuteInfoW) -> i32;
+    }
+    #[link(name = "ole32")]
+    extern "system" {
+        fn CoInitializeEx(reserved: *const c_void, coinit: u32) -> i32;
+    }
+    const COINIT_APARTMENTTHREADED: u32 = 0x2;
+    const COINIT_DISABLE_OLE1DDE: u32 = 0x4;
+    const SEE_MASK_NOASYNC: u32 = 0x100;
+    const SEE_MASK_FLAG_NO_UI: u32 = 0x400; // без окон с ошибками: ошибка уйдёт в журнал, как у остальных действий
+    const SW_SHOWNORMAL: i32 = 1;
+
+    // ShellExecuteEx может отдать работу расширениям Проводника, им нужен COM в этом потоке (так советует Microsoft).
+    // Поток действий живёт до выхода из программы: включаем COM один раз и не выключаем
+    thread_local!(static COM: () = unsafe {
+        CoInitializeEx(null(), COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    });
+    COM.with(|_| ());
+
+    let wide = |s: &str| OsStr::new(s).encode_wide().chain(Some(0)).collect::<Vec<u16>>();
+    let (verb, file) = (wide("open"), wide(&expand_home(target)));
+    let mut info = ShellExecuteInfoW {
+        cb_size: std::mem::size_of::<ShellExecuteInfoW>() as u32,
+        f_mask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        hwnd: null_mut(),
+        verb: verb.as_ptr(),
+        file: file.as_ptr(),
+        parameters: null(),
+        directory: null(),
+        show: SW_SHOWNORMAL,
+        inst_app: null_mut(),
+        id_list: null_mut(),
+        class: null(),
+        hkey_class: null_mut(),
+        hot_key: 0,
+        icon_or_monitor: null_mut(),
+        process: null_mut(),
+    };
+    if unsafe { ShellExecuteExW(&mut info) } != 0 {
+        return Ok(());
+    }
+    let e = std::io::Error::last_os_error();
+    Err(match e.raw_os_error() {
+        Some(2 | 3) => "не найдено: нет такого файла, папки или программы".into(),
+        Some(5) => "нет доступа".into(),
+        Some(1155) => "нет программы, которая открывает такие файлы".into(), // ERROR_NO_ASSOCIATION
+        Some(1223) => "отменено".into(),                                   // отказались в окне UAC
+        _ => format!("Windows не открыла: {e}"),
+    })
+}
+
+/// "~/Documents" -> папка пользователя/Documents. На Windows переменной HOME обычно нет, там USERPROFILE
 fn expand_home(s: &str) -> String {
-    match (s.strip_prefix("~/"), std::env::var("HOME")) {
-        (Some(rest), Ok(home)) => format!("{home}/{rest}"),
-        _ => s.to_string(),
+    let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    home_path(s, std::env::var(var).ok().as_deref())
+}
+
+fn home_path(s: &str, home: Option<&str>) -> String {
+    let Some(home) = home.filter(|h| !h.is_empty()) else { return s.to_string() };
+    let home = home.trim_end_matches(['/', '\\']);
+    if s == "~" {
+        return home.to_string();
+    }
+    let rest = s.strip_prefix("~/").or_else(|| if cfg!(windows) { s.strip_prefix("~\\") } else { None });
+    match rest {
+        // на Windows путь целиком с обратными косыми: не все программы понимают смешанные
+        Some(rest) if cfg!(windows) => format!("{home}\\{}", rest.replace('/', "\\")),
+        Some(rest) => format!("{home}/{rest}"),
+        None => s.to_string(),
     }
 }
 
-// Через оболочку входа (-l): программа, запущенная не из терминала, иначе не видит PATH из ~/.zprofile (brew и т.п.)
+// macOS и Linux: через оболочку входа (-l), иначе запущенная не из терминала программа не видит PATH из ~/.zprofile (brew и т.п.)
 fn shell(command: &str) -> Command {
     #[cfg(unix)]
     {
@@ -402,10 +542,15 @@ fn shell(command: &str) -> Command {
         c.arg("-lc").arg(command);
         c
     }
+    // Windows: команда уходит в cmd как есть. Обычное экранирование Rust (\") cmd не понимает - ломались кавычки:
+    // `"C:\Program Files\…"` не запускался. С /S cmd снимает только первую и последнюю кавычку вокруг команды.
+    // Без окна консоли - иначе на каждую команду мелькает чёрное окно (своё окно - через `start`)
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let mut c = Command::new("cmd");
-        c.arg("/C").arg(command);
+        c.raw_arg(format!("/S /C \"{command}\"")).creation_flags(CREATE_NO_WINDOW);
         c
     }
 }
@@ -459,6 +604,36 @@ mod tests {
         assert_eq!(mode(), 1);
         assert!(system_hotkeys(true));
         assert_eq!(mode(), 0);
+    }
+
+    #[test]
+    fn home_in_paths() {
+        let sep = std::path::MAIN_SEPARATOR;
+        assert_eq!(home_path("~/Docs/a", Some("H")), format!("H{sep}Docs{sep}a"));
+        assert_eq!(home_path("~", Some("H/")), "H");
+        assert_eq!(home_path("~/a", None), "~/a"); // папка пользователя неизвестна - как есть
+        assert_eq!(home_path("~user/a", Some("H")), "~user/a");
+        assert_eq!(home_path("https://x.com/~/a", Some("H")), "https://x.com/~/a");
+    }
+
+    // ShellExecuteEx отвечает понятной ошибкой и не показывает окон (заодно проверка описания структуры для Windows)
+    #[cfg(windows)]
+    #[test]
+    fn open_missing_file_is_error_on_windows() {
+        let hub = Hub::new(crate::config::Config::default(), Arc::new(|_| {}));
+        let err = open(r"C:\нет-такой-папки-streamdeck\файл.txt", &hub, String::new()).unwrap_err();
+        assert!(err.starts_with("не найдено"), "{err}");
+    }
+
+    // кавычки внутри команды доходят до cmd как есть: обычное экранирование Rust (\") cmd не понимает
+    #[cfg(windows)]
+    #[test]
+    fn quoted_command_runs_on_windows() {
+        let out = shell(r#"if "a b"=="a b" echo ok"#).output().expect("cmd");
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "ok");
+        let out = shell(&straight_quotes("echo “x y”")).output().expect("cmd");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "\"x y\"");
     }
 
     // команда с кавычками, которые подставила macOS, теперь выполняется
