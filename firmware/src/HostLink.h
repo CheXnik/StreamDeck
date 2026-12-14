@@ -8,7 +8,7 @@
 #include <Arduino.h>
 #include "Keys.h"
 
-#define PROTOCOL_VERSION 3      // растёт, когда программу на компьютере нужно менять вместе с прошивкой
+#define PROTOCOL_VERSION 4      // растёт, когда программу на компьютере нужно менять вместе с прошивкой
 
 void hostBegin();               // открыть порт и сообщить состояние (вдруг программа уже ждёт)
 void hostTick();
@@ -16,3 +16,4 @@ bool hostConnected();
 void hostKey(uint8_t num, KeyEvent e, const Key& key);   // событие кнопки num (1..NUM_KEYS) -> программе
 void hostPage();                // страница сменилась -> программе
 void hostState();               // всё состояние -> программе
+void hostSleep();               // плата засыпает -> в порт (программы в это время нет, но видно в мониторе порта)

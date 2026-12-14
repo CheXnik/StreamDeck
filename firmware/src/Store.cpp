@@ -24,6 +24,7 @@ void settingsToJson(JsonObject o) {
   o["bright"] = cfg.bright;
   JsonArray wb = o["wb"].to<JsonArray>();
   for (uint8_t i = 0; i < 3; i++) wb.add(cfg.wb[i]);
+  o["eq"] = cfg.eq;
   o["rev"] = cfg.reversed;
   o["pages"] = cfg.pages;
   o["menu"] = cfg.menuKey;
@@ -46,6 +47,7 @@ void settingsFromJson(JsonObjectConst o) {
     int v = wb[i] | (int)cfg.wb[i];
     cfg.wb[i] = constrain(v, 0, 255);
   }
+  cfg.eq = readNum(o, "eq", cfg.eq, 0, 100);
   cfg.reversed = o["rev"] | cfg.reversed;
   cfg.pages = readNum(o, "pages", cfg.pages, 1, MAX_PAGES);
   cfg.menuKey = readNum(o, "menu", cfg.menuKey, 0, NUM_KEYS);
@@ -95,4 +97,8 @@ void storeChanged() {
 
 void storeTick() {
   if (dirtyAt && millis() - dirtyAt >= SAVE_DELAY_MS) storeSaveNow();
+}
+
+void storeFlush() {
+  if (dirtyAt) storeSaveNow();
 }

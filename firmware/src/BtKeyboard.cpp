@@ -122,3 +122,17 @@ void kbSet(uint8_t mods, const uint8_t* keys, uint8_t n) {
 void kbReleaseAll() {
   kbSet(0, nullptr, 0);
 }
+
+void kbEnd() {
+  NimBLEServer* server = NimBLEDevice::getServer();
+  if (server) {
+    server->advertiseOnDisconnect(false);    // не звать компьютер обратно
+    NimBLEDevice::stopAdvertising();
+    // Отключиться самой: компьютер сразу видит, что клавиатура ушла, а не ждёт, пока связь истечёт
+    for (uint16_t h : server->getPeerDevices()) server->disconnect(h);
+    for (uint32_t t = millis(); server->getConnectedCount() && millis() - t < 300;) delay(10);
+  }
+  NimBLEDevice::deinit();                    // Bluetooth выключен целиком, вместе с радио (объекты остаются целыми)
+  secured = false;
+  subscribed = false;
+}

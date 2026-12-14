@@ -4,7 +4,11 @@
 #include <LittleFS.h>
 #include <driver/rmt.h>                      // вывод на ленту (см. «ВЫВОД НА ЛЕНТУ»)
 #include <soc/soc_caps.h>                    // размер памяти RMT
+#include <esp_sleep.h>                       // сон (см. «СОН»)
+#include <driver/gpio.h>
+#include <hal/usb_serial_jtag_ll.h>          // уйти из USB на время сна
 #include "App.h"
+#include "ColorEq.h"
 #include "Effects.h"
 #include "Keys.h"
 #include "Store.h"
@@ -137,16 +141,21 @@ void stripBegin() {
   rmt_driver_install(RMT_CH, 0, 0);
 }
 
-// Общая яркость, лимит тока и баланс белого
+// Выравнивание цветов, общая яркость, лимит тока и баланс белого
 void showLeds() {
+  CRGB frame[NUM_LEDS];                      // выравнивание - первым: лимит тока считается по тому, что правда загорится
+  for (uint8_t i = 0; i < NUM_LEDS; i++) {
+    frame[i] = leds[i];
+    colorEq(frame[i].raw, cfg.eq);
+  }
   uint8_t bri = cfg.bright;
-  if (CURRENT_LIMIT > 0) bri = calculate_max_brightness_for_power_vmA(leds, NUM_LEDS, bri, 5, CURRENT_LIMIT);
+  if (CURRENT_LIMIT > 0) bri = calculate_max_brightness_for_power_vmA(frame, NUM_LEDS, bri, 5, CURRENT_LIMIT);
   CRGB k(cfg.wb[0], cfg.wb[1], cfg.wb[2]);   // приглушает слишком яркие каналы конкретной ленты, чтобы белый был белым
   k.nscale8(bri);
   uint8_t out[NUM_LEDS * 3];
   for (uint8_t i = 0; i < NUM_LEDS; i++) {
     uint8_t pos = cfg.reversed ? NUM_LEDS - 1 - i : i;
-    CRGB c(scale8(leds[i].r, k.r), scale8(leds[i].g, k.g), scale8(leds[i].b, k.b));
+    CRGB c(scale8(frame[i].r, k.r), scale8(frame[i].g, k.g), scale8(frame[i].b, k.b));
     out[pos * 3 + 0] = c.raw[RGB_BYTE0(COLOR_ORDER)];
     out[pos * 3 + 1] = c.raw[RGB_BYTE1(COLOR_ORDER)];
     out[pos * 3 + 2] = c.raw[RGB_BYTE2(COLOR_ORDER)];
@@ -160,6 +169,75 @@ void showLeds() {
   }
   stripOk = rmt_write_items(RMT_CH, stripBits, STRIP_BITS, true) == ESP_OK;   // ждёт 0.15 мс, пока кадр уйдёт
   memcpy(stripSent, out, sizeof(out));
+}
+
+
+// ================================================ // СОН
+// Программы нет SLEEP_MS подряд и кнопки не трогают (программа не запущена, компьютер спит или выключен, а USB
+// по-прежнему даёт питание) - плата засыпает: лента гаснет, Bluetooth выключается, плата уходит из USB
+// (порт пропадает, как будто её выдернули), процессор спит. Будит любая кнопка. Проснувшись, плата
+// перезагружается: снова появляется в USB и Bluetooth, программа подключается к ней сама.
+// Нажатие, которым будят, только будит: программе оно не приходит, страницу не листает.
+//
+// Сон лёгкий, а не глубокий: из глубокого ESP32-C3 будят только GPIO0..5, а кнопка 6 - на GPIO6. Ток это почти
+// не меняет: погашенные WS2812B всё равно берут около 1 мА каждый, а красный светодиод питания на плате
+// горит всегда - это железо, прошивкой не выключить.
+uint32_t awakeAt = 0;                        // когда последний раз была причина не спать (0 - включение)
+
+static bool anyKeyDown() {
+  for (uint8_t pin : keyPins) {
+    if (digitalRead(pin) == LOW) return true;
+  }
+  return false;
+}
+
+void sleepNow() {
+  hostSleep();
+  delay(20);                                 // чтобы строка успела уйти в монитор порта, если он открыт
+  storeFlush();
+  fill_solid(leds, NUM_LEDS, CRGB::Black);
+  showLeds();
+  kbEnd();
+
+  // Уйти из USB: выключить подтяжку линии D+, по ней компьютер узнаёт, что устройство вставлено. Иначе спящая
+  // плата числилась бы подключённой, а на открытие порта не отвечала бы
+  usb_serial_jtag_pull_override_vals_t off = {};
+  usb_serial_jtag_ll_phy_enable_pull_override(&off);
+
+  // Ядро на время сна отключает все пины (CONFIG_ESP_SLEEP_GPIO_RESET_WORKAROUND), кроме тех, что настроены отдельно.
+  // Кнопки во сне остаются входами с подтяжкой: нажатая тянет пин к GND и будит.
+  for (uint8_t pin : keyPins) {
+    gpio_wakeup_enable((gpio_num_t)pin, GPIO_INTR_LOW_LEVEL);
+    gpio_sleep_sel_dis((gpio_num_t)pin);
+  }
+  esp_sleep_enable_gpio_wakeup();
+  // Данные ленты прижаты к GND: висящий в воздухе вход ленты мог бы поймать помеху и зажечь светодиоды
+  gpio_sleep_set_direction((gpio_num_t)LED_PIN, GPIO_MODE_DISABLE);
+  gpio_sleep_set_pull_mode((gpio_num_t)LED_PIN, GPIO_PULLDOWN_ONLY);
+  gpio_sleep_sel_en((gpio_num_t)LED_PIN);
+
+  esp_light_sleep_start();                   // спим до нажатия
+
+  // Ждать, пока все кнопки отпущены дольше DEBOUNCE_MS (дребезг - не отпускание): иначе после перезагрузки нажатие
+  // пришло бы программе, а кнопка меню перелистнула бы страницу. Не дольше 3 с - вдруг кнопка залипла
+  uint32_t wokeAt = millis(), upAt = wokeAt;
+  while (millis() - wokeAt < 3000) {
+    if (anyKeyDown()) upAt = millis();
+    else if (millis() - upAt >= DEBOUNCE_MS) break;
+    delay(1);
+  }
+  usb_serial_jtag_ll_phy_disable_pull_override();   // вернуться в USB
+  ESP.restart();
+}
+
+// Причина не спать: программа на связи или кнопку держат. Отпустили - отсчёт SLEEP_MS заново
+void sleepTick() {
+  if (!SLEEP_MS) return;
+  uint32_t ms = millis();
+  bool busy = hostConnected();
+  for (const Key& k : keys) busy |= k.down();
+  if (busy) awakeAt = ms;
+  else if (ms - awakeAt >= SLEEP_MS) sleepNow();
 }
 
 
@@ -183,6 +261,7 @@ void loop() {
   hostTick();                                // команды от программы по USB
   keysTick();                                // кнопки -> программе, кнопка меню -> страницы
   storeTick();                               // отложенное сохранение настроек
+  sleepTick();                               // долго нет программы - уснуть до нажатия
 
   uint32_t now = micros();
   if (now - lastFrame >= FRAME_US) {         // ровно FPS кадров в секунду

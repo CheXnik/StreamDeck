@@ -10,6 +10,7 @@
 struct Settings {
   uint8_t bright = STRIP_BRIGHTNESS;  // общая яркость
   uint8_t wb[3] = {255, 255, 255};    // баланс белого: множители R, G, B
+  uint8_t eq = COLOR_EQ;              // выравнивание яркости цветов, 0..100 %
   bool reversed = false;              // лента подключена с другого края - развернуть
   uint8_t pages = PAGES;              // сколько страниц, 1..MAX_PAGES
   uint8_t menuKey = MENU_KEY;         // кнопка меню 1..NUM_KEYS, 0 = нет
@@ -29,6 +30,7 @@ void storeLoad();
 void storeChanged();                  // что-то поменяли - сохранить чуть позже
 void storeTick();
 void storeSaveNow();
+void storeFlush();                    // есть несохранённое - записать сейчас (перед сном), иначе флеш не трогать
 
 void settingsDefault();
 void settingsToJson(JsonObject o);

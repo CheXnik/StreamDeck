@@ -76,6 +76,12 @@ void hostPage() {
   send(doc);
 }
 
+void hostSleep() {
+  JsonDocument doc;
+  doc["t"] = "sleep";
+  send(doc);
+}
+
 
 // ================================================ // КОМАНДЫ ОТ ПРОГРАММЫ
 static void onCommand(const char* s, uint16_t len) {
@@ -92,8 +98,10 @@ static void onCommand(const char* s, uint16_t len) {
   if (lost && strcmp(t, "hello") && strcmp(t, "set") && strcmp(t, "defaults")) hostState();
 
   if (!strcmp(t, "ping")) {              // держит связь, когда больше слать нечего
+    if (kbChanged()) hostBt();           // Bluetooth только что сменился - сначала событием, чтобы pong ему не противоречил
     JsonDocument r;
     r["t"] = "pong";
+    r["bt"] = kbConnected();             // программа сверяется раз в секунду: вдруг событие bt до неё не дошло
     send(r);
 
   } else if (!strcmp(t, "hello")) {      // программа подключилась - отдать ей всё
