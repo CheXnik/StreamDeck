@@ -1,5 +1,6 @@
 #include "HostLink.h"
 #include <ArduinoJson.h>
+#include <esp_app_desc.h>
 #include "App.h"
 #include "Effects.h"
 #include "Store.h"
@@ -11,6 +12,7 @@ static bool lineLong = false;           // строка не влезла в б�
 static uint32_t lastRxMs = 0;           // когда пришло последнее сообщение (0 = ни одного)
 static uint32_t rebootAt = 0;
 static char deviceId[13];               // уникальный id платы (MAC): по нему программа отличает одну плату от другой
+static char buildId[FW_ID_BYTES * 2 + 1];   // сборка прошивки: по ней программа видит, та ли прошивка на плате
 
 static const char* const EVENTS[] = {"", "down", "hold", "up"};   // по порядку KeyEvent
 
@@ -38,6 +40,7 @@ void hostState() {
   doc["name"] = DEVICE_NAME;
   doc["id"] = (const char*)deviceId;
   doc["proto"] = PROTOCOL_VERSION;
+  doc["fw"] = (const char*)buildId;
   doc["keys"] = NUM_KEYS;
   doc["leds"] = NUM_LEDS;
   doc["max"] = MAX_PAGES;
@@ -168,6 +171,10 @@ static void onCommand(const char* s, uint16_t len) {
 void hostBegin() {
   uint64_t mac = ESP.getEfuseMac();
   for (uint8_t i = 0; i < 6; i++) sprintf(deviceId + i * 2, "%02X", (uint8_t)(mac >> (8 * i)));
+  // Начало SHA-256 файла firmware.elf: esptool вписывает его в образ при сборке. Программа читает то же место
+  // во вложенной в неё прошивке (flash.rs, app_hash) и сравнивает
+  const uint8_t* sha = esp_app_get_description()->app_elf_sha256;
+  for (uint8_t i = 0; i < FW_ID_BYTES; i++) sprintf(buildId + i * 2, "%02x", sha[i]);
 
   Serial.setRxBufferSize(1024);          // запас, если программа пришлёт пачку команд
   Serial.setTxBufferSize(1024);

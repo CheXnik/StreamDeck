@@ -51,6 +51,7 @@ pub struct Device {
     pub port: String,          // "" - найти плату самому по USB
     pub brightness: u8,        // общая яркость ленты
     pub white_balance: [u8; 3],
+    pub color_eq: u8,          // выравнивание яркости цветов, 0..100 %: белый не слепит рядом с синим
     pub reversed: bool,        // лента подключена с другого края
     pub menu_key: u8,          // кнопка меню 1..6, 0 - нет: все кнопки биндятся
     pub hold_ms: u16,          // через сколько мс нажатие становится удержанием
@@ -79,6 +80,7 @@ impl Default for Device {
             port: String::new(),
             brightness: 80,
             white_balance: [255, 255, 255],
+            color_eq: 80,
             reversed: false,
             menu_key: 6,
             hold_ms: 600,
@@ -205,7 +207,8 @@ pub enum Action {
     },
     // погасить все индикаторы: лента снова показывает подсветку страницы
     LedsAuto,
-    // язык ввода macOS: "next" - следующий по кругу, иначе id раскладки ("com.apple.keylayout.Russian")
+    // язык ввода macOS: "last" - как ⌃Space (предыдущий, подряд - дальше по недавним), "next" - следующий по кругу,
+    // иначе id раскладки ("com.apple.keylayout.Russian")
     Lang {
         #[serde(default = "default_lang_to")]
         to: String,
@@ -312,6 +315,7 @@ impl Action {
             Action::LedsAuto => "погасить все индикаторы".into(),
             Action::Lang { to } => match to.as_str() {
                 "next" => "следующий язык".into(),
+                "last" => "предыдущий язык".into(),
                 id => format!("язык {}", id.rsplit('.').next().unwrap_or(id)), // com.apple.keylayout.Russian -> Russian
             },
             Action::Delay { ms } => format!("пауза {ms} мс"),
@@ -372,6 +376,7 @@ impl Config {
             }
         }
         let d = &mut self.device;
+        d.color_eq = d.color_eq.min(100);
         d.menu_key = d.menu_key.min(NUM_KEYS as u8);
         d.hold_ms = d.hold_ms.clamp(100, 5000);
         d.page_show_ms = d.page_show_ms.min(10_000);
@@ -491,7 +496,7 @@ mod tests {
         let a: Vec<Action> = serde_json::from_str(
             r#"[{"type":"ledsAuto"},{"type":"led","led":2},{"type":"media","key":"playPause"},
                 {"type":"page","to":"3"},{"type":"delay","ms":200},{"type":"hotkey","keys":"f13","mode":"down"},
-                {"type":"lang"},{"type":"lang","to":"com.apple.keylayout.Russian"}]"#,
+                {"type":"lang"},{"type":"lang","to":"com.apple.keylayout.Russian"},{"type":"lang","to":"last"}]"#,
         )
         .unwrap();
         assert_eq!(a[0], Action::LedsAuto);
@@ -503,6 +508,7 @@ mod tests {
         assert_eq!(a[5], Action::Hotkey { keys: "f13".into(), mode: KeyMode::Down, repeat: false });
         assert_eq!(a[6], Action::Lang { to: "next".into() });
         assert_eq!(a[7].describe(), "язык Russian");
+        assert_eq!(a[8].describe(), "предыдущий язык");
         assert_eq!(serde_json::to_value(&a[0]).unwrap(), serde_json::json!({"type":"ledsAuto"}));
     }
 
@@ -533,6 +539,15 @@ mod tests {
         assert_eq!(c.device.brightness, 80); // остальное - по умолчанию
         let l: Led = serde_json::from_str(r##"{"color":"#00ff00","pattern":"run","ms":800}"##).unwrap();
         assert_eq!(l.pattern, Pattern::Run);
+    }
+
+    // выравнивание цветов: в старом файле его нет - 80 %, больше 100 % не бывает
+    #[test]
+    fn color_eq_default_and_limit() {
+        let d: Device = serde_json::from_str(r#"{"brightness":120}"#).unwrap();
+        assert_eq!(d.color_eq, 80);
+        let d: Device = serde_json::from_str(r#"{"colorEq":250}"#).unwrap();
+        assert_eq!(Config { device: d, ..Default::default() }.normalized().device.color_eq, 100);
     }
 
     #[test]

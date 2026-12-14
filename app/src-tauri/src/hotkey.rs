@@ -176,6 +176,65 @@ pub fn win_vk(c: char) -> Option<u16> {
     })
 }
 
+/// Сочетание -> как его нажимает плата, Bluetooth-клавиатура: модификаторы (биты HID) и код клавиши HID.
+/// Коды HID - это физические клавиши, как у любой USB- или Bluetooth-клавиатуры: раскладка не важна
+pub fn hid(c: &Combo) -> Result<(u8, Option<u8>), String> {
+    let mods = c.mods.iter().fold(0, |m, x| m | hid_mod(*x));
+    let key = c.key.map(|k| hid_key(k).ok_or_else(|| format!("клавишу {k:?} плата нажать не умеет"))).transpose()?;
+    Ok((mods, key))
+}
+
+/// Бит модификатора в отчёте клавиатуры HID (левые клавиши). Win на Windows и ⌘ на Mac - это одна клавиша (GUI)
+pub fn hid_mod(m: Mod) -> u8 {
+    match m {
+        Mod::Ctrl => 0x01,
+        Mod::Shift => 0x02,
+        Mod::Alt => 0x04,
+        Mod::Cmd => 0x08,
+    }
+}
+
+/// Код клавиши HID (страница 7, Keyboard/Keypad)
+pub fn hid_key(k: KeyName) -> Option<u8> {
+    use KeyName::*;
+    Some(match k {
+        Char(c) => match c {
+            'a'..='z' => 0x04 + (c as u8 - b'a'),
+            '1'..='9' => 0x1E + (c as u8 - b'1'),
+            '0' => 0x27,
+            '-' => 0x2D,
+            '=' => 0x2E,
+            '[' => 0x2F,
+            ']' => 0x30,
+            '\\' => 0x31,
+            ';' => 0x33,
+            '\'' => 0x34,
+            '`' => 0x35,
+            ',' => 0x36,
+            '.' => 0x37,
+            '/' => 0x38,
+            _ => return None,
+        },
+        F(n @ 1..=12) => 0x3A + (n - 1),
+        F(n @ 13..=24) => 0x68 + (n - 13),
+        F(_) => return None,
+        Enter => 0x28,
+        Escape => 0x29,
+        Backspace => 0x2A,
+        Tab => 0x2B,
+        Space => 0x2C,
+        Home => 0x4A,
+        PageUp => 0x4B,
+        Delete => 0x4C,
+        End => 0x4D,
+        PageDown => 0x4E,
+        Right => 0x4F,
+        Left => 0x50,
+        Down => 0x51,
+        Up => 0x52,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,6 +306,32 @@ mod tests {
         }
         assert_eq!(mac_keycode(Char('c')), Some(0x08));
         assert_eq!(mac_keycode(F(13)), Some(0x69));
+    }
+
+    #[test]
+    fn every_key_has_hid_code() {
+        for c in CHARS.chars() {
+            assert!(hid_key(Char(c)).is_some(), "нет кода HID для {c}");
+        }
+        for n in 1..=20 {
+            assert!(hid_key(F(n)).is_some());
+        }
+        assert_eq!(hid_key(Char('a')), Some(0x04));
+        assert_eq!(hid_key(Char('z')), Some(0x1D));
+        assert_eq!(hid_key(Char('1')), Some(0x1E));
+        assert_eq!(hid_key(Char('0')), Some(0x27));
+        assert_eq!(hid_key(F(1)), Some(0x3A));
+        assert_eq!(hid_key(F(12)), Some(0x45));
+        assert_eq!(hid_key(F(13)), Some(0x68));
+        assert_eq!(hid_key(Up), Some(0x52));
+    }
+
+    #[test]
+    fn combos_for_the_board() {
+        assert_eq!(hid(&parse("cmd+ctrl").unwrap()), Ok((0x09, None))); // push-to-talk в Discord
+        assert_eq!(hid(&parse("cmd+shift+4").unwrap()), Ok((0x0A, Some(0x21))));
+        assert_eq!(hid(&parse("ctrl+alt+с").unwrap()), Ok((0x05, Some(0x06)))); // русская «с» - та же клавиша C
+        assert_eq!(hid(&parse("f13").unwrap()), Ok((0, Some(0x68))));
     }
 
     #[test]

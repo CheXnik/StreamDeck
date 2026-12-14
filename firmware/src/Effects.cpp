@@ -59,6 +59,7 @@ void drawLeds(CRGB* leds, const Led* src, uint32_t now) {
 
 void drawPage(CRGB* leds, uint8_t page, uint8_t pages, const CRGB* colors) {
   fill_solid(leds, NUM_LEDS, CRGB::Black);
+  if (pages < 2) return;                                  // страница одна - листать нечего, лента тёмная
   for (uint8_t i = 0; i < NUM_LEDS && i < pages; i++) {   // по точке на страницу, каждая своим цветом
     leds[i] = colors[i];
     leds[i].nscale8_video(DOT_DIM);

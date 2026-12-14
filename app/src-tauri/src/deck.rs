@@ -2,11 +2,12 @@
 // Свой поток: находит плату по USB (VID:PID), открывает порт, здоровается, раз в секунду пингует,
 // при обрыве переоткрывает порт раз в секунду. Строки из порта читает ещё один поток (reader) -
 // ожидание данных не мешает пингу и командам из окна. Что отвечать плате, решает Session.
+// Прошить плату (flash.rs): порт отпускается, прошивка идёт в своём потоке, потом связь - заново, как после обрыва.
 use crate::actions::Job;
 use crate::config::LedMode;
 use crate::protocol::{self, FromDeck, USB_PID, USB_VID};
-use crate::session::{Look, Out, Session};
-use crate::state::{DeviceInfo, Hub, Level};
+use crate::session::{Fill, Look, Out, Session};
+use crate::state::{DeviceInfo, FlashState, Hub, Level};
 use serde::Serialize;
 use serde_json::Value;
 use serialport::{SerialPort, SerialPortType};
@@ -22,6 +23,7 @@ const PING: Duration = Duration::from_secs(1); // плата ждёт хоть �
 const HELLO_AGAIN: Duration = Duration::from_secs(2); // плата могла ещё загружаться и не услышать hello
 const SILENT: Duration = Duration::from_secs(6); // порт открыт, а плата молчит - сказать человеку
 const READ_TIMEOUT: Duration = Duration::from_millis(200);
+const AFTER_FLASH: Duration = Duration::from_secs(1); // плата перезагружается в новую прошивку
 
 pub enum DeckMsg {
     Line(u64, FromDeck),  // строка от платы (номер подключения - чтобы не путать со старым портом)
@@ -32,8 +34,11 @@ pub enum DeckMsg {
     HoldLed { key: u8, led: u8, look: Look }, // «Светодиод» в удержании кнопки key: горит, пока её держат
     HoldEnd(u8),          // кнопку отпустили: её светодиоды удержания гаснут
     ClearIndicators,      // действие «Погасить все индикаторы»
-    White(bool),          // «Залить ленту белым» из окна
+    Fill(Fill),           // «Залить ленту белым» / «Показать палитру» из окна
     PressFx,              // показать эффект нажатия (кнопка «Показать» в окне)
+    Keyboard { mods: u8, keys: Vec<u8> }, // плата-клавиатура: зажато ровно это (биты модификаторов и коды HID)
+    Flash(Sender<Result<(), String>>), // прошить плату прошивкой из программы; ответ - когда закончится
+    Flashed(Result<(), String>),       // поток прошивки закончил
 }
 
 pub fn channel() -> (Sender<DeckMsg>, Receiver<DeckMsg>) {
@@ -42,18 +47,22 @@ pub fn channel() -> (Sender<DeckMsg>, Receiver<DeckMsg>) {
 
 /// Как открыть порт по имени. В программе - настоящий порт, в тестах - готовый псевдотерминал
 type Opener = Box<dyn FnMut(&str) -> Result<Box<dyn SerialPort>, String> + Send>;
+/// Как прошить плату на порту. В программе - flash::flash, в тестах - ненастоящая прошивка
+type FlashFn = Arc<dyn Fn(&str, &mut dyn FnMut(FlashState)) -> Result<(), String> + Send + Sync>;
 
 pub fn spawn(hub: Hub, jobs: Sender<Job>, tx: Sender<DeckMsg>, rx: Receiver<DeckMsg>) {
-    spawn_with(hub, jobs, tx, rx, Box::new(open));
+    spawn_with(hub, jobs, tx, rx, Box::new(open), Arc::new(crate::flash::flash));
 }
 
-fn spawn_with(hub: Hub, jobs: Sender<Job>, tx: Sender<DeckMsg>, rx: Receiver<DeckMsg>, opener: Opener) {
+fn spawn_with(hub: Hub, jobs: Sender<Job>, tx: Sender<DeckMsg>, rx: Receiver<DeckMsg>, opener: Opener, flasher: FlashFn) {
     let session = Session::new(&hub.config());
     let deck = Deck {
         hub,
         jobs,
         tx,
         opener,
+        flasher,
+        flashing: None,
         conn: None,
         gen: 0,
         session,
@@ -70,6 +79,7 @@ struct Conn {
     auto: bool, // найден сам (а не задан в настройках)
     gen: u64,
     stop: Arc<AtomicBool>, // остановить reader: пока он держит порт, второй раз порт не открыть
+    reader: Option<thread::JoinHandle<()>>,
     opened: Instant,
     hello: Instant,
     silent_told: bool,
@@ -86,6 +96,8 @@ struct Deck {
     jobs: Sender<Job>,
     tx: Sender<DeckMsg>,
     opener: Opener,
+    flasher: FlashFn,
+    flashing: Option<Sender<Result<(), String>>>, // плата прошивается: кому ответить, когда закончится
     conn: Option<Conn>,
     gen: u64,
     session: Session,
@@ -97,7 +109,7 @@ struct Deck {
 impl Deck {
     fn run(mut self, rx: Receiver<DeckMsg>) {
         loop {
-            if self.conn.is_none() && Instant::now() >= self.next_try {
+            if self.conn.is_none() && self.flashing.is_none() && Instant::now() >= self.next_try {
                 self.connect();
             }
             match rx.recv_timeout(Duration::from_millis(100)) {
@@ -127,9 +139,9 @@ impl Deck {
         };
         self.gen += 1;
         let stop = Arc::new(AtomicBool::new(false));
-        spawn_reader(reader, self.gen, stop.clone(), self.tx.clone());
+        let reader = spawn_reader(reader, self.gen, stop.clone(), self.tx.clone());
         let now = Instant::now();
-        self.conn = Some(Conn { port, path: path.clone(), auto, gen: self.gen, stop, opened: now, hello: now, silent_told: false });
+        self.conn = Some(Conn { port, path: path.clone(), auto, gen: self.gen, stop, reader, opened: now, hello: now, silent_told: false });
         self.problem = None;
         self.hub.update_status(|s| {
             s.port = Some(path.clone());
@@ -178,8 +190,12 @@ impl Deck {
             },
             DeckMsg::HoldEnd(key) => self.session.hold_end(key, &cfg),
             DeckMsg::ClearIndicators => self.session.clear_indicators(&cfg),
-            DeckMsg::White(on) => self.session.set_white(on, &cfg),
+            DeckMsg::Fill(fill) => self.session.set_fill(fill, &cfg),
             DeckMsg::PressFx => return self.send(protocol::fx(2)), // от средней кнопки: волна пойдёт из центра
+            // клавиатуру как раз отключили - компьютер сам отпустил всё, что было зажато
+            DeckMsg::Keyboard { mods, keys } => return if self.session.bt { self.send(protocol::kb(mods, &keys)) },
+            DeckMsg::Flash(reply) => return self.start_flash(reply),
+            DeckMsg::Flashed(result) => return self.flashed(result),
         };
         self.sync_status(); // окно узнаёт раньше, чем уйдут команды плате
         self.apply(outs);
@@ -189,8 +205,8 @@ impl Deck {
     fn sync_status(&self) {
         let cfg = self.hub.config();
         let s = &self.session;
-        let info = s.device.as_ref().map(|d| DeviceInfo { name: d.name.clone(), id: d.id.clone(), proto: d.proto, max: d.max });
-        let (page, white, strip) = (s.page, s.white, s.strip_colors(&cfg));
+        let info = s.device.as_ref().map(|d| DeviceInfo { name: d.name.clone(), id: d.id.clone(), proto: d.proto, max: d.max, fw: d.fw.clone() });
+        let (page, fill, bt, strip) = (s.page, s.fill, s.bt, s.strip_colors(&cfg));
         self.hub.update_status(|st| {
             if info.is_some() {
                 st.problem = None;
@@ -198,7 +214,8 @@ impl Deck {
             st.connected = info.is_some();
             st.device = info;
             st.page = page;
-            st.white = white;
+            st.fill = fill;
+            st.bt = bt;
             st.strip = strip;
         });
     }
@@ -254,6 +271,77 @@ impl Deck {
         self.hub.update_status(|s| s.port = None);
         self.sync_status();
         self.apply(outs); // концы удержаний: зажатые клавиши отпустить
+    }
+
+    // ---------------------------------------------- прошивка
+    fn start_flash(&mut self, reply: Sender<Result<(), String>>) {
+        if self.flashing.is_some() {
+            let _ = reply.send(Err("Плата уже прошивается".into()));
+            return;
+        }
+        let path = match self.flash_port() {
+            Ok(p) => p,
+            Err(e) => {
+                self.hub.log(Level::Error, format!("Не удалось прошить плату: {e}"));
+                let _ = reply.send(Err(e));
+                return;
+            }
+        };
+        self.release_port();
+        let outs = self.session.reset();
+        self.flashing = Some(reply);
+        self.problem = None;
+        self.hub.log(Level::Info, format!("Прошиваю плату ({path}) прошивкой из программы"));
+        self.hub.update_status(|s| {
+            s.port = None;
+            s.problem = None;
+            s.flash = Some(FlashState::step("Готовлюсь…"));
+        });
+        self.sync_status();
+        self.apply(outs); // концы удержаний: зажатые клавиши отпустить
+        let (hub, tx, flasher) = (self.hub.clone(), self.tx.clone(), self.flasher.clone());
+        let started = thread::Builder::new().name("flash".into()).spawn(move || {
+            let result = flasher(&path, &mut |st| hub.update_status(|s| s.flash = Some(st)));
+            let _ = tx.send(DeckMsg::Flashed(result));
+        });
+        if let Err(e) = started {
+            self.flashed(Err(format!("не удалось запустить поток прошивки: {e}")));
+        }
+    }
+
+    fn flashed(&mut self, result: Result<(), String>) {
+        let Some(reply) = self.flashing.take() else { return };
+        match &result {
+            Ok(()) => self.hub.log(Level::Info, "Плата прошита и перезагружается"),
+            Err(e) => self.hub.log(Level::Error, format!("Не удалось прошить плату: {e}")),
+        }
+        self.hub.update_status(|s| s.flash = None);
+        self.next_try = Instant::now() + AFTER_FLASH;
+        let _ = reply.send(result);
+    }
+
+    // Плата на связи - её порт; нет - тот, что в настройках, или найденный по VID:PID (плата без прошивки
+    // или с испорченной не отвечает, но порт у неё есть: прошить её так и можно)
+    fn flash_port(&self) -> Result<String, String> {
+        if let Some(c) = &self.conn {
+            return Ok(c.path.clone());
+        }
+        let wanted = self.hub.config().device.port.trim().to_string();
+        if wanted.is_empty() {
+            find_deck()
+        } else {
+            Ok(wanted)
+        }
+    }
+
+    // Закрыть порт совсем: пока reader держит свою копию порта, прошивка его не откроет
+    fn release_port(&mut self) {
+        let Some(mut c) = self.conn.take() else { return };
+        let reader = c.reader.take();
+        drop(c); // Drop останавливает reader
+        if let Some(r) = reader {
+            let _ = r.join(); // не дольше READ_TIMEOUT
+        }
     }
 
     fn config_changed(&mut self) {
@@ -330,8 +418,13 @@ pub fn list_ports() -> Vec<PortInfo> {
         .collect()
 }
 
+// Спящая плата уходит из USB (10 с без программы) - для компьютера она выглядит выдернутой
 fn find_deck() -> Result<String, String> {
-    list_ports().into_iter().find(|p| p.deck).map(|p| p.name).ok_or_else(|| "Плата не найдена: подключи её по USB".into())
+    list_ports()
+        .into_iter()
+        .find(|p| p.deck)
+        .map(|p| p.name)
+        .ok_or_else(|| "Плата не найдена: подключи её по USB. Если подключена, она уснула - нажми любую её кнопку".into())
 }
 
 fn open(path: &str) -> Result<Box<dyn SerialPort>, String> {
@@ -346,8 +439,8 @@ fn open(path: &str) -> Result<Box<dyn SerialPort>, String> {
     Ok(port)
 }
 
-fn spawn_reader(mut port: Box<dyn SerialPort>, gen: u64, stop: Arc<AtomicBool>, tx: Sender<DeckMsg>) {
-    let _ = thread::Builder::new().name("deck-read".into()).spawn(move || {
+fn spawn_reader(mut port: Box<dyn SerialPort>, gen: u64, stop: Arc<AtomicBool>, tx: Sender<DeckMsg>) -> Option<thread::JoinHandle<()>> {
+    thread::Builder::new().name("deck-read".into()).spawn(move || {
         let mut buf: Vec<u8> = Vec::new();
         let mut chunk = [0u8; 512];
         let mut empty = 0;
@@ -383,7 +476,8 @@ fn spawn_reader(mut port: Box<dyn SerialPort>, gen: u64, stop: Arc<AtomicBool>, 
                 }
             }
         }
-    });
+    })
+    .ok()
 }
 
 // Проверка всей цепочки на ненастоящей плате: псевдотерминал вместо USB-порта
@@ -392,6 +486,8 @@ mod tests {
     use super::*;
     use crate::config::{Action, Binding, Config, KeyMode};
     use serialport::TTYPort;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::Mutex;
 
     fn read_line(port: &mut TTYPort) -> Value {
         let mut line = Vec::new();
@@ -431,7 +527,7 @@ mod tests {
         let hub = Hub::new(cfg, Arc::new(|_| {}));
         let (jobs_tx, jobs_rx) = mpsc::channel();
         let (tx, rx) = channel();
-        spawn_with(hub.clone(), jobs_tx, tx.clone(), rx, opener);
+        spawn_with(hub.clone(), jobs_tx, tx.clone(), rx, opener, Arc::new(|_, _| Err("не нужна".into())));
 
         assert_eq!(read_line(&mut fake)["t"], "hello");
         // плата с другими настройками (яркость 10) -> программа шлёт свои
@@ -463,8 +559,108 @@ mod tests {
         assert_eq!(read_until(&mut fake, "auto")["t"], "auto");
 
         // «Залить белым» - одной командой на всю ленту, в окне видно
-        tx.send(DeckMsg::White(true)).unwrap();
+        tx.send(DeckMsg::Fill(Fill::White)).unwrap();
         assert_eq!(read_until(&mut fake, "led")["c"][0], 0xFF_FFFF);
-        assert!(hub.status().white);
+        assert_eq!(hub.status().fill, Fill::White);
+
+        // плата-клавиатура: пока компьютер не подключён к ней по Bluetooth, нажимать через неё нечего
+        tx.send(DeckMsg::Keyboard { mods: 0x09, keys: vec![] }).unwrap();
+        tx.send(DeckMsg::Page("first".into())).unwrap();
+        loop {
+            let v = read_line(&mut fake);
+            assert_ne!(v["t"], "kb", "плата без Bluetooth получила нажатие");
+            if v["t"] == "page" {
+                break;
+            }
+        }
+        fake.write_all(b"{\"t\":\"bt\",\"on\":true}\n").unwrap();
+        let until = Instant::now() + Duration::from_secs(3);
+        while !hub.status().bt && Instant::now() < until {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(hub.status().bt, "окно и поток действий знают, что плата - клавиатура");
+        tx.send(DeckMsg::Keyboard { mods: 0x09, keys: vec![] }).unwrap();
+        assert_eq!(read_until(&mut fake, "kb"), serde_json::json!({"t":"kb","m":9,"k":[]}));
+    }
+
+    fn wait(what: &str, ok: impl Fn() -> bool) {
+        let until = Instant::now() + Duration::from_secs(3);
+        while !ok() {
+            assert!(Instant::now() < until, "не дождались: {what}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    // «Прошить плату»: порт отпускается, пока идёт прошивка - не переподключаться, окно видит ход, потом связь заново
+    #[test]
+    fn flashes_and_reconnects() {
+        let (mut fake, slave) = TTYPort::pair().expect("псевдотерминал");
+        fake.set_timeout(Duration::from_millis(100)).unwrap();
+        let mut slave = Some(slave);
+        let opens = Arc::new(AtomicUsize::new(0));
+        let counted = opens.clone();
+        let opener: Opener = Box::new(move |_| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            let mut s = slave.take().ok_or("плата перезагружается")?;
+            s.set_timeout(READ_TIMEOUT).unwrap();
+            Ok(Box::new(s) as Box<dyn SerialPort>)
+        });
+        let seen = Arc::new(Mutex::new(None));
+        let (seen_in, opens_in) = (seen.clone(), opens.clone());
+        let flasher: FlashFn = Arc::new(move |path, report| {
+            report(FlashState { text: "Пишу прошивку: 50 %".into(), pct: Some(50) });
+            thread::sleep(Duration::from_millis(300)); // в это время порт не открывать
+            *seen_in.lock().unwrap() = Some((path.to_string(), opens_in.load(Ordering::SeqCst)));
+            Ok(())
+        });
+        let shown = Arc::new(Mutex::new(vec![]));
+        let shown_in = shown.clone();
+        let ui: crate::state::Ui = Arc::new(move |e| {
+            if let crate::state::UiEvent::Status(s) = e {
+                shown_in.lock().unwrap().push(s.flash);
+            }
+        });
+        let mut cfg = Config::default();
+        cfg.device.port = "fake".into();
+        let hub = Hub::new(cfg, ui);
+        let (jobs_tx, _jobs_rx) = mpsc::channel();
+        let (tx, rx) = channel();
+        spawn_with(hub.clone(), jobs_tx, tx.clone(), rx, opener, flasher);
+
+        assert_eq!(read_line(&mut fake)["t"], "hello");
+        let state = r#"{"t":"state","name":"StreamDeck","id":"X","proto":4,"fw":"0011223344556677","keys":6,"leds":5,"max":8,"p":0,"set":{}}"#;
+        fake.write_all(format!("{state}\n").as_bytes()).unwrap();
+        // дальше «плата» только читает: иначе отправка (flush ждёт, пока прочтут) остановит поток платы
+        let mut drain = fake.try_clone_native().unwrap();
+        thread::spawn(move || {
+            let mut buf = [0u8; 512];
+            loop {
+                match drain.read(&mut buf) {
+                    Ok(0) => thread::sleep(Duration::from_millis(10)),
+                    Ok(_) => {}
+                    Err(e) if e.kind() == io::ErrorKind::TimedOut => {}
+                    Err(_) => return,
+                }
+            }
+        });
+        wait("плата на связи", || hub.status().connected);
+        assert_eq!(hub.status().device.and_then(|d| d.fw).as_deref(), Some("0011223344556677"));
+
+        let (reply, done) = mpsc::channel();
+        tx.send(DeckMsg::Flash(reply)).unwrap();
+        assert_eq!(done.recv_timeout(Duration::from_secs(5)).expect("прошивка не ответила"), Ok(()));
+        assert_eq!(*seen.lock().unwrap(), Some(("fake".to_string(), 1)), "прошивка - на порту платы, и пока она шла, порт не открывали");
+        assert!(shown.lock().unwrap().iter().any(|f| f.as_ref().is_some_and(|f| f.pct == Some(50))), "окно видит ход прошивки");
+        assert_eq!(hub.status().flash, None);
+        assert!(!hub.status().connected);
+        wait("после прошивки программа снова ищет плату", || opens.load(Ordering::SeqCst) >= 2);
+
+        // вторая прошивка, пока идёт первая, не начинается
+        let (reply, done) = mpsc::channel();
+        tx.send(DeckMsg::Flash(reply)).unwrap();
+        let (reply2, done2) = mpsc::channel();
+        tx.send(DeckMsg::Flash(reply2)).unwrap();
+        assert_eq!(done2.recv_timeout(Duration::from_secs(5)).unwrap(), Err("Плата уже прошивается".into()));
+        assert_eq!(done.recv_timeout(Duration::from_secs(5)).unwrap(), Ok(()));
     }
 }

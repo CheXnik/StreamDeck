@@ -9,6 +9,7 @@
 mod actions;
 mod config;
 mod deck;
+mod flash;
 mod hotkey;
 mod lang;
 mod protocol;
@@ -20,6 +21,7 @@ mod state;
 use actions::{Hold, Job, MainThread};
 use config::{Action, Config};
 use deck::{DeckMsg, PortInfo};
+use session::Fill;
 use serde::Serialize;
 use state::{Hub, Level, LogLine, Status, Ui, UiEvent};
 use std::path::PathBuf;
@@ -56,6 +58,7 @@ struct Snapshot {
     config_path: String,
     shot_folder: String,
     version: &'static str,
+    firmware: Option<flash::Bundled>, // прошивка платы, вложенная в программу (None - сборка без неё)
 }
 
 #[tauri::command]
@@ -67,6 +70,7 @@ fn get_state(app: State<'_, App>) -> Snapshot {
         config_path: app.config_path.display().to_string(),
         shot_folder: app.shot_folder.display().to_string(),
         version: env!("CARGO_PKG_VERSION"),
+        firmware: flash::bundled(),
     }
 }
 
@@ -156,10 +160,24 @@ fn preview_press_fx(app: State<'_, App>) {
     let _ = app.deck.send(DeckMsg::PressFx);
 }
 
-// «Залить ленту белым» для настройки баланса
+// «Залить ленту белым» (баланс белого) / «Показать палитру» (выравнивание цветов): off, white, palette
 #[tauri::command]
-fn set_white(app: State<'_, App>, on: bool) {
-    let _ = app.deck.send(DeckMsg::White(on));
+fn set_fill(app: State<'_, App>, fill: Fill) {
+    let _ = app.deck.send(DeckMsg::Fill(fill));
+}
+
+// «Прошить плату»: вложенной в программу прошивкой, не закрывая программу. Ответ - когда закончится (секунды),
+// ход - в status.flash, ошибка - и в журнале
+#[tauri::command]
+async fn flash_firmware(app: State<'_, App>) -> Result<(), String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let fail = |e: String| {
+        app.hub.log(Level::Error, format!("Не удалось прошить плату: {e}"));
+        e
+    };
+    app.deck.send(DeckMsg::Flash(tx)).map_err(|_| fail("поток платы не работает, перезапусти программу".into()))?;
+    let answer = tauri::async_runtime::spawn_blocking(move || rx.recv()).await;
+    answer.map_err(|e| fail(e.to_string()))?.map_err(|_| fail("прошивка прервалась".into()))? // ошибку прошивки поток платы уже записал
 }
 
 // Окно спрашивает, когда возвращается в фокус: вдруг разрешение на клавиши только что выдали
@@ -322,8 +340,9 @@ fn main() {
             save_config,
             test_actions,
             set_page,
-            set_white,
+            set_fill,
             preview_press_fx,
+            flash_firmware,
             capture_hotkeys,
             check_keyboard,
             open_keyboard_settings,

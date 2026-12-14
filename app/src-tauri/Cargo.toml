@@ -1,11 +1,12 @@
 [package]
 name = "streamdeck"
-version = "0.1.0"
+version = "0.2.0"
 description = "Программа для StreamDeck на ESP32-C3: бинды кнопок по страницам, подсветка"
 edition = "2021"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+serde_json = "1"                                      # build.rs: список образов прошивки (firmware/images.json)
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }    # окно с интерфейсом из ui/, иконка в трее
@@ -14,6 +15,7 @@ tauri-plugin-single-instance = "2"                    # второй запус�
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"                                      # протокол с платой и config.json
 serialport = "4"                                      # USB-порт платы
+espflash = { version = "4.7", default-features = false, features = ["serialport"] }   # прошить плату из программы (как esptool)
 enigo = "0.6"                                         # нажатия клавиш, текст, медиаклавиши
 png = "0.18"                                          # скриншоты: PNG без потерь (уже был в сборке через Tauri)
 tauri-plugin-dialog = "2"                             # окно: выбрать папку скриншотов и файл звука

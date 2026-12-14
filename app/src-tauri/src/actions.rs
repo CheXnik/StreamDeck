@@ -11,6 +11,10 @@
 // сочетания нажимается снова и снова, как у настоящей клавиатуры. Сама система программные нажатия не повторяет,
 // а Claude Code в терминале узнаёт удержание (диктовка в режиме hold) только по повторам: без них он через
 // пару секунд решает, что клавишу отпустили. По умолчанию выключено - Discord, игры и OBS видят зажатую клавишу и так.
+//
+// Плата подключена к компьютеру как Bluetooth-клавиатура - сочетания нажимает она (команда kb), иначе программа (enigo).
+// Зачем: Discord читает клавиши прямо с клавиатур (IOHIDManager) и программных нажатий не видит вовсе - ни так, ни иначе.
+// Нажатия платы для компьютера - настоящая клавиатура: их видят все программы, и повторяет их, пока держат, сама система.
 use crate::config::{color, Action, KeyMode, LedMode, Media, ShotTo};
 use crate::deck::DeckMsg;
 use crate::hotkey::{self, Combo, KeyName, Mod};
@@ -53,7 +57,16 @@ pub fn spawn(hub: Hub, deck: Sender<DeckMsg>, main: MainThread, shots: shot::Env
     thread::Builder::new()
         .name("actions".into())
         .spawn(move || {
-            let mut r = Runner { keyboard: KeyboardSlot::default(), hub, deck, main, shots, held: vec![], repeat: Repeat::default() };
+            let mut r = Runner {
+                keyboard: KeyboardSlot::default(),
+                board: BoardKeys::default(),
+                hub,
+                deck,
+                main,
+                shots,
+                held: vec![],
+                repeat: Repeat::default(),
+            };
             loop {
                 // пока есть что повторять - ждём задание не дольше, чем до следующего повтора
                 let job = match r.repeat.wait(Instant::now()) {
@@ -92,6 +105,7 @@ pub fn spawn(hub: Hub, deck: Sender<DeckMsg>, main: MainThread, shots: shot::Env
 
 struct Runner {
     keyboard: KeyboardSlot,
+    board: BoardKeys, // что зажато на плате-клавиатуре
     hub: Hub,
     deck: Sender<DeckMsg>,
     main: MainThread,
@@ -106,6 +120,7 @@ struct Held {
     key: u8, // кнопка
     combo: Combo,
     repeat: bool, // повторять, пока держат
+    board: bool,  // зажато на плате-клавиатуре: там и отпускать
 }
 
 impl Runner {
@@ -114,18 +129,25 @@ impl Runner {
         match a {
             Action::Hotkey { keys, mode, repeat } => {
                 let combo = hotkey::parse(&straight_quotes(keys))?;
-                let e = self.keyboard.get(&self.hub)?;
+                let board = self.hub.status().bt;
                 match (hold, mode) {
-                    // удержание: зажать, отпустит end_hold. Новое зажатое с повтором - первый повтор с задержкой, как у клавиатуры
+                    // удержание: зажать, отпустит end_hold. Новое зажатое с повтором - первый повтор с задержкой, как у клавиатуры.
+                    // Зажатое на плате система повторяет сама, как у любой клавиатуры: свои повторы были бы лишними
                     (Some(k), KeyMode::Tap | KeyMode::Down) => {
-                        press(e, &combo, KeyMode::Down)?;
-                        if *repeat {
+                        self.keys(&combo, KeyMode::Down, board)?;
+                        let repeat = *repeat && !board;
+                        if repeat {
                             self.repeat.start(Instant::now());
                         }
-                        self.held.push(Held { key: k, combo, repeat: *repeat });
+                        self.held.push(Held { key: k, combo, repeat, board });
                         Ok(())
                     }
-                    _ => press(e, &combo, *mode),
+                    // «Отпустить» - там же, где зажали «Зажать»: плату могли подключить или отключить между ними
+                    (_, KeyMode::Up) => {
+                        let on_board = hotkey::hid(&combo).is_ok_and(|(m, k)| self.board.holds(m, k));
+                        self.keys(&combo, KeyMode::Up, on_board)
+                    }
+                    _ => self.keys(&combo, *mode, board),
                 }
             }
             Action::Text { text } => self.keyboard.get(&self.hub)?.text(text).map_err(|e| format!("не удалось напечатать: {e}")),
@@ -211,7 +233,7 @@ impl Runner {
             self.repeat.stop();
         }
         if !mine.is_empty() {
-            let released = self.keyboard.get(&self.hub).and_then(|e| mine.iter().rev().try_for_each(|h| press(e, &h.combo, KeyMode::Up)));
+            let released = mine.iter().rev().try_for_each(|h| self.keys(&h.combo, KeyMode::Up, h.board));
             if let Err(e) = released {
                 self.hub.log(Level::Error, format!("Кнопка {k}: не удалось отпустить клавиши удержания: {e}"));
             }
@@ -256,6 +278,32 @@ impl Runner {
             let left = end - now;
             thread::sleep(self.repeat.wait(now).map_or(left, |w| w.min(left)));
             self.repeat_held();
+        }
+    }
+
+    /// Нажать сочетание: на плате-клавиатуре (board) или программно
+    fn keys(&mut self, c: &Combo, mode: KeyMode, board: bool) -> Result<(), String> {
+        if !board {
+            return press(self.keyboard.get(&self.hub)?, c, mode);
+        }
+        let (mods, key) = hotkey::hid(c)?;
+        let reports = match mode {
+            KeyMode::Down => self.board.down(mods, key),
+            KeyMode::Up => self.board.up(mods, key),
+            KeyMode::Tap => {
+                let pressed = self.board.down(mods, key);
+                self.send_board(pressed);
+                thread::sleep(TAP_HOLD);
+                self.board.up(mods, key)
+            }
+        };
+        self.send_board(reports);
+        Ok(())
+    }
+
+    fn send_board(&self, reports: Vec<Report>) {
+        for (mods, keys) in reports {
+            let _ = self.deck.send(DeckMsg::Keyboard { mods, keys });
         }
     }
 
@@ -373,6 +421,81 @@ const TAP_HOLD: Duration = Duration::from_millis(40);
 /// Удержание и так начинается не сразу (после «удержание, мс» на вкладке «Плата»), поэтому ждать дольше незачем
 const REPEAT_DELAY: Duration = Duration::from_millis(250);
 const REPEAT_EVERY: Duration = Duration::from_millis(33);
+
+// ================================================ // ПЛАТА-КЛАВИАТУРА
+/// Отчёт клавиатуры для платы: модификаторы (биты HID) и зажатые клавиши (коды HID), не больше BOARD_KEYS
+type Report = (u8, Vec<u8>);
+const BOARD_KEYS: usize = 6; // столько обычных клавиш зажимает клавиатура разом (KB_KEYS в прошивке)
+
+/// Что зажато на плате-клавиатуре. Плата получает всё состояние целиком, а одно и то же могут зажать несколько
+/// кнопок (⌘ в двух удержаниях) - клавиша отпускается, когда её отпустят все
+#[derive(Debug, Default)]
+struct BoardKeys {
+    mods: [u16; 8],       // сколько раз зажат каждый модификатор (по биту)
+    keys: Vec<(u8, u16)>, // клавиша и сколько раз зажата, по порядку нажатия
+    sent: Report,         // последнее отправленное плате: повторять незачем
+}
+
+impl BoardKeys {
+    fn report(&self) -> Report {
+        let mods = (0..8).filter(|&b| self.mods[b] > 0).fold(0u8, |m, b| m | (1 << b));
+        (mods, self.keys.iter().map(|&(k, _)| k).take(BOARD_KEYS).collect())
+    }
+
+    fn changed(&mut self, out: &mut Vec<Report>) {
+        let r = self.report();
+        if r != self.sent {
+            self.sent = r.clone();
+            out.push(r);
+        }
+    }
+
+    /// Зажать: сначала модификаторы, потом клавишу, двумя отчётами - как человек. Одним отчётом программа
+    /// могла бы увидеть клавишу раньше модификатора (C вместо ⌘C)
+    fn down(&mut self, mods: u8, key: Option<u8>) -> Vec<Report> {
+        let mut out = vec![];
+        for b in 0..8 {
+            if mods & (1 << b) != 0 {
+                self.mods[b] += 1;
+            }
+        }
+        self.changed(&mut out);
+        if let Some(k) = key {
+            match self.keys.iter_mut().find(|(c, _)| *c == k) {
+                Some(e) => e.1 += 1,
+                None => self.keys.push((k, 1)),
+            }
+            self.changed(&mut out);
+        }
+        out
+    }
+
+    /// Отпустить: сначала клавишу, потом модификаторы. Что не зажимали - не трогает
+    fn up(&mut self, mods: u8, key: Option<u8>) -> Vec<Report> {
+        let mut out = vec![];
+        if let Some(i) = key.and_then(|k| self.keys.iter().position(|(c, _)| *c == k)) {
+            self.keys[i].1 -= 1;
+            if self.keys[i].1 == 0 {
+                self.keys.remove(i);
+            }
+            self.changed(&mut out);
+        }
+        for b in 0..8 {
+            if mods & (1 << b) != 0 && self.mods[b] > 0 {
+                self.mods[b] -= 1;
+            }
+        }
+        self.changed(&mut out);
+        out
+    }
+
+    /// Сочетание сейчас зажато на плате (его «Отпустить» - туда же)
+    fn holds(&self, mods: u8, key: Option<u8>) -> bool {
+        (mods != 0 || key.is_some())
+            && (0..8).all(|b| mods & (1 << b) == 0 || self.mods[b] > 0)
+            && key.is_none_or(|k| self.keys.iter().any(|(c, _)| *c == k))
+    }
+}
 
 /// Расписание автоповтора - отдельно от клавиатуры, чтобы проверять тестами
 #[derive(Debug, Default)]
@@ -706,6 +829,42 @@ fn start(mut c: Command, hub: &Hub, what: String) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    // ⌘⌃ - push-to-talk в Discord: зажать и отпустить на плате
+    #[test]
+    fn board_presses_modifiers_then_key() {
+        let mut b = BoardKeys::default();
+        assert_eq!(b.down(0x09, None), vec![(0x09, vec![])]);
+        assert!(b.holds(0x09, None));
+        assert_eq!(b.up(0x09, None), vec![(0, vec![])]);
+        assert!(!b.holds(0x09, None));
+        // ⌘⇧4: модификаторы и клавиша - разными отчётами, в порядке, как нажимает человек
+        assert_eq!(b.down(0x0A, Some(0x21)), vec![(0x0A, vec![]), (0x0A, vec![0x21])]);
+        assert_eq!(b.up(0x0A, Some(0x21)), vec![(0x0A, vec![]), (0, vec![])]);
+    }
+
+    // одну клавишу держат две кнопки: отпустили одну - клавиша ещё зажата
+    #[test]
+    fn board_keeps_keys_held_by_others() {
+        let mut b = BoardKeys::default();
+        b.down(0x08, None); // кнопка 1 держит ⌘
+        assert_eq!(b.down(0x08, Some(0x06)), vec![(0x08, vec![0x06])]); // кнопка 2: ⌘C - ⌘ уже зажат
+        assert_eq!(b.up(0x08, Some(0x06)), vec![(0x08, vec![])]); // C отпущена, ⌘ держит кнопка 1
+        assert_eq!(b.up(0x08, None), vec![(0, vec![])]);
+        assert!(b.up(0x08, None).is_empty()); // отпустить незажатое - ничего не уходит
+        assert!(!b.holds(0, None));
+    }
+
+    #[test]
+    fn board_sends_at_most_six_keys() {
+        let mut b = BoardKeys::default();
+        for k in 4..12 {
+            b.down(0, Some(k));
+        }
+        assert_eq!(b.report(), (0, vec![4, 5, 6, 7, 8, 9]));
+        b.up(0, Some(4));
+        assert_eq!(b.report(), (0, vec![5, 6, 7, 8, 9, 10])); // освободилось место - седьмая тоже зажата
+    }
+
     #[test]
     fn quotes_become_straight() {
         assert_eq!(straight_quotes("say “привет\""), "say \"привет\"");
@@ -761,7 +920,7 @@ mod tests {
     // повторяется последнее зажатое с повтором и его последняя клавиша, как на клавиатуре
     #[test]
     fn what_repeats() {
-        let held = |key, keys: &str, repeat| Held { key, combo: hotkey::parse(keys).unwrap(), repeat };
+        let held = |key, keys: &str, repeat| Held { key, combo: hotkey::parse(keys).unwrap(), repeat, board: false };
         assert_eq!(repeating(&[]), None);
         assert_eq!(repeating(&[held(1, "f16", false)]), None);
         let list = [held(5, "alt+k", true), held(2, "f16", false)];

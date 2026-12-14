@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const PROTOCOL_VERSION: u32 = 2; // должна совпадать с PROTOCOL_VERSION в прошивке
+pub const PROTOCOL_VERSION: u32 = 4; // должна совпадать с PROTOCOL_VERSION в прошивке
 pub const USB_VID: u16 = 0x303A; // встроенный USB Serial/JTAG ESP32-C3
 pub const USB_PID: u16 = 0x1001;
 
@@ -24,7 +24,15 @@ pub enum FromDeck {
         p: u8,
         n: u8,
     },
-    Pong,
+    // плату подключили к компьютеру как Bluetooth-клавиатуру или отключили
+    Bt {
+        on: bool,
+    },
+    // ответ на ping; bt - то же, что в state (у прошивок с протоколом < 4 поля нет)
+    Pong {
+        #[serde(default)]
+        bt: Option<bool>,
+    },
     Err {
         e: String,
         #[serde(default)]
@@ -37,10 +45,14 @@ pub struct DeckState {
     pub name: String,
     pub id: String,
     pub proto: u32,
+    #[serde(default)]
+    pub fw: Option<String>, // сборка прошивки: начало SHA-256 её ELF (у старых прошивок поля нет)
     pub keys: u8,
     pub leds: u8,
     pub max: u8, // максимум страниц
     pub p: u8,
+    #[serde(default)]
+    pub bt: bool, // плата подключена к компьютеру как Bluetooth-клавиатура (у прошивок с протоколом < 3 поля нет)
     pub set: Value, // настройки платы, как в команде set
 }
 
@@ -86,6 +98,10 @@ pub fn auto() -> Value {
 pub fn fx(k: u8) -> Value {
     json!({"t": "fx", "k": k})
 }
+/// Нажать как Bluetooth-клавиатура: зажато ровно это - модификаторы (биты HID) и до 6 клавиш (коды HID)
+pub fn kb(mods: u8, keys: &[u8]) -> Value {
+    json!({"t": "kb", "m": mods, "k": keys})
+}
 /// i: None - все светодиоды
 pub fn led(i: Option<u8>, c1: u32, c2: u32, pat: u8, ms: u16) -> Value {
     let mut v = json!({"t": "led", "c": [c1, c2], "pat": pat, "ms": ms});
@@ -102,7 +118,9 @@ mod tests {
     #[test]
     fn parses_messages_from_protocol_md() {
         let s = parse(r#"{"t":"state","name":"StreamDeck","id":"A0B1C2D3E4F5","proto":1,"keys":6,"leds":5,"max":8,"p":0,"set":{"bright":80}}"#);
-        assert!(matches!(s, Some(FromDeck::State(DeckState { max: 8, p: 0, .. }))));
+        assert!(matches!(s, Some(FromDeck::State(DeckState { max: 8, p: 0, fw: None, .. }))));
+        let s = parse(r#"{"t":"state","name":"StreamDeck","id":"X","proto":4,"fw":"ef801d0dfc604b88","keys":6,"leds":5,"max":8,"p":0,"set":{}}"#);
+        assert!(matches!(s, Some(FromDeck::State(DeckState { fw: Some(f), .. })) if f == "ef801d0dfc604b88"));
         assert_eq!(
             parse(r#"{"t":"key","k":1,"e":"up","p":0,"ms":742,"held":true}"#),
             Some(FromDeck::Key { k: 1, e: KeyEvent::Up, p: 0, ms: 742, held: true })
@@ -112,7 +130,11 @@ mod tests {
             Some(FromDeck::Key { k: 6, e: KeyEvent::Down, p: 2, ms: 0, held: false })
         );
         assert_eq!(parse(r#"{"t":"page","p":1,"n":3}"#), Some(FromDeck::Page { p: 1, n: 3 }));
-        assert_eq!(parse("{\"t\":\"pong\"}\r\n"), Some(FromDeck::Pong));
+        assert_eq!(parse(r#"{"t":"bt","on":true}"#), Some(FromDeck::Bt { on: true }));
+        let s = parse(r#"{"t":"state","name":"StreamDeck","id":"X","proto":3,"keys":6,"leds":5,"max":8,"p":0,"bt":true,"set":{}}"#);
+        assert!(matches!(s, Some(FromDeck::State(DeckState { bt: true, .. }))));
+        assert_eq!(parse("{\"t\":\"pong\"}\r\n"), Some(FromDeck::Pong { bt: None })); // прошивка старше протокола 4
+        assert_eq!(parse(r#"{"t":"pong","bt":true}"#), Some(FromDeck::Pong { bt: Some(true) }));
         assert_eq!(parse(r#"{"t":"err","e":"json"}"#), Some(FromDeck::Err { e: "json".into(), cmd: None }));
     }
 
@@ -129,5 +151,7 @@ mod tests {
         assert_eq!(led(Some(2), 0xFF0000, 0, 1, 500), json!({"t":"led","i":2,"c":[16711680,0],"pat":1,"ms":500}));
         assert!(led(None, 1, 2, 0, 1000).get("i").is_none());
         assert_eq!(line(&ping()), "{\"t\":\"ping\"}\n");
+        assert_eq!(kb(0x09, &[0x06]), json!({"t":"kb","m":9,"k":[6]})); // ⌘⌃C
+        assert_eq!(kb(0, &[]), json!({"t":"kb","m":0,"k":[]}));
     }
 }

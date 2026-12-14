@@ -62,6 +62,8 @@ textarea{resize:vertical;min-height:44px}
 .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .btns .btn{flex:1 1 auto}
 .inrow{display:flex;gap:8px}
+.bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:10px}
+.bar>i{display:block;height:100%;background:var(--acc);transition:width .2s}
 .banner{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:12px 14px;border-radius:12px;background:rgba(255,90,31,.12);border:1px solid rgba(255,90,31,.4);margin-bottom:12px;font-size:14px}
 .colors{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
 .colors.two{grid-template-columns:repeat(2,1fr)}
@@ -196,6 +198,7 @@ let sel = 0;               // страница в окне - она же на п
 let key = 0;               // выбранная кнопка 1..6, 0 - никакая
 let ports = [], autostart = false, cfgPath = '', version = '';
 let shotFolder = '';       // папка скриншотов по умолчанию (если в настройках пусто)
+let FW = null;             // прошивка платы, вложенная в программу: {fw, built, size}; null - программа собрана без неё
 let rec = null;            // запись сочетания клавиш
 const down = new Set(), held = new Set();   // кнопки, нажатые сейчас на плате
 
@@ -218,9 +221,14 @@ function onStatus(s) {
   if (!C) return;
   paintStatus();
   paintConn();
-  const wt = $('#wtSw');
-  if (wt) wt.checked = !!s.white;          // белый снимает и смена страницы - галка показывает правду
-  if (prev.keyboard !== s.keyboard) paintProblem();
+  // заливку снимает и смена страницы, и вторая галка (белый и палитра - одно на двоих): галки показывают правду
+  for (const [id, fill] of [['#wtSw', 'white'], ['#palSw', 'palette']]) {
+    const el = $(id);
+    if (el) el.checked = s.fill === fill;
+  }
+  paintFw();
+  const fwChanged = JSON.stringify(prev.flash) !== JSON.stringify(s.flash) || (prev.device && prev.device.fw) !== (s.device && s.device.fw);
+  if (prev.keyboard !== s.keyboard || fwChanged) paintProblem();
   // переключили страницу на плате - окно показывает её же
   if (s.connected && (!prev.connected || s.page !== prev.page) && s.page !== sel && s.page < C.pages.length) {
     sel = s.page;
@@ -278,10 +286,17 @@ function paintStrip() {
 function paintProblem() {
   const el = $('#problem');
   if (!el) return;
+  const b = boardFw();
   el.replaceChildren(
-    S.connected ? '' : h('div', { class: 'banner' },
+    S.flash ? h('div', { class: 'banner' }, h('div', { style: 'flex:1' },
+      S.flash.text + ' — не отключай плату. Программу закрывать не нужно.', flashBar())) :
+    !S.connected ? h('div', { class: 'banner' },
       h('span', {}, S.problem || (S.port ? 'Порт ' + S.port + ' открыт, жду ответа платы…' : 'Ищу плату…')),
-      h('button', { class: 'btn', onclick: () => showTab('dev') }, 'Плата')),
+      h('button', { class: 'btn', onclick: () => showTab('dev') }, 'Плата')) :
+    b === 'old' || b === 'other' ? h('div', { class: 'banner' },
+      h('span', {}, b === 'old' ? 'На плате старая прошивка. В программу вложена новая: обнови плату, программу закрывать не нужно.'
+        : 'На плате другая прошивка, не та, что вложена в программу (' + fwName(FW) + ').'),
+      h('button', { class: 'btn', onclick: flashBoard }, 'Прошить')) : '',
     S.keyboard === false ? h('div', { class: 'banner' },
       h('span', {}, 'Нет разрешения нажимать клавиши: сочетания, текст и медиа не сработают. Включи StreamDeck в «Универсальном доступе». ' +
         'Если он там уже включён — удали его кнопкой «−», добавь заново и перезапусти программу.'),
@@ -396,7 +411,7 @@ const PAGE_COLORS = ['#0060ff', '#00d060', '#ff8a00', '#a040ff', '#00d0d0', '#ff
 function newAction(type) {
   return {
     hotkey: { type, keys: '', mode: 'tap' }, text: { type, text: '' }, open: { type, target: '' }, run: { type, command: '' },
-    media: { type, key: 'playPause' }, lang: { type, to: 'next' }, page: { type, to: 'next' },
+    media: { type, key: 'playPause' }, lang: { type, to: 'last' }, page: { type, to: 'next' },
     led: { type, led: 0, mode: 'toggle', color: '#ff0000', color2: '#000000', pattern: 'solid', ms: 1000 },
     ledsAuto: { type }, delay: { type, ms: 200 }, screenshot: { type, monitor: '', to: 'file' },
   }[type];
@@ -426,7 +441,7 @@ function describe(a) {
     case 'open': return 'Открыть ' + short((a.target || '').replace(/^https?:\/\/(www\.)?/, ''), 16);
     case 'run': return '$ ' + short(a.command, 16);
     case 'media': return (MEDIA.find(m => m[0] === a.key) || [0, '?'])[1];
-    case 'lang': return a.to === 'next' ? 'Язык →' : 'Язык: ' + langName(a.to);
+    case 'lang': return a.to === 'next' ? 'Язык →' : a.to === 'last' ? 'Язык ⇄' : 'Язык: ' + langName(a.to);
     case 'page': return { next: 'Страница →', prev: '← Страница', first: 'Первая страница' }[a.to] || 'Страница ' + a.to;
     case 'led': return (a.led ? 'Светодиод ' + a.led : 'Все светодиоды') + { toggle: ' вкл/выкл', on: ' зажечь', off: ' погасить' }[a.mode || 'toggle'];
     case 'ledsAuto': return 'Погасить индикаторы';
@@ -576,8 +591,11 @@ function actionBody(a, changed, hold) {
         ? 'Клавиши останутся зажатыми, пока их не отпустит действие «Отпустить» с тем же сочетанием, — например, на отпускании кнопки (push-to-talk).'
         : (hold ? 'Клавиши зажаты, пока держишь кнопку, и отпускаются вместе с ней. ' : '') +
           'Нажми «Записать» и само сочетание: системные (' + (MAC ? '⌘⇧5, ⌘Space' : 'Win+Shift+S') + ') на время записи не срабатывают. ' +
+          'Только модификаторы (' + (MAC ? '⌘⌃' : 'Win+Ctrl') + ', например для push-to-talk) — зажми их и отпусти. ' +
           'Или выбери из готовых, или впиши: модификаторы cmd, ctrl, alt (option), shift; клавиши — буквы, цифры, f1–f20, enter, tab, space, esc, up/down/left/right. ' +
-          'Раскладка не важна. ⌘Q, ⌘W, ⌘H занимает само окно — их впиши руками.'),
+          'Раскладка не важна. ⌘Q, ⌘W, ⌘H занимает само окно — их впиши руками. ' +
+          (S.bt ? 'Плата подключена как Bluetooth-клавиатура — сочетание нажмёт она, его увидят все программы.'
+            : 'Если программа не замечает нажатие (Discord) — подключи плату как Bluetooth-клавиатуру: вкладка «Плата».')),
     ];
     case 'text': return [h('textarea', { rows: 2, placeholder: 'Что напечатать', value: a.text || '', oninput: e => { a.text = e.target.value; changed(); } })];
     case 'open': return [text('target', MAC ? 'https://…, ~/Documents или Safari' : 'https://…, ~/Documents или notepad'),
@@ -590,10 +608,12 @@ function actionBody(a, changed, hold) {
       h('button', { type: 'button', class: v === a.key ? 'on' : '', onclick: () => { a.key = v; changed(true); } }, t)))];
     case 'lang': {
       const list = langs();
-      const opts = [['next', 'Следующий — по кругу, как ⌃Space'], ...list.map(l => [l.id, l.name])];
-      if (a.to !== 'next' && !list.some(l => l.id === a.to)) opts.push([a.to, langName(a.to) + ' — не включён в системе']);
+      const opts = [['last', 'Как ⌃Space — на предыдущий, подряд — дальше'], ['next', 'Следующий — по кругу'], ...list.map(l => [l.id, l.name])];
+      if (a.to !== 'next' && a.to !== 'last' && !list.some(l => l.id === a.to)) opts.push([a.to, langName(a.to) + ' — не включён в системе']);
       return [select(opts, a.to, v => { a.to = v; changed(true); }),
-        h('div', { class: 'hint' }, 'Переключает язык ввода macOS: по кругу или сразу на нужный — например, одна кнопка на русский, другая на английский. ' +
+        h('div', { class: 'hint' }, 'Переключает язык ввода macOS. «Как ⌃Space»: одно нажатие — на предыдущий язык, ещё одно — обратно; ' +
+          'несколько нажатий подряд (меньше секунды между ними) — дальше по недавним языкам, по кругу. «По кругу» — все по очереди. ' +
+          'Или сразу на нужный — например, одна кнопка на русский, другая на английский. ' +
           'Список языков — из Системных настроек → Клавиатура → Источники ввода.')];
     }
     case 'page': return [select(
@@ -661,8 +681,19 @@ const SYS_KEYS = MAC ? [
   ['cmd+ctrl+shift+4', 'Снимок области в буфер обмена'], ['cmd+space', 'Spotlight'], ['ctrl+up', 'Mission Control'],
   ['ctrl+space', 'Сменить раскладку'], ['cmd+ctrl+q', 'Заблокировать экран'], ['cmd+tab', 'Предыдущая программа'],
 ] : [['win+shift+s', 'Снимок области'], ['win+d', 'Рабочий стол'], ['win+l', 'Заблокировать'], ['alt+tab', 'Предыдущая программа']];
+// Модификаторы, зажатые в событии клавиатуры, - в том же порядке, в каком их пишет окно и понимает hotkey.rs
+function modsOf(e) {
+  const mods = [];
+  if (e.metaKey) mods.push(MAC ? 'cmd' : 'win');
+  if (e.ctrlKey) mods.push('ctrl');
+  if (e.altKey) mods.push('alt');
+  if (e.shiftKey) mods.push('shift');
+  return mods;
+}
 // Запись: системные сочетания на это время выключает программа (capture_hotkeys), иначе macOS выполнит их сама.
-// Включаются обратно при любом выходе из записи: записали, Esc, клик по кнопке, ушли из окна
+// Включаются обратно при любом выходе из записи: записали, Esc, клик по кнопке, ушли из окна.
+// Одни модификаторы (⌘⌃ для push-to-talk) записываются, когда их все отпустят, не нажав другой клавиши:
+// иначе не узнать, что человек не собирался нажать ещё и букву
 function recordBtn(a, changed) {
   const b = h('button', { class: 'btn', type: 'button' }, 'Записать');
   b.onclick = () => {
@@ -670,15 +701,21 @@ function recordBtn(a, changed) {
     invoke('capture_hotkeys', { on: true }).then(ok => {
       if (!ok && rec) toast('Системные сочетания выключить не вышло: их выбери из готовых или впиши руками');
     });
+    // все модификаторы, что были зажаты вместе за это нажатие: ⌘, потом ⌃, отпустил ⌃, отпустил ⌘ - это ⌘⌃
+    const seen = { metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
+    const showHeld = e => {
+      const mods = modsOf(e);
+      b.textContent = mods.length ? prettyKeys(mods.join('+')) + ' …' : 'Нажми сочетание…';
+    };
     const onKey = e => {
       e.preventDefault();
       e.stopPropagation();
-      if (MODS.has(e.code)) return;                 // ждём основную клавишу
-      const mods = [];
-      if (e.metaKey) mods.push(MAC ? 'cmd' : 'win');
-      if (e.ctrlKey) mods.push('ctrl');
-      if (e.altKey) mods.push('alt');
-      if (e.shiftKey) mods.push('shift');
+      const mods = modsOf(e);
+      if (MODS.has(e.code)) {                       // пока только модификаторы: ждём основную клавишу или отпускания
+        for (const k in seen) seen[k] = seen[k] || e[k];
+        showHeld(e);
+        return;
+      }
       if (e.code === 'Escape' && !mods.length) { stop(); return; }
       const name = codeName(e.code);
       if (!name) { toast('Эту клавишу не знаю — впиши руками'); return; }
@@ -686,14 +723,27 @@ function recordBtn(a, changed) {
       stop();
       changed(true);
     };
+    const onUp = e => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!MODS.has(e.code)) return;
+      if (modsOf(e).length) { showHeld(e); return; } // отпустили не все
+      const mods = modsOf(seen);
+      if (!mods.length) return;                     // только Caps Lock или Fn - их в сочетании не бывает
+      a.keys = mods.join('+');
+      stop();
+      changed(true);
+    };
     const stop = () => {
       window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('keyup', onUp, true);
       invoke('capture_hotkeys', { on: false });
       rec = null;
       b.textContent = 'Записать';
       b.classList.remove('acc');
     };
     window.addEventListener('keydown', onKey, true);
+    window.addEventListener('keyup', onUp, true);
     rec = { stop };
     b.textContent = 'Нажми сочетание…';
     b.classList.add('acc');
@@ -775,6 +825,18 @@ function renderDev() {
     card('Подключение', h('dl', { class: 'kv', id: 'conn' }),
       field('Порт', h('div', { class: 'inrow', id: 'portRow' }, portSelect(), h('button', { class: 'btn', onclick: refreshPorts }, 'Обновить'))),
       h('p', { class: 'hint' }, 'Порт может быть открыт только в одной программе: если открыт монитор порта (PlatformIO), закрой его.')),
+    card('Прошивка платы', h('dl', { class: 'kv', id: 'fwInfo' }), h('div', { id: 'fwBar' }),
+      h('p', { class: 'hint' }, 'Прошивка вкладывается в программу при её сборке. Прошить плату можно прямо отсюда, не закрывая программу: ' +
+        'это займёт секунд 15, плата перезагрузится, настройки и подключение по Bluetooth сохранятся. ' +
+        'Плата не отвечает (например, прошивка испорчена) — прошить её всё равно можно, если она видна по USB.'),
+      h('div', { class: 'btns', id: 'fwBtns' })),
+    card('Bluetooth-клавиатура',
+      h('p', { class: 'hint' }, 'Плата — ещё и Bluetooth-клавиатура «' + ((S.device && S.device.name) || 'StreamDeck') + '». Пока она подключена к компьютеру, ' +
+        'сочетания клавиш нажимает она, как настоящая клавиатура: их видят все программы. Discord, например, нажатий от программ не видит вовсе — только от клавиатур. ' +
+        'Не подключена — сочетания нажимает программа, как раньше.'),
+      h('p', { class: 'hint' }, MAC
+        ? 'Подключить один раз: Системные настройки → Bluetooth → «StreamDeck» → «Подключить». Если macOS попросит определить клавиатуру — закрой это окно. Дальше плата подключается сама.'
+        : 'Подключить один раз: Параметры → Bluetooth и устройства → Добавить устройство → Bluetooth → «StreamDeck». Дальше плата подключается сама.')),
     card('Кнопки',
       slider({ label: 'Удержание — дольше', min: 200, max: 2000, step: 50, value: d.holdMs, fmt: v => v + ' мс', onInput: v => set({ holdMs: v }) }),
       field('Кнопка меню', seg([[0, 'Нет'], [1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5'], [6, '6']], d.menuKey,
@@ -798,9 +860,17 @@ function renderDev() {
         // сначала настройки на плату, потом показ - иначе плата покажет старый эффект
         h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => saveNow().then(() => invoke('preview_press_fx')) }, '▶ Показать на ленте')),
       ]),
+    card('Выравнивание цветов',
+      h('p', { class: 'hint' }, 'В белом горят все три кристалла светодиода, в оранжевом — два, в синем — один, поэтому рядом с синим белый слепит. ' +
+        'Выравнивание приглушает цвет тем сильнее, чем больше в нём горит кристаллов: на 100 % белый светит как синий. ' +
+        'Двигай, пока цвета палитры не станут одинаково яркими. Общая яркость после этого почти не упирается в лимит тока — её можно поднять.'),
+      toggle({ label: 'Показать палитру', hint: 'пока двигаешь, на ленте красный, оранжевый, зелёный, синий и белый', value: S.fill === 'palette', id: 'palSw',
+        onChange: v => invoke('set_fill', { fill: v ? 'palette' : 'off' }) }),
+      slider({ label: 'Сила', min: 0, max: 100, value: d.colorEq, fmt: v => v ? v + ' %' : 'выключено', onInput: v => set({ colorEq: v }) })),
     card('Баланс белого',
       h('p', { class: 'hint' }, 'Залей ленту белым и убавь канал, который перебивает: белый в красноту — убавь красный, в голубизну — синий, в зелень — зелёный.'),
-      toggle({ label: 'Залить ленту белым', hint: 'пока двигаешь баланс, лента остаётся белой', value: S.white, id: 'wtSw', onChange: v => invoke('set_white', { on: v }) }),
+      toggle({ label: 'Залить ленту белым', hint: 'пока двигаешь баланс, лента остаётся белой', value: S.fill === 'white', id: 'wtSw',
+        onChange: v => invoke('set_fill', { fill: v ? 'white' : 'off' }) }),
       ['Красный', 'Зелёный', 'Синий'].map((t, k) => slider({ label: t, min: 0, max: 255, value: d.whiteBalance[k], color: ['#ff4d4f', '#2fd27a', '#3d8bff'][k],
         onInput: v => { d.whiteBalance[k] = v; save(); } })),
       h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => set({ whiteBalance: [255, 255, 255] }, true) }, 'Сбросить баланс'))),
@@ -813,6 +883,34 @@ function renderDev() {
       h('p', { class: 'hint' }, 'Закрытое окно не выключает программу: она работает в трее. Выход — через меню иконки в трее.')),
   );
   paintConn();
+  paintFw();
+}
+// ================= прошивка платы =================
+// Что на плате по сравнению с прошивкой программы: same, other, old (прошивка не сообщает сборку); '' - сравнивать не с чем
+function boardFw() {
+  if (!FW || !S.connected || !S.device) return '';
+  if (!S.device.fw) return 'old';
+  return S.device.fw === FW.fw ? 'same' : 'other';
+}
+const fwName = f => 'сборка ' + f.fw.slice(0, 8) + (f.built ? ' от ' + new Date(f.built).toLocaleString('ru-RU',
+  { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) : '');
+const flashBar = () => S.flash && S.flash.pct != null ? h('div', { class: 'bar' }, h('i', { style: 'width:' + S.flash.pct + '%' })) : '';
+// Ход и ошибки приходят в статусе и журнале (ошибка - ещё и всплывающим сообщением)
+function flashBoard() {
+  invoke('flash_firmware').catch(() => {});
+}
+function paintFw() {
+  const el = $('#fwInfo');
+  if (!el) return;
+  const b = boardFw();
+  const board = S.flash ? 'прошивается' : !S.connected ? 'плата не на связи' : b === 'same' ? 'та же' : b === 'old' ? 'старая: не сообщает свою сборку'
+    : S.device.fw ? 'сборка ' + S.device.fw.slice(0, 8) + ' — другая' : '—';
+  const rows = [['В программе', FW ? fwName(FW) : 'нет: программа собрана без прошивки (npm run build вкладывает её сама)'], ['На плате', board]];
+  if (S.flash) rows.push(['Сейчас', S.flash.text]);
+  el.replaceChildren(...rows.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
+  $('#fwBar').replaceChildren(flashBar());
+  $('#fwBtns').replaceChildren(h('button', { class: 'btn' + (b === 'old' || b === 'other' ? ' acc' : ''), disabled: !FW || !!S.flash, onclick: flashBoard },
+    S.flash ? 'Прошиваю…' : b === 'same' ? 'Прошить заново' : 'Прошить плату'));
 }
 // Общее для всех действий «Скриншот»: папка, имя файла, звук
 function shotsCard() {
@@ -845,7 +943,8 @@ function paintConn() {
     ['Связь', S.connected ? 'на связи' : S.port ? 'порт открыт, жду ответа' : 'нет'],
     ['Порт', S.port || '—'],
   ];
-  if (d) rows.push(['Плата', d.name + ' · ' + d.id], ['Протокол', 'версия ' + d.proto]);
+  if (d) rows.push(['Плата', d.name + ' · ' + d.id], ['Протокол', 'версия ' + d.proto],
+    ['Bluetooth', d.proto < 3 ? 'прошивка не умеет: обнови её' : S.bt ? 'подключена как клавиатура — сочетания нажимает плата' : 'не подключена — сочетания нажимает программа']);
   if (!S.connected && S.problem) rows.push(['Что не так', S.problem]);
   el.replaceChildren(...rows.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
 }
@@ -891,6 +990,7 @@ async function start() {
   cfgPath = st.configPath;
   shotFolder = st.shotFolder;
   version = st.version;
+  FW = st.firmware;
   sel = S.connected && S.page < C.pages.length ? S.page : 0;
   renderAll();
   refreshPorts();

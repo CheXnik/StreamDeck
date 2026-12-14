@@ -1,4 +1,7 @@
 node_modules
 src-tauri/target
 src-tauri/gen/schemas
+# прошивка платы для программы: собирается заново перед каждой сборкой (scripts/firmware.mjs)
+src-tauri/firmware/*.bin
+src-tauri/firmware/images.json
 .DS_Store

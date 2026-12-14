@@ -3,6 +3,7 @@
 // Всё, что меняется, сразу уходит в окно событиями: status, key, log.
 use crate::config::Config;
 use crate::protocol::KeyEvent;
+use crate::session::Fill;
 use serde::Serialize;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -18,9 +19,23 @@ pub struct Status {
     pub device: Option<DeviceInfo>, // кто ответил
     pub page: u8,                   // текущая страница на плате, с 0
     pub problem: Option<String>,    // почему не на связи - понятным языком
-    pub white: bool,                // лента залита белым (настройка баланса)
+    pub fill: Fill,                 // лента залита из окна: белым (баланс белого) или палитрой (выравнивание цветов)
     pub strip: Vec<u32>,            // цвета ленты для превью в окне; пусто - платы нет
     pub keyboard: bool,             // есть разрешение нажимать клавиши (macOS: Универсальный доступ)
+    pub bt: bool,                   // плата подключена к компьютеру как Bluetooth-клавиатура: сочетания нажимает она
+    pub flash: Option<FlashState>,  // плата прошивается из программы (flash.rs): что сейчас происходит
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct FlashState {
+    pub text: String,
+    pub pct: Option<u8>, // сколько записано; None - запись ещё не началась
+}
+
+impl FlashState {
+    pub fn step(text: &str) -> Self {
+        FlashState { text: text.into(), pct: None }
+    }
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -29,6 +44,7 @@ pub struct DeviceInfo {
     pub id: String,
     pub proto: u32,
     pub max: u8,
+    pub fw: Option<String>, // сборка прошивки (у прошивок до поля fw - None)
 }
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]

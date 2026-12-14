@@ -7,22 +7,37 @@
 // Удержание действует, пока кнопку держат (actions.rs): отпустили - Session шлёт конец удержания.
 //
 // Лента - четыре слоя, верхний закрывает нижние:
-//   1. «Залить белым» - из окна, для настройки баланса белого. Снимается в окне или сменой страницы;
+//   1. заливка из окна, пока настраивают цвета: белым (баланс белого) или палитрой (выравнивание цветов).
+//      Снимается в окне или сменой страницы;
 //   2. светодиоды удержания - горят, пока держат кнопку;
 //   3. индикаторы - светодиоды, зажжённые действиями «Светодиод». Горят на всех страницах, пока их не погасят:
 //      повторным нажатием (режим вкл/выкл), действием «погасить» или «погасить все индикаторы».
 //      Изменил или удалил такое действие в настройках - его индикаторы гаснут сами;
 //   4. подсветка страницы - своя у страницы или точки с номером страницы.
-// Если нет ни белого, ни удержания, ни индикаторов, ни своей подсветки - ленту рисует плата сама (команда auto): так она
+// Если нет ни заливки, ни удержания, ни индикаторов, ни своей подсветки - ленту рисует плата сама (команда auto): так она
 // меняет точки страниц мгновенно, не дожидаясь программы. Иначе программа шлёт все 5 светодиодов, а точки
 // страниц рисует так же, как плата.
 use crate::actions::{Hold, Job};
 use crate::config::{color, Action, Config, Led, LedMode, MAX_PAGES, NUM_KEYS, NUM_LEDS};
 use crate::protocol::{self, DeckState, FromDeck, KeyEvent, PROTOCOL_VERSION};
 use crate::state::Level;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 const DOT_DIM: u32 = 40; // яркость точек остальных страниц - как DOT_DIM в прошивке (Effects.cpp)
+
+/// Чем залить ленту из окна, пока настраивают цвета
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Fill {
+    #[default]
+    Off,
+    White,   // вся лента белым: настройка баланса белого
+    Palette, // разные цвета рядом (PALETTE): настройка выравнивания яркости цветов
+}
+
+/// Цвета палитры: один, два и три горящих канала рядом - видно, светят ли они одинаково
+const PALETTE: [u32; NUM_LEDS] = [0xFF0000, 0xFF6000, 0x00FF00, 0x0000FF, 0xFFFFFF]; // красный, оранжевый, зелёный, синий, белый
 
 #[derive(Debug, PartialEq)]
 pub enum Out {
@@ -52,7 +67,8 @@ impl Look {
 pub struct Session {
     pub device: Option<DeckState>, // последний state (None - плата ещё не ответила)
     pub page: u8,
-    pub white: bool,                     // лента залита белым
+    pub fill: Fill,                      // лента залита из окна (настройка цветов)
+    pub bt: bool,                        // плата подключена к компьютеру как Bluetooth-клавиатура
     overlay: [Option<Look>; NUM_LEDS],   // индикаторы
     held_leds: Vec<(u8, [Option<Look>; NUM_LEDS])>, // светодиоды удержания: кнопка и её светодиоды, последняя - сверху
     awaiting_set: bool,                  // отправили set, ждём state в ответ
@@ -67,7 +83,8 @@ impl Session {
         Session {
             device: None,
             page: 0,
-            white: false,
+            fill: Fill::Off,
+            bt: false,
             overlay: [None; NUM_LEDS],
             held_leds: vec![],
             awaiting_set: false,
@@ -82,6 +99,7 @@ impl Session {
     /// Отпускания кнопок уже не придёт: удержания закончить сейчас, иначе клавиши так и останутся зажатыми
     pub fn reset(&mut self) -> Vec<Out> {
         self.device = None;
+        self.bt = false; // без связи по USB плате не скажешь, что нажать
         self.awaiting_set = false;
         self.press_page = [None; NUM_KEYS];
         self.sent.clear();
@@ -101,7 +119,15 @@ impl Session {
                 self.set_page(p);
                 self.refresh(cfg, false)
             }
-            FromDeck::Pong => vec![],
+            FromDeck::Bt { on } => self.set_bt(on).into_iter().collect(),
+            // Каждый pong сверяет Bluetooth: событие bt могло не дойти, и тогда программа нажимала бы сочетания
+            // сама, мимо платы, а их не видит Discord. Так однажды было после пробуждения платы
+            FromDeck::Pong { bt: Some(on) } if on != self.bt => {
+                let mut out = vec![Out::Log(Level::Warn, "Сообщение платы о Bluetooth не дошло — узнал из ответа на пинг".into())];
+                out.extend(self.set_bt(on));
+                out
+            }
+            FromDeck::Pong { .. } => vec![],
             FromDeck::Err { e, cmd } => {
                 let cmd = cmd.map(|c| format!(" «{c}»")).unwrap_or_default();
                 vec![Out::Log(Level::Warn, format!("Плата не поняла команду{cmd}: {e}"))]
@@ -109,9 +135,26 @@ impl Session {
         }
     }
 
+    /// Bluetooth-клавиатуру подключили или отключили - сказать человеку, кто теперь нажимает сочетания
+    fn set_bt(&mut self, on: bool) -> Option<Out> {
+        if on == self.bt {
+            return None;
+        }
+        self.bt = on;
+        Some(Out::Log(
+            Level::Info,
+            if on {
+                "Плата подключена к компьютеру как Bluetooth-клавиатура: сочетания клавиш нажимает она — их видят все программы"
+            } else {
+                "Плата отключилась как Bluetooth-клавиатура: сочетания клавиш нажимает программа"
+            }
+            .into(),
+        ))
+    }
+
     fn set_page(&mut self, p: u8) {
         if p != self.page {
-            self.white = false; // ушли со страницы - настройка баланса закончилась
+            self.fill = Fill::Off; // ушли со страницы - настройка цветов закончилась
         }
         self.page = p;
     }
@@ -137,6 +180,7 @@ impl Session {
             out.push(Out::Send(protocol::set(want)));
             self.awaiting_set = true;
         }
+        out.extend(self.set_bt(s.bt));
         self.set_page(s.p);
         self.device = Some(s);
         // hello или плата перезагрузилась - она забыла картинку программы: прислать заново.
@@ -210,9 +254,9 @@ impl Session {
         self.refresh(cfg, false)
     }
 
-    /// «Залить ленту белым» из окна
-    pub fn set_white(&mut self, on: bool, cfg: &Config) -> Vec<Out> {
-        self.white = on;
+    /// «Залить ленту белым» / «Показать палитру» из окна
+    pub fn set_fill(&mut self, fill: Fill, cfg: &Config) -> Vec<Out> {
+        self.fill = fill;
         self.refresh(cfg, false)
     }
 
@@ -235,8 +279,10 @@ impl Session {
 
     /// Как должен светиться каждый светодиод. None - ленту рисует плата сама (точки страниц)
     fn looks(&self, cfg: &Config) -> Option<[Look; NUM_LEDS]> {
-        if self.white {
-            return Some([Look::solid(0xFF_FFFF); NUM_LEDS]);
+        match self.fill {
+            Fill::White => return Some([Look::solid(0xFF_FFFF); NUM_LEDS]),
+            Fill::Palette => return Some(PALETTE.map(Look::solid)),
+            Fill::Off => {}
         }
         let custom = cfg.pages.get(self.page as usize).and_then(|p| p.leds.as_ref());
         if custom.is_none() && self.overlay.iter().all(Option::is_none) && self.held_leds.is_empty() {
@@ -257,7 +303,7 @@ impl Session {
     fn strip(&self, cfg: &Config) -> Vec<Value> {
         match self.looks(cfg) {
             None => vec![protocol::auto()],
-            Some(_) if self.white => vec![protocol::led(None, 0xFF_FFFF, 0, 0, 1000)], // одной командой
+            Some(_) if self.fill == Fill::White => vec![protocol::led(None, 0xFF_FFFF, 0, 0, 1000)], // одной командой
             Some(looks) => looks.iter().enumerate().map(|(i, l)| protocol::led(Some(i as u8), l.c1, l.c2, l.pat, l.ms)).collect(),
         }
     }
@@ -354,6 +400,7 @@ pub fn desired_settings(cfg: &Config, max: u8) -> Value {
     json!({
         "bright": d.brightness,
         "wb": d.white_balance,
+        "eq": d.color_eq,
         "rev": d.reversed,
         "pages": n,
         "menu": d.menu_key,
@@ -378,10 +425,14 @@ pub fn differs(want: &Value, have: &Value) -> bool {
     })
 }
 
-/// Точки с номером страницы - как drawPage() в прошивке: тусклые - сколько страниц, яркая - текущая
+/// Точки с номером страницы - как drawPage() в прошивке: тусклые - сколько страниц, яркая - текущая.
+/// Страница одна - точек нет: листать нечего, лента тёмная
 pub fn page_dots(cfg: &Config, page: u8, max: u8) -> [u32; NUM_LEDS] {
     let n = cfg.pages.len().clamp(1, (max as usize).max(1));
     let mut out = [0; NUM_LEDS];
+    if n < 2 {
+        return out;
+    }
     for (i, dot) in out.iter_mut().enumerate().take(n) {
         *dot = dim(color(&cfg.pages[i].color));
     }
@@ -408,7 +459,7 @@ mod tests {
         for (i, pg) in cfg.pages.iter().enumerate() {
             set["pc"][i] = json!(color(&pg.color));
         }
-        FromDeck::State(DeckState { name: "StreamDeck".into(), id: "X".into(), proto: 1, keys: 6, leds: 5, max: 8, p, set })
+        FromDeck::State(DeckState { name: "StreamDeck".into(), id: "X".into(), proto: 1, fw: None, keys: 6, leds: 5, max: 8, p, bt: false, set })
     }
 
     fn key(k: u8, e: KeyEvent, p: u8, held: bool) -> FromDeck {
@@ -613,7 +664,7 @@ mod tests {
     fn set_reply_keeps_leds() {
         let mut cfg = config();
         let mut s = connected(&cfg);
-        assert_eq!(sends(&s.set_white(true, &cfg)), vec![protocol::led(None, 0xFF_FFFF, 0, 0, 1000)]);
+        assert_eq!(sends(&s.set_fill(Fill::White, &cfg)), vec![protocol::led(None, 0xFF_FFFF, 0, 0, 1000)]);
         cfg.device.white_balance = [200, 255, 255];
         let out = sends(&s.on_config_changed(&cfg));
         assert_eq!(out.len(), 1);
@@ -623,7 +674,24 @@ mod tests {
         assert_eq!(sends(&s.on_message(state(&cfg, 0), &cfg)), vec![protocol::led(None, 0xFF_FFFF, 0, 0, 1000)]);
         // сменили страницу - белый снимается
         assert_eq!(sends(&s.on_message(FromDeck::Page { p: 1, n: 2 }, &cfg)), vec![protocol::auto()]);
-        assert!(!s.white);
+        assert_eq!(s.fill, Fill::Off);
+    }
+
+    // «Показать палитру» + двигаем выравнивание цветов: на ленте разные цвета рядом, плате уходит eq
+    #[test]
+    fn palette_for_color_eq() {
+        let mut cfg = config();
+        let mut s = connected(&cfg);
+        let sent = sends(&s.set_fill(Fill::Palette, &cfg));
+        assert_eq!(sent, PALETTE.iter().enumerate().map(|(i, &c)| led_cmd(i as u8, Look::solid(c))).collect::<Vec<_>>());
+        assert_eq!(s.strip_colors(&cfg), PALETTE.to_vec());
+        cfg.device.color_eq = 100;
+        let out = sends(&s.on_config_changed(&cfg));
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0]["v"]["eq"], 100); // только настройки, ленту не трогаем
+        // палитра и белый - одно на двоих: включили белый - палитра ушла
+        assert_eq!(sends(&s.set_fill(Fill::White, &cfg)), vec![protocol::led(None, 0xFF_FFFF, 0, 0, 1000)]);
+        assert_eq!(sends(&s.set_fill(Fill::Off, &cfg)), vec![protocol::auto()]);
     }
 
     // Индикатор поверх точек страниц: остальные светодиоды показывают точки, как рисует плата
@@ -697,12 +765,51 @@ mod tests {
         assert_eq!(sends(&s.led_action(1, run, LedMode::On, &cfg).unwrap())[0]["pat"], 4);
     }
 
+    // плата-клавиатура: из state и события bt; связь по USB пропала - нажимать через плату нельзя
+    #[test]
+    fn bluetooth_keyboard_state() {
+        let cfg = config();
+        let mut s = Session::new(&cfg);
+        s.on_message(state(&cfg, 0), &cfg);
+        assert!(!s.bt);
+        let out = s.on_message(FromDeck::Bt { on: true }, &cfg);
+        assert!(s.bt);
+        assert!(matches!(&out[..], [Out::Log(Level::Info, _)]), "человеку сказано, кто теперь нажимает");
+        assert!(s.on_message(FromDeck::Bt { on: true }, &cfg).is_empty()); // не поменялось - молчим
+        s.reset();
+        assert!(!s.bt);
+        let FromDeck::State(mut st) = state(&cfg, 0) else { unreachable!() };
+        st.bt = true; // плата перезагрузилась, а компьютер уже подключён к ней по Bluetooth
+        s.on_message(FromDeck::State(st), &cfg);
+        assert!(s.bt);
+    }
+
+    // pong сверяет Bluetooth: событие bt потерялось - программа узнаёт правду на следующем пинге
+    #[test]
+    fn pong_fixes_lost_bt_event() {
+        let cfg = config();
+        let mut s = Session::new(&cfg);
+        s.on_message(state(&cfg, 0), &cfg);
+        assert!(s.on_message(FromDeck::Pong { bt: Some(false) }, &cfg).is_empty()); // и так знали - молчим
+        assert!(s.on_message(FromDeck::Pong { bt: None }, &cfg).is_empty()); // старая прошивка - ничего не меняет
+        assert!(!s.bt);
+        let out = s.on_message(FromDeck::Pong { bt: Some(true) }, &cfg);
+        assert!(s.bt);
+        assert!(matches!(&out[..], [Out::Log(Level::Warn, _), Out::Log(Level::Info, _)]), "в журнале видно, что событие потерялось");
+        let out = s.on_message(FromDeck::Pong { bt: Some(false) }, &cfg);
+        assert!(!s.bt);
+        assert_eq!(out.len(), 2);
+    }
+
     #[test]
     fn dots_like_firmware() {
         assert_eq!(dim(0x0060FF), 0x001028); // 0x60 * 40 / 256 + 1 = 0x10, 0xFF -> 0x28
         assert_eq!(dim(0), 0);
         let cfg = config();
         assert_eq!(page_dots(&cfg, 1, 8), [dim(0x0060FF), 0x00D060, 0, 0, 0]);
+        let mut one = config();
+        one.pages.truncate(1);
+        assert_eq!(page_dots(&one, 0, 8), [0; NUM_LEDS], "одна страница - точек нет");
     }
 
     #[test]
