@@ -9,6 +9,7 @@
 #include "Keys.h"
 #include "Store.h"
 #include "HostLink.h"
+#include "BtKeyboard.h"
 
 
 CRGB leds[NUM_LEDS];                         // Кадр рисуется сюда, потом уходит на ленту в showLeds()
@@ -171,6 +172,7 @@ void setup() {
   LittleFS.begin(true);                      // true - на новой плате раздел пустой: отформатировать
   storeLoad();                               // настройки из флеша (или стандартные)
 
+  kbBegin();                                 // Bluetooth-клавиатура: ждёт, когда компьютер подключится
   hostBegin();                               // USB-порт для программы на компьютере
 
   lastFrame = micros();

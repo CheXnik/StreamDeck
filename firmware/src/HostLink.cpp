@@ -3,6 +3,7 @@
 #include "App.h"
 #include "Effects.h"
 #include "Store.h"
+#include "BtKeyboard.h"
 
 static char line[MAX_LINE + 1];         // строка, которая сейчас принимается
 static uint16_t lineLen = 0;
@@ -41,6 +42,7 @@ void hostState() {
   doc["leds"] = NUM_LEDS;
   doc["max"] = MAX_PAGES;
   doc["p"] = appPage();
+  doc["bt"] = kbConnected();             // плата подключена к компьютеру как Bluetooth-клавиатура
   settingsToJson(doc["set"].to<JsonObject>());
   send(doc);
 }
@@ -55,6 +57,14 @@ void hostKey(uint8_t num, KeyEvent e, const Key& key) {
     doc["ms"] = key.duration();
     doc["held"] = key.held();            // было удержание - значит это не короткое нажатие
   }
+  send(doc);
+}
+
+// Bluetooth-клавиатуру подключили или отключили
+static void hostBt() {
+  JsonDocument doc;
+  doc["t"] = "bt";
+  doc["on"] = kbConnected();
   send(doc);
 }
 
@@ -87,7 +97,16 @@ static void onCommand(const char* s, uint16_t len) {
     send(r);
 
   } else if (!strcmp(t, "hello")) {      // программа подключилась - отдать ей всё
+    kbReleaseAll();                      // новая программа не знает, что зажимала прежняя
     hostState();
+
+  } else if (!strcmp(t, "kb")) {         // нажать как клавиатура - зажато ровно это: {"m": модификаторы, "k": [коды HID]}
+    uint8_t keys[KB_KEYS];
+    uint8_t n = 0;
+    for (JsonVariantConst k : doc["k"].as<JsonArrayConst>()) {
+      if (n < KB_KEYS) keys[n++] = k | 0;
+    }
+    kbSet(doc["m"] | 0, keys, n);
 
   } else if (!strcmp(t, "set")) {        // настройки (только присланные поля)
     settingsFromJson(doc["v"].as<JsonObjectConst>());
@@ -165,6 +184,13 @@ void hostTick() {
     }
   }
   if (rebootAt && millis() - rebootAt > 100) ESP.restart();   // чуть позже, чтобы ответ успел уйти
+
+  // Программа пропала (выдернули USB, закрыли) посреди удержания - отпустить клавиши, иначе так и останутся зажатыми
+  static bool was = false;
+  bool now = hostConnected();
+  if (was && !now) kbReleaseAll();
+  was = now;
+  if (kbChanged()) hostBt();
 }
 
 bool hostConnected() {
