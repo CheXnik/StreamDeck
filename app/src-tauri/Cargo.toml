@@ -1,6 +1,6 @@
 [package]
 name = "streamdeck"
-version = "0.9.1"
+version = "0.9.3"
 description = "Программа для StreamDeck на ESP32-C3: бинды кнопок по страницам, подсветка"
 edition = "2021"
 

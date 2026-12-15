@@ -1,7 +1,7 @@
 {
   "name": "streamdeck-app",
   "private": true,
-  "version": "0.9.1",
+  "version": "0.9.3",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
