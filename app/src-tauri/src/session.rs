@@ -129,6 +129,7 @@ impl Session {
             }
             FromDeck::Pong { .. } => vec![],
             FromDeck::Log(_) => vec![], // журнал платы забирает поток платы сам (deck.rs, boardlog.rs)
+            FromDeck::Sleep => vec![],  // что плата уснула, говорит поток платы (deck.rs): он же знает, просили ли её
             FromDeck::Err { e, cmd } => {
                 let cmd = cmd.map(|c| format!(" «{c}»")).unwrap_or_default();
                 vec![Out::Log(Level::Warn, format!("Плата не поняла команду{cmd}: {e}"))]

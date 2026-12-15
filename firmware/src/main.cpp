@@ -196,9 +196,14 @@ void showLeds() {
 // перезагружается: снова появляется в USB и Bluetooth, программа подключается к ней сама.
 // Нажатие, которым будят, только будит: программе оно не приходит, страницу не листает.
 //
-// Сон лёгкий, а не глубокий: из глубокого ESP32-C3 будят только GPIO0..5, а кнопка 6 - на GPIO6. Ток это почти
+// Этот сон лёгкий, а не глубокий: из глубокого ESP32-C3 будят только GPIO0..5, а кнопка 6 - на GPIO6. Ток это почти
 // не меняет: погашенные WS2812B всё равно берут около 1 мА каждый, а красный светодиод питания на плате
 // горит всегда - это железо, прошивкой не выключить.
+//
+// Глубокий сон - только по команде программы (sleep, кнопка «Усыпить плату»): человек сам решил, что плата
+// не нужна. Выключено всё, кроме часов RTC и пинов, которые будят: процессор, память, USB, Bluetooth.
+// Будят кнопки 1..5, кнопка 6 - нет. Просыпается плата с нуля, как при включении (esp_reset_reason - 8).
+// Журнал платы такой сон не переживает: оперативная память в нём обесточена.
 uint32_t awakeAt = 0;                        // когда последний раз была причина не спать (0 - включение)
 
 static bool anyKeyDown() {
@@ -208,10 +213,22 @@ static bool anyKeyDown() {
   return false;
 }
 
-void sleepNow() {
-  logEv(LG_SLEEP);
+// Ждать, пока все кнопки отпущены дольше DEBOUNCE_MS (дребезг - не отпускание). Не дольше 3 с - вдруг кнопка залипла
+static void waitKeysUp() {
+  uint32_t from = millis(), upAt = from;
+  while (millis() - from < 3000) {
+    if (anyKeyDown()) upAt = millis();
+    else if (millis() - upAt >= DEBOUNCE_MS) break;
+    delay(1);
+  }
+}
+
+// Общее для обоих снов: сказать в порт, сохранить настройки, погасить ленту, выключить Bluetooth, уйти из USB.
+// deep - для журнала (LG_SLEEP): 0 - лёгкий сон (нет программы), 1 - глубокий (команда программы)
+static void sleepBegin(uint8_t deep) {
+  logEv(LG_SLEEP, deep);
   hostSleep();
-  delay(20);                                 // чтобы строка успела уйти в монитор порта, если он открыт
+  delay(20);                                 // чтобы строка успела уйти в программу или монитор порта
   storeFlush();
   fill_solid(leds, NUM_LEDS, CRGB::Black);
   showLeds();
@@ -221,6 +238,10 @@ void sleepNow() {
   // плата числилась бы подключённой, а на открытие порта не отвечала бы
   usb_serial_jtag_pull_override_vals_t off = {};
   usb_serial_jtag_ll_phy_enable_pull_override(&off);
+}
+
+void sleepNow() {
+  sleepBegin(0);
 
   // Ядро на время сна отключает все пины (CONFIG_ESP_SLEEP_GPIO_RESET_WORKAROUND), кроме тех, что настроены отдельно.
   // Кнопки во сне остаются входами с подтяжкой: нажатая тянет пин к GND и будит.
@@ -238,16 +259,42 @@ void sleepNow() {
   esp_light_sleep_start();                   // спим до нажатия
   logEv(LG_WAKE, 0, logMs((millis() - sleptAt) / 1000));
 
-  // Ждать, пока все кнопки отпущены дольше DEBOUNCE_MS (дребезг - не отпускание): иначе после перезагрузки нажатие
-  // пришло бы программе, а кнопка меню перелистнула бы страницу. Не дольше 3 с - вдруг кнопка залипла
-  uint32_t wokeAt = millis(), upAt = wokeAt;
-  while (millis() - wokeAt < 3000) {
-    if (anyKeyDown()) upAt = millis();
-    else if (millis() - upAt >= DEBOUNCE_MS) break;
-    delay(1);
-  }
+  // Будящее нажатие должно отпустить: иначе после перезагрузки оно пришло бы программе, а кнопка меню перелистнула бы страницу
+  waitKeysUp();
   usb_serial_jtag_ll_phy_disable_pull_override();   // вернуться в USB
   ESP.restart();
+}
+
+void appDeepSleep() {
+  sleepBegin(1);
+  waitKeysUp();                              // зажатая кнопка разбудила бы сразу
+
+  // Будят кнопки на GPIO0..5 (низкий уровень, любая из них). Подтяжку к питанию на время сна ядро включает
+  // им само (CONFIG_ESP_SLEEP_GPIO_ENABLE_INTERNAL_RESISTORS) и держит её через RTC
+  uint64_t wake = 0;
+  for (uint8_t pin : keyPins) {
+    if (esp_sleep_is_valid_wakeup_gpio((gpio_num_t)pin)) wake |= 1ULL << pin;
+  }
+  esp_deep_sleep_enable_gpio_wakeup(wake, ESP_GPIO_WAKEUP_GPIO_LOW);
+
+  // Данные ленты - выход с низким уровнем, удержанный на весь сон: висящий в воздухе вход ленты мог бы поймать
+  // помеху и зажечь светодиоды. Остальные цифровые пины ядро перед сном отключает само (раз удержание включено).
+  // Отпускает удержание setup() после пробуждения - sleepRelease()
+  rmt_driver_uninstall(RMT_CH);
+  gpio_set_level((gpio_num_t)LED_PIN, 0);
+  gpio_set_direction((gpio_num_t)LED_PIN, GPIO_MODE_OUTPUT);
+  gpio_hold_en((gpio_num_t)LED_PIN);
+  gpio_deep_sleep_hold_en();
+
+  esp_deep_sleep_start();                    // дальше - только перезагрузка по кнопке
+}
+
+// После глубокого сна пины остаются удержанными (данные ленты - низким уровнем, кнопки - входами с подтяжкой):
+// отпустить, иначе лента не заработает. После обычного включения удержаний нет - вызов ничего не меняет
+static void sleepRelease() {
+  gpio_deep_sleep_hold_dis();
+  gpio_hold_dis((gpio_num_t)LED_PIN);
+  for (uint8_t pin : keyPins) gpio_hold_dis((gpio_num_t)pin);
 }
 
 // Причина не спать: программа на связи или кнопку держат. Отпустили - отсчёт SLEEP_MS заново
@@ -263,7 +310,10 @@ void sleepTick() {
 
 void setup() {
   logBegin();                                // журнал платы - первым: в нём причина, по которой плата перезагрузилась
+  sleepRelease();                            // до настройки пинов: удержанные после глубокого сна не настроятся
   for (uint8_t i = 0; i < NUM_KEYS; i++) pinMode(keyPins[i], INPUT_PULLUP);
+  // Разбудили из глубокого сна: будящее нажатие только будит, как после лёгкого сна (там ждёт sleepNow)
+  if (esp_reset_reason() == ESP_RST_DEEPSLEEP) waitKeysUp();
 
   stripBegin();
   showLeds();                                // погасить ленту: кадр пока чёрный

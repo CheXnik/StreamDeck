@@ -230,6 +230,7 @@ function onStatus(s) {
     if (el) el.checked = s.fill === fill;
   }
   paintFw();
+  paintSleep();
   const fwChanged = JSON.stringify(prev.flash) !== JSON.stringify(s.flash) || (prev.device && prev.device.fw) !== (s.device && s.device.fw);
   if (prev.keyboard !== s.keyboard || fwChanged) paintProblem();
   // переключили страницу на плате - окно показывает её же
@@ -268,6 +269,7 @@ function paintStatus() {
   $('#dot').classList.toggle('on', !!S.connected);
   const c = $('#connChip');
   if (S.connected) { c.textContent = (S.device && S.device.name) || 'Плата'; c.className = 'chip acc'; c.title = S.port || ''; }
+  else if (S.asleep) { c.textContent = 'Спит'; c.className = 'chip'; c.title = S.problem || ''; }
   else { c.textContent = S.port ? 'Жду ответа…' : 'Нет платы'; c.className = 'chip bad'; c.title = S.problem || ''; }
   const p = C.pages[S.page];
   $('#pageChip').textContent = S.connected && p ? 'Стр. ' + (S.page + 1) + ' · ' + (p.name || '—') : '—';
@@ -856,6 +858,11 @@ function renderDev() {
     card('Подключение', h('dl', { class: 'kv', id: 'conn' }),
       field('Порт', h('div', { class: 'inrow', id: 'portRow' }, portSelect(), h('button', { class: 'btn', onclick: refreshPorts }, 'Обновить'))),
       h('p', { class: 'hint' }, 'Порт может быть открыт только в одной программе: если открыт монитор порта (PlatformIO), закрой его.')),
+    card('Сон',
+      h('p', { class: 'hint' }, 'Плата уходит в глубокий сон: лента гаснет, Bluetooth и USB выключаются — для компьютера она как выдернутая ' +
+        'и ни на что не отвечает. Разбудит любая из кнопок 1–5 (кнопку 6 плата в глубоком сне не слышит): она перезагрузится, ' +
+        'и программа подключится к ней сама. Нажатие, которым будят, только будит — бинд кнопки не срабатывает.'),
+      h('div', { id: 'sleepBox' })),
     card('Прошивка платы', h('dl', { class: 'kv', id: 'fwInfo' }), h('div', { id: 'fwBar' }),
       h('p', { class: 'hint' }, 'Прошивка вкладывается в программу при её сборке. Прошить плату можно прямо отсюда, не закрывая программу: ' +
         'это займёт секунд 15, плата перезагрузится, настройки и подключение по Bluetooth сохранятся. ' +
@@ -915,6 +922,23 @@ function renderDev() {
   );
   paintConn();
   paintFw();
+  paintSleep();
+}
+// ================= сон платы =================
+// Глубокий сон по команде sleep: прошивка с протоколом 6 и новее
+const SLEEP_PROTO = 6;
+function sleepBoard() {
+  invoke('sleep_board').catch(e => toast('Плата не уснула: ' + e));
+}
+function paintSleep() {
+  const el = $('#sleepBox');
+  if (!el) return;
+  const old = S.connected && S.device && S.device.proto < SLEEP_PROTO;
+  const note = S.asleep ? (S.connected ? 'Засыпает…' : 'Плата спит. Разбудит любая из кнопок 1–5.')
+    : old ? 'Прошивка платы засыпать по команде не умеет: прошей её (ниже, «Прошивка платы»).' : !S.connected ? 'Плата не на связи.' : '';
+  el.replaceChildren(
+    h('div', { class: 'btns' }, h('button', { class: 'btn', disabled: !S.connected || !!S.flash || !!old || !!S.asleep, onclick: sleepBoard }, 'Усыпить плату')),
+    note && h('p', { class: 'hint' }, note));
 }
 // ================= прошивка платы =================
 // Что на плате по сравнению с прошивкой программы: same, other, old (прошивка не сообщает сборку); '' - сравнивать не с чем
@@ -971,7 +995,7 @@ function paintConn() {
   if (!el) return;
   const d = S.device;
   const rows = [
-    ['Связь', S.connected ? 'на связи' : S.port ? 'порт открыт, жду ответа' : 'нет'],
+    ['Связь', S.connected ? 'на связи' : S.asleep ? 'плата спит' : S.port ? 'порт открыт, жду ответа' : 'нет'],
     ['Порт', S.port || '—'],
   ];
   if (d) rows.push(['Плата', d.name + ' · ' + d.id], ['Протокол', 'версия ' + d.proto],

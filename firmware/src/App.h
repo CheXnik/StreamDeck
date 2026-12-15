@@ -11,3 +11,4 @@ extern bool hostLedsOn;         // лентой управляет програ�
 uint8_t appPage();              // текущая страница, с 0
 void appSetPage(uint8_t p);     // перейти на страницу, показать её номер на ленте и сообщить программе
 void appPressFx(uint8_t key);   // эффект нажатия кнопки key (1..NUM_KEYS), если он включён
+void appDeepSleep();            // уснуть глубоким сном до нажатия кнопки 1..5 (команда sleep). Не возвращается

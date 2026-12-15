@@ -24,6 +24,7 @@ pub struct Status {
     pub keyboard: bool,             // есть разрешение нажимать клавиши (macOS: Универсальный доступ)
     pub bt: bool,                   // плата подключена к компьютеру как Bluetooth-клавиатура: сочетания нажимает она
     pub flash: Option<FlashState>,  // плата прошивается из программы (flash.rs): что сейчас происходит
+    pub asleep: bool,               // плату усыпили кнопкой в окне: её нет, пока не нажмут кнопку 1..5
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]

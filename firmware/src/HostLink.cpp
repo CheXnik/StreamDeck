@@ -13,6 +13,7 @@ static uint16_t lineLen = 0;
 static bool lineLong = false;           // строка не влезла в буфер - выбрасываем её до конца
 static uint32_t lastRxMs = 0;           // когда пришло последнее сообщение (0 = ни одного)
 static uint32_t rebootAt = 0;
+static bool sleepAsked = false;        // программа велела уснуть (команда sleep): уснуть, дочитав команды
 static char deviceId[13];               // уникальный id платы (MAC): по нему программа отличает одну плату от другой
 static char buildId[FW_ID_BYTES * 2 + 1];   // сборка прошивки: по ней программа видит, та ли прошивка на плате
 
@@ -129,7 +130,7 @@ static void sendLog(uint32_t from) {
 // Что из этого записать в журнал (кроме ping, kb и log: пингов слишком много, у kb своя запись)
 static void logCmd(const char* t) {
   if (!strcmp(t, "led")) return;         // у led своя запись - с подробностями (LG_LED)
-  static const char* const NAMES[] = {"hello", "set", "page", "leds", "led", "auto", "defaults", "fx", "reboot"};
+  static const char* const NAMES[] = {"hello", "set", "page", "leds", "led", "auto", "defaults", "fx", "reboot", "sleep"};
   for (uint8_t i = 0; i < sizeof(NAMES) / sizeof(NAMES[0]); i++) {
     if (!strcmp(t, NAMES[i])) return logEv(LG_CMD, i + 1);   // номера - как LogCmd
   }
@@ -219,6 +220,9 @@ static void onCommand(const char* s, uint16_t len) {
     storeSaveNow();
     rebootAt = stamp();
 
+  } else if (!strcmp(t, "sleep")) {      // глубокий сон до нажатия кнопки 1..5 (кнопка «Усыпить плату» в программе)
+    sleepAsked = true;
+
   } else if (!strcmp(t, "log")) {        // журнал платы: {"from": номер записи} -> кусок журнала
     sendLog(doc["from"].as<uint32_t>());
 
@@ -263,6 +267,7 @@ void hostTick() {
     }
   }
   if (rebootAt && millis() - rebootAt > 100) ESP.restart();   // чуть позже, чтобы ответ успел уйти
+  if (sleepAsked) appDeepSleep();        // сама пришлёт sleep, сохранит настройки, отпустит Bluetooth и уйдёт из USB
 
   // Программа пропала (выдернули USB, закрыли) посреди удержания - отпустить клавиши, иначе так и останутся зажатыми
   static bool was = false;

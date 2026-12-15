@@ -190,6 +190,16 @@ async fn flash_firmware(app: State<'_, App>) -> Result<(), String> {
     answer.map_err(|e| fail(e.to_string()))?.map_err(|_| fail("прошивка прервалась".into()))? // ошибку прошивки поток платы уже записал
 }
 
+// «Усыпить плату»: глубокий сон до нажатия кнопки 1..5 - лента гаснет, Bluetooth и USB выключаются.
+// Ответ - команда ушла плате, или почему нет (плата не на связи, прошивка не умеет)
+#[tauri::command]
+async fn sleep_board(app: State<'_, App>) -> Result<(), String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.deck.send(DeckMsg::Sleep(tx)).map_err(|_| "поток платы не работает, перезапусти программу".to_string())?;
+    let answer = tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(Duration::from_secs(5))).await;
+    answer.map_err(|e| e.to_string())?.map_err(|_| "поток платы не ответил".to_string())?
+}
+
 // «Сохранить журнал платы»: забрать журнал у платы (boardlog.rs) и записать в файл вместе с техническим журналом
 // программы (diag.rs) - в папку журналов (macOS: ~/Library/Logs/local.streamdeck.host). Ответ - путь к файлу.
 // Таких файлов хранится BOARD_LOGS последних: старые удаляются
@@ -394,6 +404,7 @@ fn main() {
             set_fill,
             preview_press_fx,
             flash_firmware,
+            sleep_board,
             save_board_log,
             capture_hotkeys,
             check_keyboard,

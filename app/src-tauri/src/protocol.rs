@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const PROTOCOL_VERSION: u32 = 5; // должна совпадать с PROTOCOL_VERSION в прошивке
+pub const PROTOCOL_VERSION: u32 = 6; // должна совпадать с PROTOCOL_VERSION в прошивке
 pub const USB_VID: u16 = 0x303A; // встроенный USB Serial/JTAG ESP32-C3
 pub const USB_PID: u16 = 0x1001;
 
@@ -40,6 +40,8 @@ pub enum FromDeck {
     },
     // кусок журнала платы - ответ на log (boardlog.rs)
     Log(LogChunk),
+    // плата засыпает - следом пропадёт порт. Сама (программы нет) или по команде sleep
+    Sleep,
 }
 
 /// Кусок журнала платы (PROTOCOL.md «Журнал платы»)
@@ -119,6 +121,10 @@ pub fn fx(k: u8) -> Value {
 pub fn log(from: u32) -> Value {
     json!({"t": "log", "from": from})
 }
+/// Уснуть глубоким сном до нажатия кнопки 1..5 (протокол 6): плата ответит sleep и уйдёт из USB
+pub fn sleep() -> Value {
+    json!({"t": "sleep"})
+}
 /// Нажать как Bluetooth-клавиатура: зажато ровно это - модификаторы (биты HID) и до 6 клавиш (коды HID)
 pub fn kb(mods: u8, keys: &[u8]) -> Value {
     json!({"t": "kb", "m": mods, "k": keys})
@@ -160,6 +166,7 @@ mod tests {
         // кусок журнала платы (протокол 5)
         let l = parse(r#"{"t":"log","from":312,"end":1336,"first":312,"now":845210,"boot":7,"heap":181240,"minheap":150372,"e":[[12,1,3,7],[15,4,1,0]]}"#);
         assert!(matches!(l, Some(FromDeck::Log(LogChunk { from: 312, end: 1336, boot: 7, ref e, .. })) if e[1] == [15, 4, 1, 0]));
+        assert_eq!(parse(r#"{"t":"sleep"}"#), Some(FromDeck::Sleep));
     }
 
     #[test]
@@ -177,5 +184,6 @@ mod tests {
         assert_eq!(line(&ping()), "{\"t\":\"ping\"}\n");
         assert_eq!(kb(0x09, &[0x06]), json!({"t":"kb","m":9,"k":[6]})); // ⌘⌃C
         assert_eq!(kb(0, &[]), json!({"t":"kb","m":0,"k":[]}));
+        assert_eq!(line(&sleep()), "{\"t\":\"sleep\"}\n");
     }
 }

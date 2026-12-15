@@ -249,7 +249,7 @@ pub fn describe(e: &Entry) -> (Lvl, String) {
         HOST_OFF => (Warn, format!("app considered gone: {} without messages; strip shows the blue idle wave, BT keys released", ms_text(b))),
         GAP => (Warn, format!("app silent for {} (pings are every 1 s, the app is considered gone after 3 s)", ms_text(b))),
         7 => {
-            let cmd = ["?", "hello", "set", "page", "leds", "led", "auto", "defaults", "fx", "reboot"].get(a as usize).copied().unwrap_or("?");
+            let cmd = ["?", "hello", "set", "page", "leds", "led", "auto", "defaults", "fx", "reboot", "sleep"].get(a as usize).copied().unwrap_or("?");
             (Debug, format!("cmd {cmd}"))
         }
         8 => (Debug, format!("bt keyboard: {}", kb_state(a, b))),
@@ -287,6 +287,7 @@ pub fn describe(e: &Entry) -> (Lvl, String) {
         }
         SAVE if a == 1 => (Error, "settings NOT saved to flash".into()),
         SAVE => (Debug, format!("settings saved to flash in {}", ms_text(b))),
+        15 if a == 1 => (Info, "going to deep sleep: sleep command from the app (keys 1-5 wake it, the log does not survive)".into()),
         15 => (Info, "going to sleep: no app for 10 s".into()),
         16 => (Info, format!("woke up by a key after {b} s, restarting")),
         STATE => match a {
@@ -477,6 +478,10 @@ mod tests {
         assert_eq!(e(19, 0, 0xFFFF).1, "cmd led: all leds, solid, #FFFFFF");
         assert_eq!(e(4, 0, u16::MAX), (Lvl::Warn, "app back after >65 s of silence".into()));
         assert_eq!(e(99, 1, 2).1, "event 99: a=1 b=2");
+        assert_eq!(e(7, 10, 0).1, "cmd sleep");
+        assert!(e(15, 1, 0).1.starts_with("going to deep sleep"));
+        assert_eq!(e(15, 0, 0).1, "going to sleep: no app for 10 s");
+        assert_eq!(e(1, 8, 4).1, "boot #4: deep sleep wake");
     }
 
     // сводка наверху; прошлое включение - от своего включения; плата и программа - одной лентой по времени

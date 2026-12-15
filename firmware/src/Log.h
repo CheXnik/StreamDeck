@@ -30,7 +30,8 @@ enum LogEv : uint8_t {
   LG_ERR,         // плохая команда: a - 1 не JSON, 2 незнакомая, 3 длиннее MAX_LINE; b - длина строки (у 3 - 0)
   LG_SLOW,        // часть цикла шла дольше LOG_SLOW_MS: a - 0 между циклами, 1 команды, 2 кнопки, 4 сон, 5 лента; b - мс
   LG_SAVE,        // настройки записаны во флеш: b - сколько мс это заняло
-  LG_SLEEP,       // засыпает (дальше - LG_WAKE и перезагрузка)
+  LG_SLEEP,       // засыпает: a - 0 лёгкий сон, программы нет (дальше - LG_WAKE и перезагрузка); 1 глубокий по команде sleep
+                  //   (дальше - LG_BOOT с причиной 8, но обычно журнал до него не доживает: память во сне обесточена)
   LG_WAKE,        // проснулась от кнопки: b - сколько секунд спала
   LG_STATE,       // плата прислала state: a - почему (LogState)
   LG_SHOW,        // лента теперь показывает другое: a - 1 номер страницы (одна страница - темно), 2 картинку программы,
@@ -41,7 +42,7 @@ enum LogEv : uint8_t {
 // Почему плата прислала state (LG_STATE)
 enum LogState : uint8_t { LS_HELLO = 1, LS_SET, LS_DEFAULTS, LS_LOST, LS_BOOT };
 
-enum LogCmd : uint8_t { LC_HELLO = 1, LC_SET, LC_PAGE, LC_LEDS, LC_LED, LC_AUTO, LC_DEFAULTS, LC_FX, LC_REBOOT };
+enum LogCmd : uint8_t { LC_HELLO = 1, LC_SET, LC_PAGE, LC_LEDS, LC_LED, LC_AUTO, LC_DEFAULTS, LC_FX, LC_REBOOT, LC_SLEEP };
 
 // Событие Bluetooth (LG_BLE): что случилось и что в b
 enum LogBle : uint8_t {
