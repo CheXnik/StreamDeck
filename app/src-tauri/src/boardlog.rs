@@ -133,6 +133,7 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 // ================================================ // РАСШИФРОВКА
 // События платы - по-английски, с уровнем: ERROR - сломалось, WARN - подозрительно, INFO - что происходит, DEBUG - подробности
 const BOOT: u8 = 1;
+const HOST_ON: u8 = 4;
 const HOST_OFF: u8 = 5;
 const GAP: u8 = 6;
 const KB_SKIP: u8 = 9;
@@ -244,8 +245,8 @@ pub fn describe(e: &Entry) -> (Lvl, String) {
         }
         2 => (Info, format!("key {a} {}", ["?", "down", "hold", "up"].get(b as usize).copied().unwrap_or("?"))),
         3 => (Info, format!("page {}", a as u16 + 1)),
-        4 if a == 1 => (Info, "app connected (first message since boot)".into()),
-        4 => (Warn, format!("app back after {} of silence", ms_text(b))),
+        HOST_ON if a == 1 => (Info, "app connected (first message since boot)".into()),
+        HOST_ON => (Warn, format!("app back after {} of silence", ms_text(b))),
         HOST_OFF => (Warn, format!("app considered gone: {} without messages; strip shows the blue idle wave, BT keys released", ms_text(b))),
         GAP => (Warn, format!("app silent for {} (pings are every 1 s, the app is considered gone after 3 s)", ms_text(b))),
         7 => {
@@ -287,9 +288,13 @@ pub fn describe(e: &Entry) -> (Lvl, String) {
         }
         SAVE if a == 1 => (Error, "settings NOT saved to flash".into()),
         SAVE => (Debug, format!("settings saved to flash in {}", ms_text(b))),
-        15 if a == 1 => (Info, "going to deep sleep: sleep command from the app (keys 1-5 wake it, the log does not survive)".into()),
+        15 if a == 1 => (Info, "going to sleep: sleep command from the app".into()),
         15 => (Info, "going to sleep: no app for 10 s".into()),
-        16 => (Info, format!("woke up by a key after {b} s, restarting")),
+        16 => {
+            let key = if a > 0 { format!("key {a}") } else { "a key".into() };
+            let long = if b == u16::MAX { "18 h or more".into() } else { format!("{b} s") };
+            (Info, format!("woke up by {key} after {long} of sleep, restarting"))
+        }
         STATE => match a {
             1 => (Debug, "sent state: reply to hello".into()),
             2 => (Debug, "sent state: reply to set".into()),
@@ -314,6 +319,33 @@ pub fn describe(e: &Entry) -> (Lvl, String) {
     }
 }
 
+/// Какие записи - синяя волна сразу после включения, пока программа ещё ничего не прислала. Это не потеря связи:
+/// программа просто не успела открыть порт (после пробуждения - около секунды), предупреждать не о чем.
+/// Начало включения затёрто в кольце (записи BOOT нет) - неизвестно, была ли программа: волна остаётся предупреждением
+fn boot_waves(entries: &[Entry]) -> Vec<bool> {
+    let mut booting = false; // плата включилась, а программа ещё не отозвалась
+    entries
+        .iter()
+        .map(|e| {
+            match e.ev {
+                BOOT => booting = true,
+                HOST_ON | HOST_OFF => booting = false,
+                _ => {}
+            }
+            booting && e.ev == SHOW && e.a == 3
+        })
+        .collect()
+}
+
+/// Все записи подряд: как describe, но волна сразу после включения (boot_waves) - не предупреждение
+fn describe_all(entries: &[Entry]) -> Vec<(Lvl, String)> {
+    entries
+        .iter()
+        .zip(boot_waves(entries))
+        .map(|(e, boot)| if boot { (Lvl::Info, "strip: blue idle wave until the app connects (just booted)".into()) } else { describe(e) })
+        .collect()
+}
+
 // ================================================ // СВОДКА
 /// Что пошло не так и сколько раз - в начало файла, чтобы не искать глазами по тысяче строк
 fn summary(entries: &[Entry], app: &[Line]) -> Vec<(Lvl, String)> {
@@ -330,7 +362,8 @@ fn summary(entries: &[Entry], app: &[Line]) -> Vec<(Lvl, String)> {
     };
     let n = count(&|e| e.ev == HOST_OFF);
     add(Lvl::Warn, n, format!("the board considered the app gone {n} times (each time: blue idle wave, BT keys released)"));
-    let n = count(&|e| e.ev == SHOW && e.a == 3);
+    // волна сразу после включения - обычное ожидание программы, не в счёт
+    let n = entries.iter().zip(boot_waves(entries)).filter(|(e, boot)| e.ev == SHOW && e.a == 3 && !boot).count();
     add(Lvl::Warn, n, format!("blue idle wave shown {n} times"));
     let n = count(&|e| e.ev == STATE && e.a == 4);
     add(Lvl::Warn, n, format!("the board sent state on its own {n} times (the app answers by resending the strip)"));
@@ -363,9 +396,9 @@ fn since_boot(ms: u32) -> String {
     format!("+{}:{:02}:{:02}.{:03}", s / 3600, s / 60 % 60, s % 60, ms % 1000)
 }
 
-fn board_line(when: &str, e: &Entry) -> String {
-    let (lvl, text) = describe(e);
-    format!("{when} {} [{:<6}] {text}", lvl.name(), "board")
+/// Строка платы. d - расшифровка записи из describe_all
+fn board_line(when: &str, d: &(Lvl, String)) -> String {
+    format!("{when} {} [{:<6}] {}", d.0.name(), "board", d.1)
 }
 
 /// Журнал целиком. at_ms - когда забрали (мс с 1970), about - версии и плата, app - технический журнал программы
@@ -395,11 +428,12 @@ pub fn render(log: &BoardLog, at_ms: u64, clock: Clock, about: &str, app: &[Line
     }
 
     // последнее включение - текущее: его время переводится в часы; что раньше - от своего включения
+    let desc = describe_all(&log.entries);
     let current = log.entries.iter().rposition(|e| e.ev == BOOT).unwrap_or(0);
     if current > 0 {
         out += "\n== EARLIER BOOTS ==\n";
-        for e in &log.entries[..current] {
-            out += &board_line(&since_boot(e.ms), e);
+        for (e, d) in log.entries[..current].iter().zip(&desc) {
+            out += &board_line(&since_boot(e.ms), d);
             out += "\n";
         }
     }
@@ -407,9 +441,10 @@ pub fn render(log: &BoardLog, at_ms: u64, clock: Clock, about: &str, app: &[Line
     // плата и программа - одной лентой по времени. При равном времени программа раньше: она шлёт, плата получает
     let mut timeline: Vec<(u64, u8, String)> = log.entries[current..]
         .iter()
-        .map(|e| {
+        .zip(&desc[current..])
+        .map(|(e, d)| {
             let at = at_ms.saturating_sub(log.now.saturating_sub(e.ms) as u64);
-            (at, 1, board_line(&clock.time(at), e))
+            (at, 1, board_line(&clock.time(at), d))
         })
         .collect();
     timeline.extend(app.iter().map(|l| (l.at, 0, l.format(clock, false))));
@@ -422,9 +457,46 @@ pub fn render(log: &BoardLog, at_ms: u64, clock: Clock, about: &str, app: &[Line
     out
 }
 
+/// Журнал платы для окна (вкладка «Журнал» → «Журнал платы»): строка на запись, старое сверху,
+/// «[время] УРОВЕНЬ текст». Время текущего включения - по часам, прошлых - от своего включения (+ч:мм:сс).
+/// Подробности (DEBUG: команды программы, клавиши Bluetooth) - только в файле, который сохраняет render
+pub fn window_lines(log: &BoardLog, at_ms: u64, clock: Clock) -> String {
+    let desc = describe_all(&log.entries);
+    let current = log.entries.iter().rposition(|e| e.ev == BOOT).unwrap_or(0);
+    let mut out = String::new();
+    for (i, (e, (lvl, text))) in log.entries.iter().zip(&desc).enumerate() {
+        if *lvl == Lvl::Debug {
+            continue;
+        }
+        let when = if i < current {
+            since_boot(e.ms)
+        } else {
+            clock.time(at_ms.saturating_sub(log.now.saturating_sub(e.ms) as u64))
+        };
+        out += &format!("[{when}] {} {text}\n", lvl.name().trim_end());
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // окну - без подробностей DEBUG; прошлое включение - от своего включения, текущее - по часам
+    #[test]
+    fn lines_for_window() {
+        let en = |seq, ms, ev, a, b| Entry { seq, ms, ev, a, b };
+        let entries = vec![en(0, 50, 1, 1, 2), en(1, 61_000, 2, 3, 1), en(2, 20, 1, 4, 3), en(3, 5_000, 7, 3, 0), en(4, 9_000, 5, 0, 3000)];
+        let log = BoardLog { entries, now: 10_000, boot: 3, heap: 0, minheap: 0, skipped: 0 };
+        let text = window_lines(&log, 4 * 3_600_000, Clock::fixed(0));
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 4, "команда платы (DEBUG) в окно не идёт:\n{text}");
+        assert!(lines[0].starts_with("[+0:00:00.050] INFO boot #2: "), "{text}");
+        assert_eq!(lines[1], "[+0:01:01.000] INFO key 3 down");
+        assert_eq!(lines[2], "[03:59:50.020] ERROR boot #3: CRASH (panic)");
+        assert!(lines[3].starts_with("[03:59:59.000] WARN app considered gone: 3000 ms"), "{text}");
+        assert_eq!(window_lines(&BoardLog::default(), 0, Clock::fixed(0)), "");
+    }
 
     fn chunk(from: u32, end: u32, e: Vec<[u32; 4]>) -> LogChunk {
         LogChunk { from, end, first: 0, now: 10_000, boot: 3, heap: 180_000, minheap: 150_000, e }
@@ -479,8 +551,11 @@ mod tests {
         assert_eq!(e(4, 0, u16::MAX), (Lvl::Warn, "app back after >65 s of silence".into()));
         assert_eq!(e(99, 1, 2).1, "event 99: a=1 b=2");
         assert_eq!(e(7, 10, 0).1, "cmd sleep");
-        assert!(e(15, 1, 0).1.starts_with("going to deep sleep"));
+        assert_eq!(e(15, 1, 0).1, "going to sleep: sleep command from the app");
         assert_eq!(e(15, 0, 0).1, "going to sleep: no app for 10 s");
+        assert_eq!(e(16, 6, 125).1, "woke up by key 6 after 125 s of sleep, restarting");
+        assert_eq!(e(16, 0, 7).1, "woke up by a key after 7 s of sleep, restarting");
+        assert_eq!(e(16, 1, u16::MAX).1, "woke up by key 1 after 18 h or more of sleep, restarting");
         assert_eq!(e(1, 8, 4).1, "boot #4: deep sleep wake");
     }
 
@@ -512,5 +587,26 @@ mod tests {
         let ui = pos("03:59:59.500 WARN  [ui    ] Связь с платой потеряна");
         assert!(wire < gone && gone < wave && wave < ui);
         assert!(text.contains("free heap 176 KB (lowest 146 KB); 5 entries (#0..#4)"));
+    }
+
+    // волна сразу после включения - программа ещё не открыла порт: не предупреждение. Была и пропала - предупреждение
+    #[test]
+    fn boot_wave_is_not_a_warning() {
+        let en = |seq, ms, ev, a| Entry { seq, ms, ev, a, b: 0 };
+        // проснулась, волна, через секунду программа на связи, лента - номер страницы
+        let woke = vec![en(0, 10, 1, 8), en(1, 160, 18, 3), en(2, 1100, 4, 1), en(3, 1100, 18, 1)];
+        let log = BoardLog { entries: woke.clone(), now: 5_000, boot: 1, heap: 0, minheap: 0, skipped: 0 };
+        let text = render(&log, 3_600_000, Clock::fixed(0), "", &[]);
+        assert!(text.contains("INFO  [board ] strip: blue idle wave until the app connects (just booted)"), "{text}");
+        assert!(text.contains("\nINFO  no problems found\n"), "{text}");
+        assert!(!text.contains("BLUE IDLE WAVE"), "{text}");
+
+        let mut lost = woke.clone();
+        lost.extend([en(4, 9_000, 5, 0), en(5, 9_000, 18, 3)]); // программа пропала - снова волна
+        assert_eq!(boot_waves(&lost), [false, true, false, false, false, false]);
+        assert!(summary(&lost, &[]).contains(&(Lvl::Warn, "blue idle wave shown 1 times".into())));
+
+        // начало включения затёрто в кольце: была ли программа, неизвестно - волна остаётся предупреждением
+        assert_eq!(describe_all(&woke[1..])[0].0, Lvl::Warn);
     }
 }

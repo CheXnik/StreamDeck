@@ -4,7 +4,8 @@
 // ожидание данных не мешает пингу и командам из окна. Что отвечать плате, решает Session.
 // Прошить плату (flash.rs): порт отпускается, прошивка идёт в своём потоке, потом связь - заново, как после обрыва.
 // Журнал платы (boardlog.rs): забирается командой log кусками - следующий кусок просится, когда пришёл прошлый.
-// «Усыпить плату»: команда sleep - плата уходит в глубокий сон и из USB, программа ждёт её, как после обрыва.
+// «Усыпить плату»: команда sleep - плата засыпает и уходит из USB, программа ждёт её, как после обрыва.
+// Так же плата засыпает сама, если 10 с не слышит программу.
 use crate::actions::Job;
 use crate::boardlog::{BoardLog, Dump};
 use crate::diag;
@@ -32,7 +33,7 @@ const LOG_WAIT: Duration = Duration::from_secs(2); // плата не присл
 const LOG_PROTO: u32 = 5; // журнал платы - с этой версии протокола
 const SLEEP_PROTO: u32 = 6; // команда sleep - с этой версии протокола
 const SLEEP_WAIT: Duration = Duration::from_secs(5); // плата на связи так долго после sleep - не уснула
-const ASLEEP: &str = "Плата спит. Разбудит любая из кнопок 1–5 (кнопка 6 в глубоком сне не будит)";
+const ASLEEP: &str = "Плата спит. Разбудит любая её кнопка";
 
 pub enum DeckMsg {
     Line(u64, FromDeck),  // строка от платы (номер подключения - чтобы не путать со старым портом)
@@ -49,7 +50,7 @@ pub enum DeckMsg {
     Flash(Sender<Result<(), String>>), // прошить плату прошивкой из программы; ответ - когда закончится
     Flashed(Result<(), String>),       // поток прошивки закончил
     BoardLog(Sender<Result<BoardLog, String>>), // забрать журнал платы; ответ - когда заберётся весь
-    Sleep(Sender<Result<(), String>>), // усыпить плату (глубокий сон до кнопки 1..5); ответ - команда ушла или отказ
+    Sleep(Sender<Result<(), String>>), // усыпить плату (до нажатия любой кнопки); ответ - команда ушла или отказ
 }
 
 /// Журнал платы забирается: что уже пришло, кому ответить, когда ждали последний кусок
@@ -234,7 +235,8 @@ impl Deck {
         let cfg = self.hub.config();
         let s = &self.session;
         let info = s.device.as_ref().map(|d| DeviceInfo { name: d.name.clone(), id: d.id.clone(), proto: d.proto, max: d.max, fw: d.fw.clone() });
-        let (page, fill, bt, strip) = (s.page, s.fill, s.bt, s.strip_colors(&cfg));
+        let (page, fill, bt) = (s.page, s.fill, s.bt);
+        let (leds, dots) = (s.strip_looks(&cfg), s.page_dots_now(&cfg));
         self.hub.update_status(|st| {
             if info.is_some() {
                 st.problem = None;
@@ -244,7 +246,8 @@ impl Deck {
             st.page = page;
             st.fill = fill;
             st.bt = bt;
-            st.strip = strip;
+            st.leds = leds;
+            st.dots = dots;
         });
     }
 
@@ -258,6 +261,13 @@ impl Deck {
         }
         if matches!(msg, FromDeck::Sleep) {
             diag::info("deck", "board says it is going to sleep");
+            if self.sleeping.is_none() {
+                // не просили: плата 10 с не слышала программу (та подвисла или порт молчал) и засыпает сама.
+                // Пропавший следом порт - тоже сон, а не обрыв
+                diag::warn("deck", "the board is going to sleep on its own: it did not hear the app for over 10 s");
+                self.sleeping = Some((Instant::now(), self.conn.as_ref().map(|c| c.gen).unwrap_or_default()));
+                self.hub.update_status(|s| s.asleep = true);
+            }
         }
         if let FromDeck::Key { k, e, p, .. } = &msg {
             diag::info("key", format!("key {k} {e:?} on page {}", p + 1));
@@ -391,7 +401,7 @@ impl Deck {
             return;
         }
         self.end_dump(Err("плату усыпили".into()));
-        diag::info("deck", "sending the board to deep sleep");
+        diag::info("deck", "sending the board to sleep");
         self.hub.log(Level::Info, "Усыпляю плату: она погасит ленту, отключит Bluetooth и уйдёт из USB");
         self.sleeping = Some((Instant::now(), gen.unwrap_or_default()));
         self.hub.update_status(|s| s.asleep = true);
@@ -563,13 +573,13 @@ pub fn list_ports() -> Vec<PortInfo> {
         .collect()
 }
 
-// Спящая плата уходит из USB (10 с без программы) - для компьютера она выглядит выдернутой
+// Спящая плата уходит из USB (10 с без программы или по команде) - для компьютера она выглядит выдернутой
 fn find_deck() -> Result<String, String> {
     list_ports()
         .into_iter()
         .find(|p| p.deck)
         .map(|p| p.name)
-        .ok_or_else(|| "Плата не найдена: подключи её по USB. Если подключена, она уснула - нажми любую её кнопку".into())
+        .ok_or_else(|| "Плата не найдена: подключи её по USB. Если подключена, она спит - нажми любую её кнопку".into())
 }
 
 fn open(path: &str) -> Result<Box<dyn SerialPort>, String> {
@@ -701,7 +711,11 @@ mod tests {
         let leds: Vec<Value> = (0..5).map(|_| read_until(&mut fake, "led")).collect();
         assert_eq!(leds[1], serde_json::json!({"t":"led","i":1,"c":[0x8000FF,0],"pat":2,"ms":1500}));
         assert_eq!(leds[0]["c"][0], 0x0060FF); // точка первой страницы горит ярко
-        assert_eq!(hub.status().strip[1], 0x8000FF);
+        assert_eq!(hub.status().leds[1].c1, 0x8000FF);
+        // окну - с узором, в том виде, что читает 3D-вид
+        let st = serde_json::to_value(hub.status()).unwrap();
+        assert_eq!(st["leds"][1], serde_json::json!({"c1":0x8000FF,"c2":0,"pat":2,"ms":1500}));
+        assert_eq!(st["dots"][0], 0x0060FF);
         tx.send(DeckMsg::Led { led: 2, look: purple, mode: LedMode::Toggle }).unwrap();
         assert_eq!(read_until(&mut fake, "auto")["t"], "auto");
 
@@ -854,6 +868,50 @@ mod tests {
         let lines = hub.log_lines();
         assert!(lines.iter().any(|l| l.level == Level::Info && l.text == ASLEEP), "в журнале - чем её будить");
         assert!(!lines.iter().any(|l| l.text.starts_with("Связь с платой потеряна")), "сон - не обрыв связи");
+    }
+
+    // Плата уснула сама (10 с не слышала программу), не дожидаясь команды: пропавший следом порт - тоже сон, а не обрыв
+    #[test]
+    fn board_sleeps_on_its_own() {
+        let (mut board, mut slave) = TTYPort::pair().expect("псевдотерминал");
+        board.set_timeout(Duration::from_millis(100)).unwrap();
+        slave.set_timeout(READ_TIMEOUT).unwrap();
+        let mut slave = Some(slave);
+        let opener: Opener = Box::new(move |_| slave.take().map(|s| Box::new(s) as Box<dyn SerialPort>).ok_or_else(|| "Порт fake не открывается".into()));
+        let mut cfg = Config::default();
+        cfg.device.port = "fake".into();
+        let hub = Hub::new(cfg, Arc::new(|_| {}));
+        let (jobs_tx, _jobs) = mpsc::channel();
+        let (tx, rx) = channel();
+        spawn_with(hub.clone(), jobs_tx, tx, rx, opener, Arc::new(|_, _| Err("не нужна".into())));
+
+        // «плата» читает порт, пока его не закроют: иначе отправка встанет на tcdrain
+        let mut port = board.try_clone_native().unwrap();
+        let (stop_tx, stop) = mpsc::channel::<()>();
+        let reader = thread::spawn(move || {
+            let mut buf = [0u8; 256];
+            while stop.try_recv().is_err() {
+                match port.read(&mut buf) {
+                    Ok(0) => thread::sleep(Duration::from_millis(10)),
+                    Ok(_) => {}
+                    Err(e) if e.kind() == io::ErrorKind::TimedOut => {}
+                    Err(_) => return,
+                }
+            }
+        });
+
+        let state = r#"{"t":"state","name":"StreamDeck","id":"X","proto":7,"keys":6,"leds":5,"max":8,"p":0,"set":{}}"#;
+        board.write_all(format!("{state}\n").as_bytes()).unwrap();
+        wait("плата на связи", || hub.status().connected);
+        assert!(!hub.status().asleep);
+        board.write_all(b"{\"t\":\"sleep\"}\n").unwrap();
+        wait("окно знает, что плата засыпает", || hub.status().asleep);
+        stop_tx.send(()).unwrap();
+        reader.join().unwrap();
+        drop(board);
+        wait("программа поняла, что плата спит", || hub.status().problem.as_deref() == Some(ASLEEP));
+        assert!(!hub.status().connected);
+        assert!(!hub.log_lines().iter().any(|l| l.text.starts_with("Связь с платой потеряна")), "сон - не обрыв связи");
     }
 
     fn wait(what: &str, ok: impl Fn() -> bool) {

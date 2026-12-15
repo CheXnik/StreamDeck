@@ -8,7 +8,7 @@
 #include <Arduino.h>
 #include "Keys.h"
 
-#define PROTOCOL_VERSION 6      // растёт, когда программу на компьютере нужно менять вместе с прошивкой
+#define PROTOCOL_VERSION 7      // растёт, когда программу на компьютере нужно менять вместе с прошивкой
 #define FW_ID_BYTES 8           // поле fw в state: столько первых байт SHA-256 сборки (16 знаков). Как FW_ID_BYTES в app/src-tauri/src/flash.rs
 
 void hostBegin();               // открыть порт и сообщить состояние (вдруг программа уже ждёт)

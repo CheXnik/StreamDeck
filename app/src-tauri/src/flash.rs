@@ -63,7 +63,7 @@ pub fn flash(path: &str, report: &mut dyn FnMut(FlashState)) -> Result<(), Strin
             SerialPortType::UsbPort(u) => Some(u),
             _ => None,
         })
-        .ok_or_else(|| format!("Порт {path} пропал: подключи плату по USB. Если подключена, она уснула - нажми любую её кнопку"))?;
+        .ok_or_else(|| format!("Порт {path} пропал: подключи плату по USB. Если подключена, она спит - нажми любую её кнопку"))?;
 
     report(FlashState::step("Перевожу плату в режим прошивки…"));
     let serial = serialport::new(path, 115_200)

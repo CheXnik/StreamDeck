@@ -190,7 +190,7 @@ async fn flash_firmware(app: State<'_, App>) -> Result<(), String> {
     answer.map_err(|e| fail(e.to_string()))?.map_err(|_| fail("прошивка прервалась".into()))? // ошибку прошивки поток платы уже записал
 }
 
-// «Усыпить плату»: глубокий сон до нажатия кнопки 1..5 - лента гаснет, Bluetooth и USB выключаются.
+// «Усыпить плату»: сон до нажатия любой кнопки - лента гаснет, Bluetooth и USB выключаются.
 // Ответ - команда ушла плате, или почему нет (плата не на связи, прошивка не умеет)
 #[tauri::command]
 async fn sleep_board(app: State<'_, App>) -> Result<(), String> {
@@ -211,13 +211,10 @@ async fn save_board_log(app: State<'_, App>, handle: AppHandle) -> Result<String
         app.hub.log(Level::Error, format!("Журнал платы не сохранён: {e}"));
         e
     };
-    let (tx, rx) = std::sync::mpsc::channel();
-    app.deck.send(DeckMsg::BoardLog(tx)).map_err(|_| fail("поток платы не работает, перезапусти программу".into()))?;
-    let answer = tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(Duration::from_secs(30))).await;
-    let log = answer.map_err(|e| fail(e.to_string()))?.map_err(|_| fail("плата не отдала журнал".into()))?.map_err(fail)?;
+    let log = fetch_board_log(&app).await.map_err(fail)?;
 
     let clock = boardlog::Clock::local();
-    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let at = now_ms();
     let device = app.hub.status().device;
     let about = format!(
         "App StreamDeck {}; board {}",
@@ -235,6 +232,51 @@ async fn save_board_log(app: State<'_, App>, handle: AppHandle) -> Result<String
     let path = path.display().to_string();
     app.hub.log(Level::Info, format!("Журнал платы сохранён ({} записей): {path}", log.entries.len()));
     Ok(path)
+}
+
+// Журнал платы в окне (вкладка «Журнал» → «Журнал платы»): забрать у платы и отдать строками, старое сверху.
+// Ошибку окно показывает само - в журнал окна она не пишется
+#[tauri::command]
+async fn read_board_log(app: State<'_, App>) -> Result<String, String> {
+    diag::info("app", "board log shown in the window");
+    let log = fetch_board_log(&app).await?;
+    Ok(boardlog::window_lines(&log, now_ms(), boardlog::Clock::local()))
+}
+
+/// Забрать журнал у платы: поток платы просит его кусками (boardlog::Dump), ответ - когда заберётся весь
+async fn fetch_board_log(app: &App) -> Result<boardlog::BoardLog, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.deck.send(DeckMsg::BoardLog(tx)).map_err(|_| "поток платы не работает, перезапусти программу".to_string())?;
+    let answer = tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(Duration::from_secs(30))).await;
+    answer.map_err(|e| e.to_string())?.map_err(|_| "плата не отдала журнал".to_string())?
+}
+
+// «Сохранить» на вкладке «Журнал программы»: окно присылает свой журнал текстом (как показывает: по-русски, старое
+// сверху), программа кладёт его файлом в папку журналов. Таких файлов хранится PROGRAM_LOGS последних
+const PROGRAM_LOGS: usize = 20;
+#[tauri::command]
+fn save_program_log(app: State<'_, App>, text: String) -> Result<String, String> {
+    let fail = |e: String| {
+        app.hub.log(Level::Error, format!("Журнал программы не сохранён: {e}"));
+        e
+    };
+    let clock = boardlog::Clock::local();
+    let at = now_ms();
+    let dir = &app.log_dir;
+    std::fs::create_dir_all(dir).map_err(|e| fail(format!("не создать папку {}: {e}", dir.display())))?;
+    let path = dir.join(format!("program-log {}.txt", clock.date_time(at).replace(':', "-")));
+    let head = format!("StreamDeck {}: журнал программы, сохранён {}\n\n", env!("CARGO_PKG_VERSION"), clock.date_time(at));
+    std::fs::write(&path, head + &text).map_err(|e| fail(format!("не записать {}: {e}", path.display())))?;
+    diag::prune(dir, "program-log ", PROGRAM_LOGS);
+    diag::info("app", format!("program log saved: {}", path.display()));
+    let path = path.display().to_string();
+    app.hub.log(Level::Info, format!("Журнал программы сохранён: {path}"));
+    Ok(path)
+}
+
+/// Сейчас, мс с 1970
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 // Окно спрашивает, когда возвращается в фокус: вдруг разрешение на клавиши только что выдали
@@ -406,6 +448,8 @@ fn main() {
             flash_firmware,
             sleep_board,
             save_board_log,
+            read_board_log,
+            save_program_log,
             capture_hotkeys,
             check_keyboard,
             open_keyboard_settings,

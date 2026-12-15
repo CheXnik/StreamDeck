@@ -1,0 +1,1006 @@
+// ================================================ // 3D-ВИД STREAMDECK
+// Модель - model/streamdeck.glb: выгружена из SolidCraft («3d models/StreamDeck-ui.sc»), детали case, ring, bottom,
+// esp32 и колпачки keycap_1..keycap_6. Рисует three.js (vendor/three, без сети и сборщика).
+// Холст лежит под всем окном, а устройство стоит посередине свободного места между панелями (setFree).
+// Ракурсы (VIEWS) меняются плавно: общий вид, сверху, лента крупно, разъём USB сзади, корпус на просвет с платой внутри.
+// Окно (index.html) только сообщает, что показать: подписи и состояние кнопок, цвета ленты, цвета деталей, ракурс,
+// и узнаёт, по какой кнопке щёлкнули (onPick).
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+// ================================================ // РАЗМЕРЫ МОДЕЛИ
+// Координаты как в SolidCraft: миллиметры, Z вверх, Y - от ленты к дальнему ряду кнопок
+const KEY_X = [39.9509, 58.9509, 77.9509];         // столбцы кнопок
+const KEY_Y = [38.9018, 19.9018];                  // ряд 1-2-3 (дальний), ряд 4-5-6 (у ленты)
+const KEY_TOP = 11.5333;                           // плоский верх колпачка (низ - 7.0)
+const TOP_SIZE = 15.0;                             // наклейка с подписью: верх колпачка 15.3 мм, углы R 1.9
+const TRAVEL = 2.4;                                // насколько уходит нажатая кнопка
+const LED_X = [44.9364, 51.9364, 58.9364, 65.9364, 72.9364]; // окошки ленты 5×5 мм, светодиод 1 слева
+const LED_Z = -3.514, WALL_Y = 4.9018;             // середина окошек по высоте, передняя стенка
+const CENTER = [58.9509, 29.4018, -13];            // середина корпуса по X и Y, низ дна по Z
+const CASE_PARTS = ['case', 'ring', 'bottom'];
+
+// ================================================ // РАКУРСЫ
+// az - поворот вокруг вертикали (0 - лента к нам), pol - наклон (0 - ровно сверху), fov - угол камеры (маленький - почти
+// без перспективы). box - что должно поместиться в свободное место: [x, y, z] от и до, в координатах сцены (мм, Y вверх,
+// начало - середина дна). fill - какую долю свободного места занять по ширине и высоте
+const ALL = [[-34, 0, -24.5], [34, 24.5, 24.5]];
+const VIEWS = {
+  home: { az: -0.3, pol: 0.74, fov: 24, box: ALL, fill: [0.9, 0.82] },
+  top: { az: 0, pol: 0.0001, fov: 5, box: [[-34, 20, -24.5], [34, 24.5, 27]], fill: [0.88, 0.8] },
+  strip: { az: -0.34, pol: 1.2, fov: 24, box: [[-29, 0, 22], [29, 18, 26]], fill: [0.9, 0.6] },
+  usb: { az: Math.PI - 0.62, pol: 1.02, fov: 24, box: ALL, fill: [0.84, 0.74] },
+  inside: { az: Math.PI - 0.5, pol: 0.82, fov: 24, box: ALL, fill: [0.84, 0.76], xray: true },
+};
+const CALM = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const ACCENT = new THREE.Color('#ff6a2b');
+const WHITE = new THREE.Color('#ffffff');
+const FONT = '"Onest", system-ui, -apple-system, "Segoe UI", sans-serif';
+
+// ================================================ // СОЗДАТЬ ВИД
+// shot - снимок прошлого раза (data: URL): виден под холстом, пока не нарисован первый кадр
+export async function createDeckView({ model, accent = '#ff6a2b', shot = '' } = {}) {
+  ACCENT.set(accent);
+  const modelLoading = new GLTFLoader().loadAsync(model);   // модель грузится, пока готовятся свет и сцена
+  // шрифт подписей: не успел за секунду - рисуем системным, потом перерисуем
+  const fontLoading = document.fonts ? Promise.all(['Ая', 'Az'].map(t => document.fonts.load('700 80px "Onest"', t))).catch(() => {}) : Promise.resolve();
+  const el = document.createElement('div');
+  el.className = 'view3d';
+  if (shot) {
+    el.classList.add('shot');
+    el.style.setProperty('--shot', 'url("' + shot + '")');
+  }
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.NeutralToneMapping; // цвета деталей - как выбраны, без сдвига тона
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.setClearColor(0x000000, 0);              // фон - у элемента в CSS
+  el.append(renderer.domElement);
+
+  // ---------- свет: как предметная съёмка на столе ----------
+  const scene = new THREE.Scene();
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture; // мягкие отражения на пластике
+  scene.environmentIntensity = 0.56;
+  // Свет едет вместе с камерой: с какой стороны ни посмотри, он слева-сзади от неё и тень ложится вправо
+  const rig = new THREE.Group();
+  const sun = new THREE.DirectionalLight(0xffffff, 2.05);
+  sun.position.set(-85, 170, 60);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.radius = 5;
+  Object.assign(sun.shadow.camera, { left: -105, right: 105, top: 105, bottom: -105, near: 10, far: 460 });
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.04;
+  const rim = new THREE.DirectionalLight(0xffffff, 2.2);   // контровой: светлая кромка по дальним рёбрам корпуса
+  rim.position.set(90, 70, -130);
+  const front = new THREE.DirectionalLight(0xffffff, 1.05); // чуть света на переднюю стенку с лентой
+  front.position.set(30, 30, 140);
+  rig.add(sun, sun.target, rim, rim.target, front, front.target);
+  scene.add(rig, new THREE.HemisphereLight(0xffffff, 0x77736c, 0.35));
+
+  // ---------- стол: пятно света под устройством, мягкая тень у дна и тень от корпуса ----------
+  const flat = (w, d, y, mat) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
+    m.rotation.x = -Math.PI / 2;
+    m.position.y = y;
+    scene.add(m);
+    return m;
+  };
+  const pool = flat(400, 400, -0.3, new THREE.MeshBasicMaterial({ map: poolTexture(), transparent: true, depthWrite: false, toneMapped: false }));
+  pool.renderOrder = -3;
+  const contact = flat(128, 108, -0.2, new THREE.MeshBasicMaterial({ map: contactTexture(), transparent: true, depthWrite: false, toneMapped: false }));
+  contact.renderOrder = -2;
+  const ground = flat(800, 800, -0.1, new THREE.ShadowMaterial({ opacity: 0.42 }));
+  ground.receiveShadow = true;
+  ground.renderOrder = -1;
+
+  // ---------- модель ----------
+  const gltf = await modelLoading;
+  await Promise.race([fontLoading, new Promise(r => setTimeout(r, 1000))]);
+  // glTF - в метрах и с Y вверх; переводим в миллиметры и ставим серединой корпуса в начало, дном на пол
+  const world = new THREE.Group();
+  world.scale.setScalar(1000);
+  world.position.set(-CENTER[0], -CENTER[2], CENTER[1]);
+  world.add(gltf.scene);
+  scene.add(world);
+  // свои детали (подписи, свет ленты) - в координатах SolidCraft: мм, Z вверх
+  const dev = new THREE.Group();
+  dev.rotation.x = -Math.PI / 2;
+  dev.position.copy(world.position);
+  scene.add(dev);
+
+  const ghost = { value: 0 };                        // 0 - обычный пластик, 1 - корпус на просвет
+  const plastics = [];
+  const plastic = c => { const m = printedPlastic(c, ghost); plastics.push(m); return m; };
+  const caseMat = plastic('#1c1f24');
+  const solid = [];                                  // что отбрасывает тень, пока корпус не на просвет
+  for (const name of CASE_PARTS) {
+    const part = gltf.scene.getObjectByName(name);
+    if (!part) throw new Error('в модели нет детали ' + name);
+    part.traverse(o => { if (o.isMesh) { o.material = caseMat; o.castShadow = o.receiveShadow = true; solid.push(o); } });
+  }
+  // плата ESP32-C3 внутри корпуса: видна только на просвет
+  const esp = gltf.scene.getObjectByName('esp32');
+  const espMat = boardMaterial();
+  if (esp) {
+    esp.visible = false;
+    esp.traverse(o => { if (o.isMesh) o.material = espMat; });
+  }
+
+  // ---------- кабель USB: воткнут, пока плата видна компьютеру; пропала - вынимается ----------
+  const cable = new THREE.Group();
+  // белый: гладкий корпус штекера «пилюлей», короткое колечко и плетёный провод
+  const gloss = new THREE.MeshStandardMaterial({ color: '#dcdcda', roughness: 0.42 });
+  const steel = new THREE.MeshStandardMaterial({ color: '#c3c6c8', roughness: 0.26, metalness: 0.9 });
+  const plate = (w, hh, rr, len, y, mat, bevel) => {
+    const sh = new THREE.Shape(), x = w / 2 - rr, z = hh / 2 - rr;   // прямоугольник со скруглёнными углами
+    sh.absarc(x, z, rr, 0, Math.PI / 2).absarc(-x, z, rr, Math.PI / 2, Math.PI).absarc(-x, -z, rr, Math.PI, Math.PI * 1.5).absarc(x, -z, rr, Math.PI * 1.5, Math.PI * 2);
+    const g = new THREE.ExtrudeGeometry(sh, { depth: len, bevelEnabled: !!bevel, bevelSize: bevel, bevelThickness: bevel, bevelOffset: -bevel || 0, bevelSegments: 3, curveSegments: 8 });
+    const m = new THREE.Mesh(g, mat);
+    m.rotation.x = -Math.PI / 2;                     // вытянуть вдоль +Y, от корпуса
+    m.position.set(0, y, 0);
+    m.castShadow = true;
+    cable.add(m);
+  };
+  plate(8.3, 2.5, 1.24, 8, -6, steel, 0);            // металлический штекер
+  plate(11.6, 6, 2.98, 19, 2.4, gloss, 0.95);        // корпус штекера
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 2.15, 2.6, 28), gloss);   // вдоль +Y, к проводу уже
+  collar.position.y = 22.6;
+  collar.castShadow = true;
+  cable.add(collar);
+  const R_WIRE = 1.55, LOW = -5.3 + R_WIRE;          // провод лежит на столе
+  const wire = new THREE.CatmullRomCurve3([[0, 22, 0], [0, 32, -0.4], [2, 48, -2.6], [10, 78, LOW], [34, 122, LOW], [86, 176, LOW], [170, 232, LOW], [420, 330, LOW]]
+    .map(q => new THREE.Vector3(...q)));
+  const weave = weaveTexture();
+  weave.repeat.set(Math.round(wire.getLength() / 1.7), 7);
+  weave.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const cloth = new THREE.MeshStandardMaterial({ color: '#e9e9e7', roughness: 0.92, map: weave, bumpMap: weave, bumpScale: 1.1 });
+  const tube = new THREE.Mesh(new THREE.TubeGeometry(wire, 300, R_WIRE, 20), cloth);
+  tube.receiveShadow = true;
+  tube.castShadow = true;
+  cable.add(tube);
+  dev.add(cable);
+  let plugged = true, pull = 0;                      // pull 0 - воткнут, 1 - вынут
+  function stepCable(dt) {
+    const to = plugged ? 0 : 1;
+    pull += (to - pull) * Math.min(1, dt * 6);
+    if (Math.abs(to - pull) < 0.004) pull = to;
+    cable.position.set(58.95, 53.9 + 26 * pull, -7.65);
+    return pull !== to;
+  }
+
+  const keys = [];
+  for (let i = 0; i < 6; i++) {
+    const mesh = gltf.scene.getObjectByName('keycap_' + (i + 1));
+    if (!mesh || !mesh.isMesh) throw new Error('в модели нет колпачка keycap_' + (i + 1));
+    mesh.material = plastic('#1c1f24');
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.userData.k = i + 1;
+    solid.push(mesh);
+    // наклейка с подписью - на плоском верху колпачка, едет вместе с ним
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 512;
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.premultiplyAlpha = true;                     // иначе по краям букв и рамки проступает цвет прозрачных точек
+    tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    const decal = new THREE.Mesh(new THREE.PlaneGeometry(TOP_SIZE, TOP_SIZE), new THREE.MeshBasicMaterial({
+      map: tex, transparent: true, depthWrite: false, toneMapped: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    }));
+    decal.position.set(KEY_X[i % 3], KEY_Y[Math.floor(i / 3)], KEY_TOP + 0.02);
+    decal.userData.k = i + 1;
+    mesh.add(decal);
+    keys.push({ mesh, decal, canvas, tex, info: null, drawn: '', travel: 0, glow: 0, hover: false });
+  }
+
+  // ---------- лента: за окошками - плотная белая бумага (рассеиватель), светодиоды светят сквозь неё ----------
+  // Погашенный - просто белая бумага с волокнами. Горит - бумага светится цветом светодиода, ярче всего посередине
+  // (светодиод прямо за ней), и видна неровность бумаги на просвет. Перед окошком - ореол, на столе - пятно света
+  const glowTex = radialTexture();
+  const paper = paperTextures();
+  const leds = LED_X.map((x, i) => {
+    // toneMapped: false - яркий цвет на просвет остаётся насыщенным, а не выцветает к белому
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(6, 6), new THREE.MeshStandardMaterial({
+      color: 0xffffff, map: paper.map, roughness: 1, metalness: 0, emissive: 0x000000, emissiveMap: paper.glow, emissiveIntensity: 0,
+      toneMapped: false }));
+    face.rotation.x = Math.PI / 2;                   // смотрит наружу, к -Y
+    face.rotateZ(i * Math.PI / 2);                   // у каждого листка волокна легли по-своему
+    face.position.set(x, WALL_Y + 1.05, LED_Z);      // прижата к стенке изнутри, края закрыты стенкой
+    face.receiveShadow = true;
+    const halo = new THREE.Mesh(new THREE.PlaneGeometry(16, 16), new THREE.MeshBasicMaterial({
+      map: glowTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false }));
+    halo.rotation.x = Math.PI / 2;                   // лежит на передней стенке
+    halo.position.set(x, WALL_Y - 0.25, LED_Z);
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(22, 30), new THREE.MeshBasicMaterial({
+      map: glowTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false }));
+    floor.position.set(x, WALL_Y - 9, -12.95);       // на столе перед стенкой
+    halo.visible = floor.visible = false;
+    dev.add(face, halo, floor);
+    return { face, halo, floor, sig: '' };
+  });
+
+  // ---------- что горит на ленте: как render() в прошивке ----------
+  // Картинка платы (узоры крутятся здесь, как на плате), номер страницы после смены страницы, эффект нажатия поверх всего.
+  // Яркость - как у ленты (настройка «Яркость»), выравнивание цветов и баланс белого не нужны: они правят железо, не цвет
+  const strip = { leds: [], dots: [], pageUntil: 0, pageMs: 1500, bri: 1, fx: 'off', fxColor: [255, 255, 255], fxMs: 400, press: null };
+  const tmpColor = new THREE.Color();
+  function stepStrip(now) {
+    let busy = false;
+    let cols;
+    if (strip.pageUntil > now) { cols = strip.dots.map(rgb); busy = true; }
+    else {
+      cols = strip.leds.map((l, i) => ledColor(l, i, now));
+      busy = strip.leds.some(l => l.pat);
+    }
+    while (cols.length < LED_X.length) cols.push([0, 0, 0]);
+    const p = strip.press;
+    if (p) {
+      const t = now - p.at;
+      if (strip.fx === 'off' || t >= strip.fxMs) strip.press = null;
+      else { cols = pressColors(cols, strip.fx, strip.fxColor, strip.fxMs, t, p.key); busy = true; }
+    }
+    cols.forEach((c, i) => lightLed(leds[i], c));
+    return busy;
+  }
+  function lightLed(l, [r, g, b]) {
+    const m = Math.max(r, g, b);
+    const level = (m / 255) * strip.bri;
+    const sig = m < 1 || level < 0.003 ? 'off' : r + ',' + g + ',' + b + ',' + strip.bri;
+    if (sig === l.sig) return;
+    l.sig = sig;
+    const lit = sig !== 'off';
+    l.halo.visible = l.floor.visible = lit;
+    if (!lit) { l.face.material.emissiveIntensity = 0; l.face.material.color.setScalar(0.42); return; }
+    const s = Math.sqrt(level);                      // глазом: тусклый светодиод всё равно заметно светится
+    tmpColor.setRGB(r / m, g / m, b / m, THREE.SRGBColorSpace);
+    l.face.material.emissive.copy(tmpColor);
+    l.face.material.emissiveIntensity = 0.3 + 1.5 * s;
+    l.face.material.color.setScalar(Math.max(0.02, 0.42 - 0.9 * s));     // свет изнутри перебивает белизну бумаги
+    l.halo.material.color.copy(tmpColor);
+    l.floor.material.color.copy(tmpColor);
+    l.halo.material.opacity = Math.min(1, 0.08 + 1.05 * s);
+    l.floor.material.opacity = 0.8 * s;
+  }
+
+  // ================================================ // КАМЕРА
+  // Положение камеры - это углы (az, pol), угол обзора fov, половина видимой высоты size (мм), точка взгляда t
+  // и сдвиг картинки o (px), который ставит устройство в середину свободного места
+  const cam = new THREE.PerspectiveCamera(24, 1, 5, 4000);
+  let W = 1, H = 1;
+  let free = { l: 0, t: 0, r: 0, b: 0 };             // сколько пикселей с каждого края занято панелями
+  let viewName = 'home';
+  let now3 = null;                                   // где камера сейчас
+  let goal = null;                                   // куда вписан текущий ракурс
+  let tween = null, touched = false;                 // touched - камеру повернули мышью
+  const spin = { az: 0, pol: 0 };                    // докручивание после броска мышью
+  const corner = new THREE.Vector3(), eye = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
+
+  function aim(c, s) {
+    const dist = s.size / Math.tan(THREE.MathUtils.degToRad(s.fov / 2));
+    const sp = Math.sin(s.pol), cp = Math.cos(s.pol);
+    eye.set(s.tx + dist * sp * Math.sin(s.az), s.ty + dist * cp, s.tz + dist * sp * Math.cos(s.az));
+    c.fov = s.fov;
+    c.near = Math.max(1, dist - 400);
+    c.far = dist + 900;
+    c.aspect = W / H;
+    c.position.copy(eye);
+    // ровно сверху вектор «вверх» совпал бы со взглядом - берём направление от ленты вглубь
+    c.up.copy(s.pol < 0.02 ? corner.set(-Math.sin(s.az), 0, -Math.cos(s.az)) : UP);
+    c.lookAt(s.tx, s.ty, s.tz);
+    if (s.ox || s.oy) c.setViewOffset(W, H, -s.ox, -s.oy, W, H); else c.clearViewOffset();
+    c.updateProjectionMatrix();
+    c.updateMatrixWorld();
+    rig.rotation.y = s.az * 0.85;
+    // сверху тень от косого света видна плитой сбоку - поднимаем свет почти над корпусом
+    const high = THREE.MathUtils.clamp(1 - s.pol / 0.5, 0, 1);
+    sun.position.set(-85 + 62 * high, 170 + 50 * high, 60 + 10 * high);
+  }
+  const probe = new THREE.PerspectiveCamera();
+  // Вписать ракурс в свободное место: подобрать размер так, чтобы box занял нужную долю, и сдвинуть его в середину
+  function fitView(name) {
+    const v = VIEWS[name], [a, b] = v.box;
+    const fw = Math.max(60, W - free.l - free.r), fh = Math.max(60, H - free.t - free.b);
+    const s = { az: v.az, pol: v.pol, fov: v.fov, size: 40, tx: (a[0] + b[0]) / 2, ty: (a[1] + b[1]) / 2, tz: (a[2] + b[2]) / 2, ox: 0, oy: 0 };
+    const bounds = () => {
+      aim(probe, s);
+      let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+      for (let i = 0; i < 8; i++) {
+        corner.set(i & 1 ? b[0] : a[0], i & 2 ? b[1] : a[1], i & 4 ? b[2] : a[2]).project(probe);
+        const x = (corner.x + 1) / 2 * W, y = (1 - corner.y) / 2 * H;
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      }
+      return [x0, x1, y0, y1];
+    };
+    for (let i = 0; i < 12; i++) {
+      const [x0, x1, y0, y1] = bounds();
+      s.size *= Math.max((x1 - x0) / (fw * v.fill[0]), (y1 - y0) / (fh * v.fill[1]));
+    }
+    const [x0, x1, y0, y1] = bounds();
+    s.ox = free.l + fw / 2 - (x0 + x1) / 2;
+    s.oy = free.t + fh / 2 - (y0 + y1) / 2;
+    return s;
+  }
+  const ease = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  function go(to, ms) {
+    spin.az = spin.pol = 0;
+    if (!now3 || !ms || CALM || W < 2) { now3 = { ...to }; tween = null; invalidate(); return; }
+    const from = { ...now3 };
+    from.az = to.az + Math.atan2(Math.sin(from.az - to.az), Math.cos(from.az - to.az));   // поворачивать кратчайшим путём
+    tween = { from, to: { ...to }, at: performance.now(), ms };
+    invalidate();
+  }
+  function stepCamera(now) {
+    if (tween) {
+      const t = Math.min(1, (now - tween.at) / tween.ms), k = ease(Math.max(0, t));
+      for (const p in tween.to) now3[p] = tween.from[p] + (tween.to[p] - tween.from[p]) * k;
+      now3.size = Math.exp(Math.log(tween.from.size) + (Math.log(tween.to.size) - Math.log(tween.from.size)) * k);
+      if (t >= 1) tween = null;
+      return true;
+    }
+    if (Math.abs(spin.az) + Math.abs(spin.pol) > 0.0004) {
+      turn(spin.az, spin.pol);
+      spin.az *= 0.88; spin.pol *= 0.88;
+      return true;
+    }
+    return false;
+  }
+  function turn(daz, dpol) {
+    now3.az += daz;
+    now3.pol = THREE.MathUtils.clamp(now3.pol + dpol, 0.03, 1.38);   // не под стол
+    if (viewName === 'top' && now3.fov < 20) return;
+    touched = true;
+  }
+
+  // ---------- размер ----------
+  function refit() {
+    const old = goal;
+    goal = fitView(viewName);
+    if (!now3) { now3 = { ...goal }; return; }
+    if (tween) { tween.to = { ...goal }; return; }
+    if (!touched || !old) { now3 = { ...goal }; return; }
+    now3.size *= goal.size / old.size;               // повернули руками - поворот оставить, остальное вписать заново
+    now3.ox = goal.ox; now3.oy = goal.oy;
+  }
+  function resize() {
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return;       // вкладка скрыта
+    W = r.width; H = r.height;
+    renderer.setSize(W, H, false);
+    refit();
+    // размер холста сбрасывает картинку: рисуем сразу, иначе при растягивании окна мелькает пустота
+    cancelAnimationFrame(raf); raf = 0;
+    frame(performance.now());
+  }
+
+  // ---------- рисовать только когда что-то меняется ----------
+  let raf = 0, last = 0, shown = false;
+  function invalidate() { if (!raf) raf = requestAnimationFrame(frame); }
+  function frame() {
+    raf = 0;
+    if (W < 2 || !now3) return;                      // элемент ещё не в окне - рисовать некуда (нарисуем, когда встанет)
+    const t = performance.now();
+    const dt = last ? Math.min((t - last) / 1000, 0.1) : 0.016;
+    last = t;
+    let busy = stepCamera(t);
+    aim(cam, now3);
+    busy = stepGhost(dt, t) || busy;
+    busy = stepCable(dt) || busy;
+    for (const k of keys) busy = stepKey(k, dt) || busy;
+    busy = stepStrip(t) || busy;                     // узоры и эффекты ленты крутятся, пока они есть
+    renderer.render(scene, cam);
+    if (!shown) { shown = true; el.classList.remove('shot'); }   // живой кадр есть - снимок больше не нужен
+    if (busy || drag) { invalidate(); clearTimeout(shotTimer); } else { last = 0; snapshotLater(); }
+  }
+
+  // ---------- корпус на просвет: видно плату, она дышит светом, пока её прошивают ----------
+  let flashing = false;
+  function stepGhost(dt, t) {
+    const to = VIEWS[viewName].xray ? 1 : 0;
+    const was = ghost.value;
+    ghost.value += (to - was) * Math.min(1, dt * 5);
+    if (Math.abs(to - ghost.value) < 0.004) ghost.value = to;
+    const on = ghost.value > 0;
+    if (esp && esp.visible !== on) {
+      esp.visible = on;
+      for (const m of plastics) { m.transparent = on; m.needsUpdate = true; }
+    }
+    // почти непрозрачный корпус обязан писать глубину, иначе сквозь стенку проступает нутро
+    if (on || was) for (const m of plastics) m.depthWrite = ghost.value < 0.4;
+    if (on || was) {
+      for (const o of solid) o.castShadow = ghost.value < 0.5;
+      ground.material.opacity = 0.42;
+      const ink = 1 - 0.82 * ghost.value;              // цвет уже умножен на прозрачность - гасим и его
+      for (const k of keys) { k.decal.material.opacity = ink; k.decal.material.color.setScalar(Math.pow(ink, 2.2)); }
+      espMat.opacity = ghost.value;
+      espMat.emissiveIntensity = flashing ? 0.55 + 0.45 * Math.sin(t / 220) : 0;
+    }
+    return ghost.value !== to || (on && flashing);
+  }
+
+  // нажатая кнопка уходит вниз и светится акцентом; удержание - ярче; выбранная - чуть подсвечена
+  function stepKey(k, dt) {
+    const s = k.info || {};
+    const travel = s.down || s.held ? TRAVEL : 0;
+    const glow = s.held ? 0.85 : s.down ? 0.6 : s.selected ? 0.012 : k.hover ? 0.04 : 0;
+    const speed = travel > k.travel ? 40 : 18;       // вниз - быстро, как настоящая кнопка
+    k.travel += (travel - k.travel) * Math.min(1, dt * speed);
+    k.glow += (glow - k.glow) * Math.min(1, dt * 22);
+    if (Math.abs(travel - k.travel) < 0.005) k.travel = travel;
+    if (Math.abs(glow - k.glow) < 0.002) k.glow = glow;
+    k.mesh.position.z = -k.travel;
+    const m = k.mesh.material;
+    m.emissive.copy(s.down || s.held || s.selected ? ACCENT : WHITE);
+    m.emissiveIntensity = k.glow;
+    return k.travel !== travel || k.glow !== glow;
+  }
+
+  // ---------- мышь: щелчок - выбрать кнопку, потянуть - повернуть, колесо или щипок - ближе ----------
+  const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
+  const meshes = keys.map(k => k.mesh);
+  const cv = renderer.domElement;
+  cv.style.touchAction = 'none';
+  function pick(e) {
+    const r = cv.getBoundingClientRect();
+    ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(ptr, cam);
+    const hit = ray.intersectObjects(meshes, true)[0];
+    return hit ? hit.object.userData.k : 0;
+  }
+  let drag = null;
+  const fingers = new Map();
+  const spread = () => { const [p, q] = [...fingers.values()]; return Math.hypot(p.x - q.x, p.y - q.y); };
+  const zoom = k => {
+    now3.size = THREE.MathUtils.clamp(now3.size * k, goal.size * 0.4, goal.size * 2.2);
+    touched = true;
+    tween = null;
+    invalidate();
+  };
+  cv.addEventListener('pointerdown', e => {
+    if (!now3) return;
+    cv.setPointerCapture(e.pointerId);
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    spin.az = spin.pol = 0;
+    drag = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: performance.now(), moved: false, pinch: fingers.size === 2 ? spread() : 0 };
+  });
+  cv.addEventListener('pointermove', e => {
+    if (drag && fingers.has(e.pointerId)) {
+      fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (fingers.size === 2) {
+        const s = spread();
+        if (drag.pinch) zoom(drag.pinch / s);
+        drag.pinch = s;
+        drag.moved = true;
+        return;
+      }
+      if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) <= 5) return;
+      drag.moved = true;
+      if (viewName === 'top') return;                // сверху - плоский вид, не крутится
+      tween = null;
+      cv.style.cursor = 'grabbing';
+      spin.az = -(e.clientX - drag.x) * 0.0075;
+      spin.pol = -(e.clientY - drag.y) * 0.006;
+      turn(spin.az, spin.pol);
+      drag.x = e.clientX; drag.y = e.clientY; drag.last = performance.now();
+      invalidate();
+      return;
+    }
+    const k = pick(e);
+    cv.style.cursor = k ? 'pointer' : viewName === 'top' ? 'default' : 'grab';
+    for (const key of keys) {
+      const on = key.mesh.userData.k === k;
+      if (key.hover !== on) { key.hover = on; invalidate(); }
+    }
+  });
+  const lift = e => {
+    fingers.delete(e.pointerId);
+    const d = drag;
+    if (!d || fingers.size) return;
+    drag = null;
+    if (performance.now() - (d.last || 0) > 60) spin.az = spin.pol = 0;   // остановился и отпустил - без докручивания
+    else { spin.az = THREE.MathUtils.clamp(spin.az * 0.6, -0.05, 0.05); spin.pol = THREE.MathUtils.clamp(spin.pol * 0.4, -0.02, 0.02); }
+    cv.style.cursor = 'grab';
+    invalidate();
+    // щелчок, а не поворот: мышь почти не сдвинулась
+    if (e.type !== 'pointerup' || d.moved || performance.now() - d.t > 600) return;
+    const k = pick(e);
+    if (k && api.onPick) api.onPick(k);
+  };
+  cv.addEventListener('pointerup', lift);
+  cv.addEventListener('pointercancel', lift);
+  cv.addEventListener('pointerleave', () => { for (const key of keys) key.hover = false; invalidate(); });
+  cv.addEventListener('wheel', e => {
+    // окно узкое и само листается - колесо оставляем странице, приближает Ctrl/⌘ + колесо
+    const d = document.scrollingElement;
+    if (!now3 || (d.scrollHeight > d.clientHeight + 2 && !(e.ctrlKey || e.metaKey))) return;
+    e.preventDefault();
+    zoom(Math.exp((e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY) * (e.ctrlKey ? 0.008 : 0.0014)));
+  }, { passive: false });
+  cv.addEventListener('dblclick', e => { if (!pick(e)) api.resetView(); });
+
+  // ================================================ // ЧТО ОКНО МЕНЯЕТ
+  const api = {
+    el,
+    onPick: null,
+    onSnapshot: null,
+    /** ракурс: home, top, strip, usb, inside (см. VIEWS) */
+    setView(name, ms = 850) {
+      if (!VIEWS[name]) name = 'home';
+      if (name === viewName && goal) return;
+      viewName = name;
+      touched = false;
+      if (W < 2) return;
+      goal = fitView(name);
+      go(goal, shown ? ms : 0);
+    },
+    /** сколько места с каждого края занимают панели, px. ms - за сколько переехать, 0 - сразу */
+    setFree(f, ms = 0) {
+      if (['l', 't', 'r', 'b'].every(k => Math.abs(f[k] - free[k]) < 1)) return;
+      free = f;
+      if (W < 2) return;
+      if (!ms) { refit(); invalidate(); return; }
+      goal = fitView(viewName);
+      touched = false;
+      go(goal, ms);
+    },
+    /** вернуть камеру как была */
+    resetView() { touched = false; goal = fitView(viewName); go(goal, 500); },
+    /** виден ли компьютеру порт платы: нет - кабель вынут */
+    setPlugged(on) { plugged = !!on; invalidate(); },
+    /** плату прошивают: на просвет она пульсирует */
+    setFlashing(on) { flashing = !!on; invalidate(); },
+    /** кнопки 1..6: {n, title, icon, glyph, menu, empty, selected, down, held} */
+    setKeys(list) {
+      list.forEach((info, i) => {
+        const k = keys[i];
+        if (!k) return;
+        k.info = info;
+        drawLabel(k);
+      });
+      invalidate();
+    },
+    /** лента 1..5, как её рисует плата: {c1, c2, pat, ms} (status.leds) или просто 0xRRGGBB. Пусто - платы нет, всё погашено */
+    setLeds(list) {
+      strip.leds = (list || []).map(l => typeof l === 'number' ? { c1: l, c2: 0, pat: 0, ms: 1000 } : l);
+      invalidate();
+    },
+    /** точки страниц (status.dots): плата показывает их pageShowMs после смены страницы */
+    setDots(list) { strip.dots = list || []; },
+    /** сменилась страница - плата на время показывает её номер */
+    showPage() {
+      strip.pageUntil = performance.now() + strip.pageMs;
+      invalidate();
+    },
+    /** настройки ленты из config.device: brightness, pressFx, pressColor, pressMs, pageShowMs */
+    setStripOptions(d) {
+      strip.bri = (d.brightness ?? 255) / 255;
+      strip.fx = d.pressFx || 'off';
+      strip.fxColor = rgb(parseInt(String(d.pressColor || '#ffffff').slice(1), 16));
+      strip.fxMs = Math.max(100, d.pressMs || 400);
+      strip.pageMs = d.pageShowMs ?? 1500;
+      for (const l of leds) l.sig = '';
+      invalidate();
+    },
+    /** нажали кнопку k на плате: плата сама рисует эффект нажатия - повторяем его */
+    press(k) {
+      if (strip.fx === 'off') return;
+      strip.press = { at: performance.now(), key: k };
+      invalidate();
+    },
+    /** цвета деталей: {case: '#rrggbb', keys: ['#rrggbb' ×6]} */
+    setLook(look) {
+      caseMat.color.set(look.case);
+      // подпись перерисуется, только если колпачок стал из тёмного светлым или наоборот (цвет текста)
+      keys.forEach((k, i) => { k.mesh.material.color.set(look.keys[i]); drawLabel(k); });
+      invalidate();
+    },
+    /** вид готов и стоит в окне: показать. Первый раз камера плавно подлетает, если нет снимка прошлого раза */
+    show() {
+      resize();
+      if (!shot && !CALM) {
+        now3 = { ...goal, az: goal.az - 0.55, pol: Math.min(1.3, goal.pol + 0.35), size: goal.size * 1.22 };
+        go(goal, 1300);
+      }
+      ro.observe(el);
+    },
+  };
+  const ro = new ResizeObserver(() => resize());
+
+  // ---------- подпись на колпачке ----------
+  // Значок действия (или само сочетание клавиш крупно) и подпись под ним. Светлая на тёмном колпачке, тёмная на светлом.
+  // Перерисовывается, только если что-то поменялось
+  function drawLabel(k) {
+    const s = k.info;
+    if (!s) return;
+    const light = luminance(k.mesh.material.color) > 0.3;
+    const sig = JSON.stringify([s.n, s.title, s.icon, s.glyph, s.menu, s.empty, s.selected, s.held, light]);
+    if (sig === k.drawn) return;
+    k.drawn = sig;
+    const ctx = k.canvas.getContext('2d'), S = 512, R = 58;
+    const ink = light ? '20,22,24' : '255,255,255';
+    ctx.clearRect(0, 0, S, S);
+    if (s.menu) {                                    // кнопка меню - в косую полоску
+      ctx.save();
+      roundRect(ctx, 0, 0, S, S, R);
+      ctx.clip();
+      ctx.strokeStyle = `rgba(${ink},.07)`;
+      ctx.lineWidth = 22;
+      for (let x = -S; x < S * 2; x += 64) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x - S, S); ctx.stroke(); }
+      ctx.restore();
+    }
+    if (s.selected || s.held) {
+      ctx.strokeStyle = s.held ? '#ffffff' : '#' + ACCENT.getHexString();
+      ctx.lineWidth = 20;
+      roundRect(ctx, 12, 12, S - 24, S - 24, R - 12);
+      ctx.stroke();
+    }
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = s.selected && !s.held ? '#' + ACCENT.getHexString() : `rgba(${ink},.5)`;
+    ctx.font = `700 60px ${FONT}`;
+    ctx.fillText(String(s.n), 48, 98);
+    if (s.empty) {                                   // пусто - тонкий плюс: сюда можно что-то назначить
+      ctx.strokeStyle = `rgba(${ink},.34)`;
+      ctx.lineWidth = 16;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(S / 2 - 52, S / 2); ctx.lineTo(S / 2 + 52, S / 2); ctx.moveTo(S / 2, S / 2 - 52); ctx.lineTo(S / 2, S / 2 + 52);
+      ctx.stroke();
+      k.tex.needsUpdate = true;
+      return;
+    }
+    ctx.textAlign = 'center';
+    const maxW = S - 76;
+    const { size, lines } = layoutTitle(ctx, s.title || '', maxW);
+    const lh = size * 1.02, block = lines.length * lh;
+    const art = !lines.length ? 230 : lines.length > 1 ? 150 : 184;   // высота значка
+    const gap = lines.length ? 26 : 0, top = Math.max(84, (S - art - gap - block) / 2 + 14);
+    ctx.fillStyle = ctx.strokeStyle = `rgb(${ink})`;
+    if (s.glyph) {
+      let g = art * 0.92;
+      do { ctx.font = `700 ${g}px ${FONT}`; g -= 6; } while (ctx.measureText(s.glyph).width > maxW && g > 50);
+      ctx.fillText(s.glyph, S / 2, top + art / 2 + g * 0.36);
+    } else if (s.icon) {
+      ctx.save();
+      ctx.translate(S / 2 - art / 2, top);
+      ctx.scale(art / 24, art / 24);
+      ctx.lineWidth = 1.9;
+      ctx.lineCap = ctx.lineJoin = 'round';
+      ctx.stroke(new Path2D(s.icon));
+      ctx.restore();
+    }
+    ctx.font = titleFont(size);
+    lines.forEach((t, i) => ctx.fillText(t, S / 2, top + art + gap + lh * (i + 0.8)));
+    k.tex.needsUpdate = true;
+  }
+  fontLoading.then(() => { for (const k of keys) { k.drawn = ''; drawLabel(k); } invalidate(); });
+
+  // ---------- снимок для следующего запуска: через 1.5 с покоя, только общий вид, в размер элемента ----------
+  let shotTimer = 0;
+  function snapshotLater() {
+    clearTimeout(shotTimer);
+    shotTimer = setTimeout(() => {
+      if (!api.onSnapshot || W < 2 || H < 2 || touched || !(viewName === 'home' || viewName === 'top')) return;
+      renderer.render(scene, cam);                   // и сразу снять: буфер кадра живёт только до конца этой задачи
+      const c = document.createElement('canvas');
+      c.width = Math.round(W);
+      c.height = Math.round(H);
+      const g = c.getContext('2d');
+      g.fillStyle = getComputedStyle(el).backgroundColor;   // JPEG без прозрачности: подложить цвет стола
+      g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(renderer.domElement, 0, 0, c.width, c.height);
+      try { api.onSnapshot(c.toDataURL('image/jpeg', 0.86), viewName, c.width, c.height); } catch (e) { /* нет места - обойдёмся без снимка */ }
+    }, 1500);
+  }
+
+  // шейдеры - заранее, а не на первом кадре: окно открывается без рывка
+  now3 = { ...VIEWS.home, size: 60, tx: 0, ty: 12, tz: 0, ox: 0, oy: 0 };
+  aim(cam, now3);
+  try { await renderer.compileAsync(scene, cam); } catch (e) { /* соберутся на первом кадре */ }
+  now3 = null;
+  return api;
+}
+
+// ================================================ // ЛЕНТА КАК В ПРОШИВКЕ
+// Те же формулы, что drawLeds() и drawPress() в firmware/src/Effects.cpp (номера узоров - enum Pattern там же).
+// Поменял эффекты в прошивке - поменяй и здесь, иначе окно покажет не то, что лента
+const N = 5, TAIL = 2;
+const rgb = c => [(c >> 16) & 255, (c >> 8) & 255, c & 255];
+const blend = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k / 255);           // k 0..255, как blend() FastLED
+const cubicwave = x => { const t = x < 0.5 ? 2 * x : 2 - 2 * x; return t * t * (3 - 2 * t); };   // cubicwave8, x 0..1
+// Цвет светодиода i в момент now: узор l.pat с периодом l.ms. У одинаковых периодов фаза общая, как на плате
+function ledColor(l, i, now) {
+  const c1 = rgb(l.c1), c2 = rgb(l.c2 || 0), ms = Math.max(50, l.ms || 1000), t = now % ms;
+  switch (l.pat) {
+    case 1: return t < ms / 2 ? c1 : c2;                                  // мигает
+    case 2: return blend(c2, c1, 255 * cubicwave(t / ms));                // дышит
+    case 3: return t < Math.max(ms / 10, 20) ? c1 : c2;                   // вспышка
+    case 4: {                                                              // бегущие огни: голова за период обегает ленту
+      const d = ((t / ms * N - i) % N + N) % N;                            // насколько светодиод позади головы
+      return blend(c2, c1, d < TAIL ? 255 * (1 - d / TAIL) : 0);
+    }
+    default: return c1;
+  }
+}
+// Кнопки на корпусе [1][2][3] / [4][5][6]: столбец кнопки - место на ленте (левый край, середина, правый край)
+function pressColors(cols, fx, color, ms, t, key) {
+  const fade = 1 - t / ms, place = ((key - 1) % 3) * (N - 1) / 2;
+  return cols.map((c, i) => {
+    let k = 0;
+    if (fx === 'flash') k = fade;
+    else if (fx === 'run') { const d = t * (N + TAIL) / ms - i; if (d >= 0 && d < TAIL) k = 1 - d / TAIL; }
+    else if (fx === 'wave') { const d = Math.abs(Math.abs(i - place) - t * N / ms); if (d < 1) k = (1 - d) * fade; }
+    return k > 0 ? blend(c, color, 255 * k) : c;
+  });
+}
+
+// Плотная белая бумага: волокна и неровная плотность. map - как она выглядит при свете комнаты,
+// glow - как светится на просвет: ярче посередине, где светодиод, и с облаками плотности
+function paperTextures() {
+  const S = 256;
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const base = document.createElement('canvas');
+  base.width = base.height = S;
+  const g = base.getContext('2d');
+  g.fillStyle = '#efebe2';
+  g.fillRect(0, 0, S, S);
+  const blobs = (ctx, n, dark, light) => {
+    for (let i = 0; i < n; i++) {
+      const x = rnd() * S, y = rnd() * S, r = 14 + rnd() * 46;
+      const grd = ctx.createRadialGradient(x, y, 0, x, y, r);
+      grd.addColorStop(0, rnd() < 0.5 ? dark : light);
+      grd.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = grd;
+      ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+  };
+  blobs(g, 40, 'rgba(120,110,90,.07)', 'rgba(255,255,255,.12)');
+  for (let i = 0; i < 900; i++) {                    // волокна
+    const x = rnd() * S, y = rnd() * S, a = rnd() * Math.PI * 2, len = 5 + rnd() * 24;
+    g.strokeStyle = rnd() < 0.55 ? `rgba(110,100,85,${0.05 + rnd() * 0.09})` : `rgba(255,255,255,${0.2 + rnd() * 0.3})`;
+    g.lineWidth = 0.5 + rnd() * 0.9;
+    g.beginPath();
+    g.moveTo(x, y);
+    g.quadraticCurveTo(x + Math.cos(a + 0.6) * len / 2, y + Math.sin(a + 0.6) * len / 2, x + Math.cos(a) * len, y + Math.sin(a) * len);
+    g.stroke();
+  }
+  const px = g.getImageData(0, 0, S, S);             // мелкое зерно
+  for (let i = 0; i < px.data.length; i += 4) {
+    const n = (rnd() - 0.5) * 14;
+    px.data[i] += n; px.data[i + 1] += n; px.data[i + 2] += n;
+  }
+  g.putImageData(px, 0, 0);
+
+  const glow = document.createElement('canvas');
+  glow.width = glow.height = S;
+  const h = glow.getContext('2d');
+  const grd = h.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S * 0.62);
+  grd.addColorStop(0, '#ffffff');
+  grd.addColorStop(0.45, '#b8b8b8');
+  grd.addColorStop(1, '#5a5a5a');
+  h.fillStyle = grd;
+  h.fillRect(0, 0, S, S);
+  blobs(h, 55, 'rgba(0,0,0,.16)', 'rgba(255,255,255,.10)');   // облака плотности: на просвет видны сильнее
+  h.globalCompositeOperation = 'multiply';
+  h.drawImage(base, 0, 0);                           // и те же волокна
+  const tex = c => { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; };
+  return { map: tex(base), glow: tex(glow) };
+}
+
+// ================================================ // ПЛАСТИК КАК НАПЕЧАТАН
+// Матовый, без лака. Грани, что смотрят вверх (верх колпачков, рамка корпуса), шершавые, как от текстурного листа PEI:
+// мелкое зерно и редкие блёстки - гладкие зёрна под своим углом, вспыхивают на свету. Зерно считается в шейдере
+// по координатам детали (мм, Z вверх - так лежат вершины модели), без текстур и UV. Зерно мельче пикселя гаснет: иначе рябит
+const GRAIN_DECL = `
+varying vec3 vObjPos;
+varying vec3 vObjNormal;
+varying vec3 vTx;
+varying vec3 vTy;`;
+const GRAIN_FUNCS = GRAIN_DECL + `
+uniform float uGhost;
+float grainHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float grainNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(grainHash(i), grainHash(i + vec2(1.0, 0.0)), u.x), mix(grainHash(i + vec2(0.0, 1.0)), grainHash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+float grainHeight(vec2 p) { return grainNoise(p / 0.30) * 0.6 + grainNoise(p / 0.13 + 17.0) * 0.4; }`;
+const GRAIN_APPLY = `
+{
+  float up = smoothstep(0.6, 0.9, normalize(vObjNormal).z);
+  float px = length(fwidth(vObjPos.xy));                      // мм на пиксель
+  float fade = up * (1.0 - smoothstep(0.07, 0.28, px));
+  roughnessFactor = min(1.0, roughnessFactor + up * 0.08);
+  if (fade > 0.001) {
+    vec2 p = vObjPos.xy;
+    float e = 0.035;
+    vec2 g = vec2(grainHeight(p + vec2(e, 0.0)) - grainHeight(p - vec2(e, 0.0)),
+                  grainHeight(p + vec2(0.0, e)) - grainHeight(p - vec2(0.0, e))) / (2.0 * e);
+    normal = normalize(normal - fade * 0.12 * (g.x * vTx + g.y * vTy));
+    diffuseColor.rgb *= mix(1.0, 0.86 + 0.28 * grainHeight(p * 1.7 + 5.0), fade);   // зерно чуть светлее и темнее
+    vec2 c = floor(p / 0.15);
+    if (grainHash(c + 71.0) > 0.94) {
+      roughnessFactor = mix(roughnessFactor, 0.25, fade);
+      normal = normalize(normal + fade * 0.45 * ((grainHash(c + 3.0) - 0.5) * vTx + (grainHash(c + 9.0) - 0.5) * vTy));
+    }
+  }
+  // на просвет: середина граней прозрачная, а края светлые - видно форму и то, что внутри
+  if (uGhost > 0.0) {
+    float edge = pow(1.0 - abs(dot(normalize(vViewPosition), normal)), 1.6);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.82, 0.86, 0.9), uGhost * (0.25 + 0.6 * edge));
+    diffuseColor.a *= mix(1.0, 0.07 + 0.5 * edge, uGhost);
+  }
+}`;
+function printedPlastic(color, ghost) {
+  const m = new THREE.MeshStandardMaterial({ color, roughness: 0.8, metalness: 0 });
+  m.onBeforeCompile = sh => {
+    sh.uniforms.uGhost = ghost;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>' + GRAIN_DECL)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vObjPos = transformed;
+        vObjNormal = objectNormal;
+        vTx = normalize((modelViewMatrix * vec4(1.0, 0.0, 0.0, 0.0)).xyz);
+        vTy = normalize((modelViewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>' + GRAIN_FUNCS)
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>' + GRAIN_APPLY);
+  };
+  m.customProgramCacheKey = () => 'printed-plastic-2';
+  return m;
+}
+
+// ================================================ // УТИЛИТЫ
+function luminance(c) {
+  return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;   // c - в линейном пространстве
+}
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+// Подпись покрупнее, но целыми словами: сначала в одну строку, потом в две, потом мельче в три; слово не влезает и в самом мелком - режем
+const titleFont = size => `700 ${size}px ${FONT}`;
+function layoutTitle(ctx, title, maxW) {
+  for (const [rows, sizes] of [[1, [100, 92, 84, 76]], [2, [84, 76, 70, 64]], [3, [64, 58, 54]]]) {
+    for (const size of sizes) {
+      ctx.font = titleFont(size);
+      const lines = wrap(ctx, title, maxW, rows);
+      if (!lines.cut && !lines.broken) return { size, lines };
+    }
+  }
+  ctx.font = titleFont(54);
+  return { size: 54, lines: wrap(ctx, title, maxW, 3) };
+}
+// По словам в несколько строк; не влезло - многоточие и lines.cut, слово пришлось резать по буквам - lines.broken
+function wrap(ctx, text, maxW, maxLines) {
+  const lines = [];
+  let cur = '', broken = false;
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    const t = cur ? cur + ' ' + word : word;
+    if (ctx.measureText(t).width <= maxW) { cur = t; continue; }
+    if (cur) lines.push(cur);
+    cur = word;
+    while (ctx.measureText(cur).width > maxW && cur.length > 1) {   // одно длинное слово - режем по буквам
+      let n = cur.length - 1;
+      while (n > 1 && ctx.measureText(cur.slice(0, n)).width > maxW) n--;
+      lines.push(cur.slice(0, n));
+      cur = cur.slice(n);
+      broken = true;
+    }
+  }
+  if (cur) lines.push(cur);
+  const out = lines.length > maxLines ? lines.slice(0, maxLines) : lines;
+  if (lines.length > maxLines) {
+    out[maxLines - 1] = ellipsis(ctx, out[maxLines - 1] + '…', maxW);
+    out.cut = true;
+  }
+  out.broken = broken;
+  return out;
+}
+function ellipsis(ctx, t, maxW) {
+  if (ctx.measureText(t).width <= maxW) return t;
+  let s = t.replace(/…$/, '');
+  while (s.length && ctx.measureText(s + '…').width > maxW) s = s.slice(0, -1);
+  return s + '…';
+}
+// Мягкое круглое пятно света: белое в середине, прозрачное к краю (цвет даёт материал)
+function radialTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grd.addColorStop(0, 'rgba(255,255,255,1)');
+  grd.addColorStop(0.25, 'rgba(255,255,255,.55)');
+  grd.addColorStop(0.6, 'rgba(255,255,255,.12)');
+  grd.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+// Пятно света на столе под устройством: светлое в середине, к краям сходит на нет (дальше - цвет стола из CSS)
+function poolTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 512;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(256, 256, 0, 256, 256, 256);
+  for (let i = 0; i <= 12; i++) { const t = i / 12; grd.addColorStop(t, `rgba(176,180,181,${(0.92 * Math.pow(1 - t, 1.7)).toFixed(4)})`); }
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 512, 512);
+  // мелкий шум: без него на плавном переходе видны полосы
+  const px = g.getImageData(0, 0, 512, 512);
+  for (let i = 3; i < px.data.length; i += 4) px.data[i] += (Math.random() - 0.5) * 5;
+  g.putImageData(px, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+// Тень у самого дна: корпус 68×49 мм стоит на столе, а не висит. Размытие - через shadowBlur: ctx.filter Safari не умеет
+function contactTexture() {
+  const c = document.createElement('canvas');
+  c.width = 640; c.height = 540;                     // 5 px на мм
+  const g = c.getContext('2d');
+  g.fillStyle = '#000';
+  for (const [blur, a] of [[110, 0.5], [34, 0.55], [8, 0.5]]) {
+    g.shadowColor = `rgba(0,0,0,${a})`;
+    g.shadowBlur = blur;
+    g.shadowOffsetX = 2000;                          // сам прямоугольник - за краем холста, видна только его тень
+    roundRect(g, 320 - 168 - 2000, 270 - 120, 336, 240, 40);
+    g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+// Плетёная оплётка провода: пряди наискосок через одну, светлые сверху и тёмные в щелях. Повторяется без шва
+function weaveTexture() {
+  const S = 64, c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d');
+  g.fillStyle = '#c4c4c1';
+  g.fillRect(0, 0, S, S);
+  g.lineCap = 'round';
+  const strand = (x, y, d) => {
+    for (const [w, col] of [[15, '#d6d6d3'], [11, '#ebebe9'], [5, '#f8f8f7']]) {
+      g.strokeStyle = col;
+      g.lineWidth = w;
+      g.beginPath();
+      g.moveTo(x - 9, y - 9 * d);
+      g.lineTo(x + 9, y + 9 * d);
+      g.stroke();
+    }
+  };
+  for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) for (const [x, y, d] of [[16, 16, 1], [48, 16, -1], [16, 48, -1], [48, 48, 1]]) strand(x + ox, y + oy, d);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+// Плата ESP32-C3 Super Mini: тёмный текстолит, металлический разъём USB у задней стенки и чип посередине.
+// В модели это одна сетка, поэтому цвета - по месту (мм, Z вверх), в шейдере
+function boardMaterial() {
+  const m = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.45, metalness: 0.1, transparent: true, emissive: ACCENT, emissiveIntensity: 0 });
+  m.onBeforeCompile = sh => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vObjPos;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvObjPos = transformed;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vObjPos;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec3 p = vObjPos;
+        float usb = step(46.4, p.y) * step(abs(p.x - 58.95), 4.7);
+        vec3 board = vec3(0.008, 0.075, 0.06);
+        vec2 pin = vec2(abs(p.x - 58.7) - 7.6, mod(p.y - 31.5, 2.54) - 1.27);
+        board = mix(board, vec3(0.6, 0.38, 0.1), 1.0 - smoothstep(0.62, 0.8, length(pin)));
+        diffuseColor.rgb = mix(board, vec3(0.34, 0.35, 0.36), usb);`);
+  };
+  return m;
+}

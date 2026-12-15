@@ -17,6 +17,23 @@ pub struct Config {
     pub device: Device,
     pub pages: Vec<Page>,
     pub screenshots: Screenshots,
+    pub look: Look,
+}
+
+// Как StreamDeck выглядит в окне (3D-модель): цвета корпуса и колпачков. Плате это не нужно, только окну
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Look {
+    pub case: String,      // "#rrggbb": корпус, бортик и дно
+    pub keys: Vec<String>, // колпачки 1..6 по порядку
+    pub same_keys: bool,   // все колпачки одним цветом: в окне один выбор цвета на все шесть
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        // как напечатано: всё из чёрного пластика (по фото устройства)
+        Look { case: "#1c1f24".into(), keys: vec!["#1c1f24".into(); NUM_KEYS], same_keys: true }
+    }
 }
 
 // Общее для всех действий «Скриншот»: куда класть файлы, как их называть, каким звуком щёлкать
@@ -374,6 +391,11 @@ pub fn color(s: &str) -> u32 {
     u32::from_str_radix(s.trim().trim_start_matches('#'), 16).map(|v| v & 0xFF_FFFF).unwrap_or(0)
 }
 
+/// Ровно "#rrggbb" - такой цвет понимает выбор цвета в окне
+fn is_color(s: &str) -> bool {
+    s.len() == 7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
 impl Config {
     pub fn binding(&self, page: usize, key: usize) -> Option<&Binding> {
         self.pages.get(page)?.keys.get(key)
@@ -411,6 +433,19 @@ impl Config {
         d.hold_ms = d.hold_ms.clamp(100, 5000);
         d.page_show_ms = d.page_show_ms.min(10_000);
         d.press_ms = d.press_ms.clamp(100, 3000);
+        // цвета модели: ровно 6 колпачков, испорченный цвет - стандартный (окно ждёт "#rrggbb")
+        let def = Look::default();
+        let l = &mut self.look;
+        if !is_color(&l.case) {
+            l.case = def.case;
+        }
+        let first = l.keys.first().filter(|c| is_color(c)).cloned().unwrap_or_else(|| def.keys[0].clone());
+        l.keys.resize(NUM_KEYS, first.clone());
+        for c in &mut l.keys {
+            if !is_color(c) {
+                *c = first.clone();
+            }
+        }
         self
     }
 }
@@ -427,6 +462,7 @@ impl Default for Config {
         Config {
             device: Device::default(),
             screenshots: Screenshots::default(),
+            look: Look::default(),
             pages: vec![
                 Page {
                     name: "Медиа".into(),
@@ -629,6 +665,25 @@ mod tests {
         assert_eq!(color("#ff0000"), 0xFF0000);
         assert_eq!(color("0040FF"), 0x0040FF);
         assert_eq!(color("nope"), 0);
+        assert!(is_color("#5e43B7"));
+        assert!(!is_color("5e43b7") && !is_color("#5e43b") && !is_color("#5e43bz") && !is_color("#5е43b7"));
+    }
+
+    #[test]
+    fn look_of_the_model() {
+        // старый файл без "look" - стандартные цвета
+        let c: Config = serde_json::from_str(r#"{"pages":[]}"#).unwrap();
+        assert_eq!(c.normalized().look, Look::default());
+        // колпачков не 6, цвета испорчены - чинится: недостающие и испорченные берут цвет первого
+        let c: Config = serde_json::from_str(r##"{"look":{"case":"black","keys":["#112233","bad"],"sameKeys":false}}"##).unwrap();
+        let l = c.normalized().look;
+        assert_eq!(l.case, Look::default().case);
+        assert_eq!(l.keys, vec!["#112233".to_string(); NUM_KEYS]);
+        assert!(!l.same_keys);
+        // в файл - camelCase, как ждёт окно
+        let v = serde_json::to_value(Config::default()).unwrap();
+        assert_eq!(v["look"]["sameKeys"], serde_json::json!(true));
+        assert_eq!(v["look"]["keys"].as_array().unwrap().len(), NUM_KEYS);
     }
 
     #[test]

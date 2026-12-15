@@ -3,7 +3,7 @@
 // Всё, что меняется, сразу уходит в окно событиями: status, key, log.
 use crate::config::Config;
 use crate::protocol::KeyEvent;
-use crate::session::Fill;
+use crate::session::{Fill, Look};
 use serde::Serialize;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -20,11 +20,12 @@ pub struct Status {
     pub page: u8,                   // текущая страница на плате, с 0
     pub problem: Option<String>,    // почему не на связи - понятным языком
     pub fill: Fill,                 // лента залита из окна: белым (баланс белого) или палитрой (выравнивание цветов)
-    pub strip: Vec<u32>,            // цвета ленты для превью в окне; пусто - платы нет
+    pub leds: Vec<Look>,            // лента для 3D-вида в окне, с узорами (их окно крутит само, как плата); пусто - платы нет
+    pub dots: Vec<u32>,             // точки страниц: плата показывает их pageShowMs после смены страницы
     pub keyboard: bool,             // есть разрешение нажимать клавиши (macOS: Универсальный доступ)
     pub bt: bool,                   // плата подключена к компьютеру как Bluetooth-клавиатура: сочетания нажимает она
     pub flash: Option<FlashState>,  // плата прошивается из программы (flash.rs): что сейчас происходит
-    pub asleep: bool,               // плату усыпили кнопкой в окне: её нет, пока не нажмут кнопку 1..5
+    pub asleep: bool,               // плата уснула на глазах у программы (усыпили из окна или сама): её нет, пока не нажмут кнопку
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]

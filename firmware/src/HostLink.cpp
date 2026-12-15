@@ -220,7 +220,7 @@ static void onCommand(const char* s, uint16_t len) {
     storeSaveNow();
     rebootAt = stamp();
 
-  } else if (!strcmp(t, "sleep")) {      // глубокий сон до нажатия кнопки 1..5 (кнопка «Усыпить плату» в программе)
+  } else if (!strcmp(t, "sleep")) {      // сон до нажатия любой кнопки (кнопка «Усыпить плату» в программе)
     sleepAsked = true;
 
   } else if (!strcmp(t, "log")) {        // журнал платы: {"from": номер записи} -> кусок журнала
@@ -267,7 +267,7 @@ void hostTick() {
     }
   }
   if (rebootAt && millis() - rebootAt > 100) ESP.restart();   // чуть позже, чтобы ответ успел уйти
-  if (sleepAsked) appDeepSleep();        // сама пришлёт sleep, сохранит настройки, отпустит Bluetooth и уйдёт из USB
+  if (sleepAsked) appSleep();        // сама пришлёт sleep, сохранит настройки, отпустит Bluetooth и уйдёт из USB
 
   // Программа пропала (выдернули USB, закрыли) посреди удержания - отпустить клавиши, иначе так и останутся зажатыми
   static bool was = false;

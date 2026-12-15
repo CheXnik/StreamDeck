@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const PROTOCOL_VERSION: u32 = 6; // должна совпадать с PROTOCOL_VERSION в прошивке
+pub const PROTOCOL_VERSION: u32 = 7; // должна совпадать с PROTOCOL_VERSION в прошивке
 pub const USB_VID: u16 = 0x303A; // встроенный USB Serial/JTAG ESP32-C3
 pub const USB_PID: u16 = 0x1001;
 
@@ -121,7 +121,7 @@ pub fn fx(k: u8) -> Value {
 pub fn log(from: u32) -> Value {
     json!({"t": "log", "from": from})
 }
-/// Уснуть глубоким сном до нажатия кнопки 1..5 (протокол 6): плата ответит sleep и уйдёт из USB
+/// Уснуть до нажатия любой кнопки (протокол 6+; в 6 - глубоким сном, будили только кнопки 1..5): плата ответит sleep и уйдёт из USB
 pub fn sleep() -> Value {
     json!({"t": "sleep"})
 }

@@ -46,8 +46,9 @@ pub enum Out {
     Log(Level, String), // сказать человеку
 }
 
-/// Как светится один светодиод: цвета 0xRRGGBB, узор (номер как в прошивке), период
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Как светится один светодиод: цвета 0xRRGGBB, узор (номер как в прошивке), период.
+/// Окну уходит как есть ({c1, c2, pat, ms}): 3D-вид крутит узоры сам, как плата
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Look {
     pub c1: u32,
     pub c2: u32,
@@ -310,15 +311,30 @@ impl Session {
         }
     }
 
-    /// Цвета ленты для превью в окне (основной цвет, без мигания). Пусто - платы нет
-    pub fn strip_colors(&self, cfg: &Config) -> Vec<u32> {
+    /// Что сейчас рисует лента (без эффекта нажатия и показа страницы - их плата добавляет сама): картинка программы
+    /// с узорами или точки страниц. Для 3D-вида в окне, он крутит узоры так же, как плата. Пусто - платы нет
+    pub fn strip_looks(&self, cfg: &Config) -> Vec<Look> {
         if self.device.is_none() {
             return vec![];
         }
         match self.looks(cfg) {
-            Some(looks) => looks.iter().map(|l| l.c1).collect(),
-            None => page_dots(cfg, self.page, self.max_pages()).to_vec(),
+            Some(looks) => looks.to_vec(),
+            None => page_dots(cfg, self.page, self.max_pages()).map(Look::solid).to_vec(),
         }
+    }
+
+    /// Основные цвета ленты (без мигания) - тестам удобно сверять. Пусто - платы нет
+    #[cfg(test)]
+    pub fn strip_colors(&self, cfg: &Config) -> Vec<u32> {
+        self.strip_looks(cfg).iter().map(|l| l.c1).collect()
+    }
+
+    /// Точки страниц: их плата показывает cfg.pageShowMs после смены страницы поверх картинки программы. Пусто - платы нет
+    pub fn page_dots_now(&self, cfg: &Config) -> Vec<u32> {
+        if self.device.is_none() {
+            return vec![];
+        }
+        page_dots(cfg, self.page, self.max_pages()).to_vec()
     }
 
     fn on_key(&mut self, k: u8, e: KeyEvent, p: u8, held: bool, cfg: &Config) -> Vec<Out> {
@@ -706,9 +722,13 @@ mod tests {
         let green_dim = Look::solid(dim(0x00D060));
         assert_eq!(sent, vec![led_cmd(0, blue), led_cmd(1, PURPLE), led_cmd(2, Look::solid(0)), led_cmd(3, Look::solid(0)), led_cmd(4, Look::solid(0))]);
         assert_eq!(s.strip_colors(&cfg), vec![0x0060FF, 0x8000FF, 0, 0, 0]);
+        // окну - светодиоды целиком, с узором: 3D-вид крутит его сам
+        assert_eq!(s.strip_looks(&cfg), vec![blue, PURPLE, Look::solid(0), Look::solid(0), Look::solid(0)]);
+        assert_eq!(s.page_dots_now(&cfg), vec![0x0060FF, green_dim.c1, 0, 0, 0]);
         // нажали ещё раз - погас, ленту снова рисует плата
         assert_eq!(sends(&s.led_action(2, PURPLE, LedMode::Toggle, &cfg).unwrap()), vec![protocol::auto()]);
         assert_eq!(s.strip_colors(&cfg), vec![0x0060FF, green_dim.c1, 0, 0, 0]);
+        assert_eq!(s.strip_looks(&cfg)[1], green_dim);
     }
 
     #[test]
