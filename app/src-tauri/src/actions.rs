@@ -14,7 +14,17 @@
 //
 // Плата подключена к компьютеру как Bluetooth-клавиатура - сочетания нажимает она (команда kb), иначе программа (enigo).
 // Зачем: Discord читает клавиши прямо с клавиатур (IOHIDManager) и программных нажатий не видит вовсе - ни так, ни иначе.
-// Нажатия платы для компьютера - настоящая клавиатура: их видят все программы, и повторяет их, пока держат, сама система.
+// Нажатия платы для компьютера - настоящая клавиатура: их видят все программы.
+// Кроме сочетаний с автоповтором: их всегда нажимает программа со своими повторами. Диктовка Claude Code через плату
+// обрывалась через ~2 с, а программой шла, пока держат (Ghostty, macOS). Причина нашлась потом по журналу платы: плата
+// сама отпускала клавиши, ошибочно решив, что программа пропала (ошибка millis() | 1, исправлена в firmware/src/Stamp.h).
+// Программой оставлено: повторы под нашим контролем, и так проверено.
+//
+// «Claude Code» в удержании: терминал с Claude открывается сразу, а клавиша диктовки зажимается, когда Claude запустится
+// (claude.rs). Ждёт этого главный цикл потока между заданиями, а не само действие: иначе отпускание кнопки стояло бы
+// в очереди за ожиданием, и запись включилась бы уже после того, как кнопку отпустили.
+use crate::claude::{self, Poll};
+use crate::diag;
 use crate::config::{color, Action, KeyMode, LedMode, Media, ShotTo};
 use crate::deck::DeckMsg;
 use crate::hotkey::{self, Combo, KeyName, Mod};
@@ -66,10 +76,11 @@ pub fn spawn(hub: Hub, deck: Sender<DeckMsg>, main: MainThread, shots: shot::Env
                 shots,
                 held: vec![],
                 repeat: Repeat::default(),
+                dictation: vec![],
             };
             loop {
-                // пока есть что повторять - ждём задание не дольше, чем до следующего повтора
-                let job = match r.repeat.wait(Instant::now()) {
+                // пока есть что повторять или ждём запуска Claude Code - ждём задание не дольше, чем до следующего дела
+                let job = match r.wait(Instant::now()) {
                     None => match rx.recv() {
                         Ok(job) => job,
                         Err(_) => break,
@@ -77,7 +88,7 @@ pub fn spawn(hub: Hub, deck: Sender<DeckMsg>, main: MainThread, shots: shot::Env
                     Some(wait) => match rx.recv_timeout(wait) {
                         Ok(job) => job,
                         Err(RecvTimeoutError::Timeout) => {
-                            r.repeat_held();
+                            r.tick();
                             continue;
                         }
                         Err(RecvTimeoutError::Disconnected) => break,
@@ -85,6 +96,7 @@ pub fn spawn(hub: Hub, deck: Sender<DeckMsg>, main: MainThread, shots: shot::Env
                 };
                 let hold = match job.hold {
                     Hold::End(k) => {
+                        diag::debug("hold", format!("key {k} released"));
                         r.end_hold(k);
                         continue;
                     }
@@ -92,7 +104,9 @@ pub fn spawn(hub: Hub, deck: Sender<DeckMsg>, main: MainThread, shots: shot::Env
                     Hold::No => None,
                 };
                 for a in &job.actions {
+                    diag::debug("action", format!("run {a:?}"));
                     if let Err(e) = r.run(a, hold) {
+                        diag::error("action", format!("{a:?} failed: {e}"));
                         r.hub.log(Level::Error, format!("{} — {}: {e}", job.what, a.describe()));
                         break; // макрос дальше не выполняем: следующие шаги могли зависеть от этого
                     }
@@ -112,6 +126,7 @@ struct Runner {
     shots: shot::Env,
     held: Vec<Held>, // сочетания, зажатые удержанием, по порядку нажатия
     repeat: Repeat,  // когда повторять зажатое с автоповтором
+    dictation: Vec<Dictation>, // кнопки с «Claude Code», которые держат, а Claude ещё запускается
 }
 
 /// Сочетание, зажатое удержанием кнопки
@@ -123,6 +138,14 @@ struct Held {
     board: bool,  // зажато на плате-клавиатуре: там и отпускать
 }
 
+/// Удержание с «Claude Code»: ждём, когда Claude запустится, чтобы зажать его клавишу диктовки
+#[derive(Debug)]
+struct Dictation {
+    key: u8,      // кнопка
+    combo: Combo, // клавиша диктовки
+    wait: claude::Waiter,
+}
+
 impl Runner {
     /// hold: Some(кнопка) - действие из удержания этой кнопки
     fn run(&mut self, a: &Action, hold: Option<u8>) -> Result<(), String> {
@@ -131,17 +154,7 @@ impl Runner {
                 let combo = hotkey::parse(&straight_quotes(keys))?;
                 let board = self.hub.status().bt;
                 match (hold, mode) {
-                    // удержание: зажать, отпустит end_hold. Новое зажатое с повтором - первый повтор с задержкой, как у клавиатуры.
-                    // Зажатое на плате система повторяет сама, как у любой клавиатуры: свои повторы были бы лишними
-                    (Some(k), KeyMode::Tap | KeyMode::Down) => {
-                        self.keys(&combo, KeyMode::Down, board)?;
-                        let repeat = *repeat && !board;
-                        if repeat {
-                            self.repeat.start(Instant::now());
-                        }
-                        self.held.push(Held { key: k, combo, repeat, board });
-                        Ok(())
-                    }
+                    (Some(k), KeyMode::Tap | KeyMode::Down) => self.hold_keys(k, combo, *repeat),
                     // «Отпустить» - там же, где зажали «Зажать»: плату могли подключить или отключить между ними
                     (_, KeyMode::Up) => {
                         let on_board = hotkey::hid(&combo).is_ok_and(|(m, k)| self.board.holds(m, k));
@@ -199,6 +212,89 @@ impl Runner {
                 Ok(())
             }
             Action::Screenshot { monitor, to } => self.screenshot(monitor, *to),
+            Action::Claude { folder, terminal, voice, key } => {
+                let folder = straight_quotes(folder);
+                if folder.trim().is_empty() {
+                    return Err("не выбрана папка".into());
+                }
+                let dir = PathBuf::from(expand_home(folder.trim()));
+                if !dir.is_dir() {
+                    return Err(format!("нет такой папки: {}", dir.display()));
+                }
+                // клавишу диктовки - до запуска: ошибка в ней видна сразу, а не когда Claude уже открылся
+                let combo = match (hold, voice) {
+                    (Some(_), true) => Some(hotkey::parse(match straight_quotes(key).trim() {
+                        "" => "space",
+                        k => k,
+                    })?),
+                    _ => None,
+                };
+                let since = claude::now_ms();
+                diag::info("claude", format!("opening a terminal ({terminal:?}) with claude in {}", dir.display()));
+                claude::launch(&dir, *terminal, &self.hub)?;
+                if let (Some(k), Some(combo)) = (hold, combo) {
+                    self.dictation.retain(|d| d.key != k);
+                    self.dictation.push(Dictation { key: k, combo, wait: claude::Waiter::new(&dir, since, Instant::now()) });
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Зажать сочетание удержанием кнопки k: отпустит end_hold. С повтором - первый повтор с задержкой, как у клавиатуры
+    fn hold_keys(&mut self, k: u8, combo: Combo, repeat: bool) -> Result<(), String> {
+        let board = on_board(self.hub.status().bt, repeat);
+        diag::debug("hold", format!("key {k}: holding {combo:?} via {}{}", if board { "board" } else { "program" }, if repeat { ", repeating" } else { "" }));
+        self.keys(&combo, KeyMode::Down, board)?;
+        if repeat {
+            self.repeat.start(Instant::now());
+        }
+        self.held.push(Held { key: k, combo, repeat, board });
+        Ok(())
+    }
+
+    /// Сколько можно ждать следующее задание: до повтора зажатого или до проверки, запустился ли Claude Code.
+    /// None - сколько угодно
+    fn wait(&self, now: Instant) -> Option<Duration> {
+        let claude = self.dictation.iter().map(|d| d.wait.wait(now)).min();
+        match (self.repeat.wait(now), claude) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// Дела между заданиями: повторить зажатое, проверить, не запустился ли Claude Code
+    fn tick(&mut self) {
+        self.repeat_held();
+        self.poll_dictation();
+    }
+
+    /// Кнопку с «Claude Code» держат, и Claude запустился - зажать его клавишу диктовки, пока держат.
+    /// Повторять её нужно всегда: Claude Code узнаёт удержание по повторам (поэтому и нажимает её программа, не плата)
+    fn poll_dictation(&mut self) {
+        let now = Instant::now();
+        let mut i = 0;
+        while i < self.dictation.len() {
+            let poll = self.dictation[i].wait.poll(now, claude::started);
+            if poll == Poll::Wait {
+                i += 1;
+                continue;
+            }
+            let Dictation { key: k, combo, .. } = self.dictation.remove(i);
+            if poll == Poll::TimedOut {
+                diag::warn("claude", format!("key {k}: Claude Code did not start in {} s, no dictation", claude::WAIT.as_secs()));
+                self.hub.log(Level::Warn, format!(
+                    "Кнопка {k}: Claude Code не запустился за {} с — голосовой ввод не включён. \
+                     Если терминал спрашивает, доверять ли папке, — ответь там",
+                    claude::WAIT.as_secs()
+                ));
+                continue;
+            }
+            diag::info("claude", format!("key {k}: Claude Code is ready, holding the voice key"));
+            match self.hold_keys(k, combo, true) {
+                Ok(()) => self.hub.log(Level::Info, format!("Кнопка {k}: Claude Code готов — говори, пока держишь кнопку")),
+                Err(e) => self.hub.log(Level::Error, format!("Кнопка {k}: голосовой ввод Claude Code не включился: {e}")),
+            }
         }
     }
 
@@ -226,6 +322,13 @@ impl Runner {
 
     /// Кнопку k отпустили: отпустить её сочетания (в обратном порядке) и погасить её светодиоды
     fn end_hold(&mut self, k: u8) {
+        // Claude Code ещё запускается, а кнопку уже отпустили: диктовку не включаем, сам Claude остаётся открытым
+        let waiting = self.dictation.len();
+        self.dictation.retain(|d| d.key != k);
+        if self.dictation.len() < waiting {
+            diag::info("claude", format!("key {k} released before Claude Code started, no dictation"));
+            self.hub.log(Level::Info, format!("Кнопка {k}: отпущена раньше, чем запустился Claude Code, — голосовой ввод не включён"));
+        }
         let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held).into_iter().partition(|h| h.key == k);
         self.held = rest;
         // отпустили последнее с повтором - повторять больше нечего
@@ -256,6 +359,7 @@ impl Runner {
             key.map_or(Ok(()), |key| e.key(key, Direction::Press).map_err(|e| format!("не удалось нажать: {e}")))
         });
         if let Err(e) = pressed {
+            diag::error("hold", format!("key {k}: auto-repeat stopped: {e}"));
             // не повторяем ошибку в журнал 30 раз в секунду: повторы этой кнопки до её отпускания выключаются
             self.hub.log(Level::Error, format!("Кнопка {k}: автоповтор остановлен: {e}"));
             for h in self.held.iter_mut().filter(|h| h.key == k) {
@@ -267,7 +371,8 @@ impl Runner {
         }
     }
 
-    /// Пауза в макросе. Зажатое с автоповтором всё это время повторяется: иначе Claude Code решил бы, что клавишу отпустили
+    /// Пауза в макросе. Зажатое с автоповтором всё это время повторяется (иначе Claude Code решил бы, что клавишу
+    /// отпустили), и запуск Claude Code тоже отслеживается
     fn pause(&mut self, d: Duration) {
         let end = Instant::now() + d;
         loop {
@@ -276,8 +381,8 @@ impl Runner {
                 return;
             }
             let left = end - now;
-            thread::sleep(self.repeat.wait(now).map_or(left, |w| w.min(left)));
-            self.repeat_held();
+            thread::sleep(self.wait(now).map_or(left, |w| w.min(left)));
+            self.tick();
         }
     }
 
@@ -529,6 +634,12 @@ impl Repeat {
             _ => false,
         }
     }
+}
+
+/// Зажать на плате-клавиатуре (bt - подключена) или программой. С автоповтором - всегда программой: свои повторы
+/// под нашим контролем (через плату диктовка Claude Code обрывалась - см. начало файла)
+fn on_board(bt: bool, repeat: bool) -> bool {
+    bt && !repeat
 }
 
 /// Что повторять: последнее зажатое сочетание с автоповтором
@@ -784,7 +895,7 @@ fn home_path(s: &str, home: Option<&str>) -> String {
 }
 
 // macOS и Linux: через оболочку входа (-l), иначе запущенная не из терминала программа не видит PATH из ~/.zprofile (brew и т.п.)
-fn shell(command: &str) -> Command {
+pub(crate) fn shell(command: &str) -> Command {
     #[cfg(unix)]
     {
         // запущенной из Finder программе SHELL могут не передать; на macOS оболочка по умолчанию - zsh
@@ -807,7 +918,7 @@ fn shell(command: &str) -> Command {
     }
 }
 
-fn start(mut c: Command, hub: &Hub, what: String) -> Result<(), String> {
+pub(crate) fn start(mut c: Command, hub: &Hub, what: String) -> Result<(), String> {
     c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     let child = c.spawn().map_err(|e| format!("не запустилось: {e}"))?;
     let hub = hub.clone();
@@ -915,6 +1026,15 @@ mod tests {
         r.stop();
         assert_eq!(r.wait(late), None);
         assert!(!r.due(late + Duration::from_secs(5)));
+    }
+
+    // с повтором (диктовка Claude Code) - программой, даже если плата подключена; без повтора - платой (Discord)
+    #[test]
+    fn repeat_is_pressed_by_program() {
+        assert!(on_board(true, false));
+        assert!(!on_board(true, true));
+        assert!(!on_board(false, false));
+        assert!(!on_board(false, true));
     }
 
     // повторяется последнее зажатое с повтором и его последняя клавиша, как на клавиатуре

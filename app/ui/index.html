@@ -62,6 +62,9 @@ textarea{resize:vertical;min-height:44px}
 .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .btns .btn{flex:1 1 auto}
 .inrow{display:flex;gap:8px}
+.saved{display:flex;align-items:center;gap:12px;margin-top:12px}   /* «Сохранён: файл» и маленькая кнопка «Открыть» */
+.saved .hint{flex:1;min-width:0;margin:0;overflow-wrap:anywhere}
+.saved .btn{flex:none}
 .bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:10px}
 .bar>i{display:block;height:100%;background:var(--acc);transition:width .2s}
 .banner{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:12px 14px;border-radius:12px;background:rgba(255,90,31,.12);border:1px solid rgba(255,90,31,.4);margin-bottom:12px;font-size:14px}
@@ -365,7 +368,7 @@ function renderAll() {
 
 // ================= действия =================
 const ACTIONS = [
-  ['hotkey', 'Сочетание клавиш'], ['text', 'Напечатать текст'], ['open', 'Открыть'], ['run', 'Команда'], ['screenshot', 'Скриншот'],
+  ['hotkey', 'Сочетание клавиш'], ['text', 'Напечатать текст'], ['open', 'Открыть'], ['run', 'Команда'], ['claude', 'Claude Code'], ['screenshot', 'Скриншот'],
   ['media', 'Медиа'], ...(MAC ? [['lang', 'Язык ввода']] : []), ['page', 'Страница'], ['led', 'Светодиод'],
   ['ledsAuto', 'Погасить все индикаторы'], ['delay', 'Пауза'],
 ];
@@ -414,6 +417,7 @@ function newAction(type) {
     media: { type, key: 'playPause' }, lang: { type, to: 'last' }, page: { type, to: 'next' },
     led: { type, led: 0, mode: 'toggle', color: '#ff0000', color2: '#000000', pattern: 'solid', ms: 1000 },
     ledsAuto: { type }, delay: { type, ms: 200 }, screenshot: { type, monitor: '', to: 'file' },
+    claude: { type, folder: '', terminal: 'auto', voice: true, key: 'space' },
   }[type];
 }
 const emptyBinding = () => ({ label: '', press: [], tap: [], hold: [], release: [] });
@@ -447,6 +451,10 @@ function describe(a) {
     case 'ledsAuto': return 'Погасить индикаторы';
     case 'delay': return 'Пауза ' + a.ms + ' мс';
     case 'screenshot': return 'Скриншот: ' + (a.monitor ? monLabel(a.monitor) : 'под курсором') + { file: '', clipboard: ' → буфер', both: ' → папка+буфер' }[a.to || 'file'];
+    case 'claude': {
+      const name = (a.folder || '').trim().replace(/[\\/]+$/, '').split(/[\\/]/).pop();
+      return 'Claude · ' + (name ? short(name, 14) : 'папка?');
+    }
   }
   return '?';
 }
@@ -462,6 +470,8 @@ function test(list, what, hold) {
   if (actions.some(a => a.type === 'hotkey' || a.type === 'text')) {
     actions = [{ type: 'delay', ms: 2000 }, ...actions];
     toast('Через 2 секунды — переключись в нужное окно');
+  } else if (hold && actions.some(a => a.type === 'claude' && a.voice !== false)) {
+    toast('Подержу кнопку 6 секунд: когда Claude Code запустится, скажи что-нибудь');
   }
   invoke('test_actions', { actions, what: 'Проверка: ' + what, hold: !!hold });
 }
@@ -594,7 +604,8 @@ function actionBody(a, changed, hold) {
           'Только модификаторы (' + (MAC ? '⌘⌃' : 'Win+Ctrl') + ', например для push-to-talk) — зажми их и отпусти. ' +
           'Или выбери из готовых, или впиши: модификаторы cmd, ctrl, alt (option), shift; клавиши — буквы, цифры, f1–f20, enter, tab, space, esc, up/down/left/right. ' +
           'Раскладка не важна. ⌘Q, ⌘W, ⌘H занимает само окно — их впиши руками. ' +
-          (S.bt ? 'Плата подключена как Bluetooth-клавиатура — сочетание нажмёт она, его увидят все программы.'
+          (S.bt ? 'Плата подключена как Bluetooth-клавиатура — сочетание нажмёт она, его увидят все программы' +
+              (hold ? ' (с повтором — нажмёт программа: повторы под её контролем).' : '.')
             : 'Если программа не замечает нажатие (Discord) — подключи плату как Bluetooth-клавиатуру: вкладка «Плата».')),
     ];
     case 'text': return [h('textarea', { rows: 2, placeholder: 'Что напечатать', value: a.text || '', oninput: e => { a.text = e.target.value; changed(); } })];
@@ -648,6 +659,26 @@ function actionBody(a, changed, hold) {
         monitorsErr && h('div', { class: 'hint' }, 'Мониторы не получить: ' + monitorsErr),
         h('div', { class: 'hint' }, 'Весь монитор, PNG без потерь. Мониторы пронумерованы слева направо. Папка, имя файла и звук — общие для всех скриншотов: ',
           h('a', { href: '#', onclick: e => { e.preventDefault(); showTab('dev'); } }, 'вкладка «Плата» → «Скриншоты»'), '.')];
+    }
+    case 'claude': {
+      const voice = hold && a.voice !== false;
+      return [
+        field('Папка', h('div', { class: 'inrow' }, text('folder', MAC ? '~/Projects/…' : 'C:\\Projects\\…'),
+          h('button', { class: 'btn', onclick: () => invoke('pick_folder', { title: 'Папка для Claude Code' }).then(p => { if (p) { a.folder = p; changed(true); } }) }, 'Выбрать…'))),
+        MAC && field('Терминал', seg([['auto', 'Сам', 'Ghostty, если он установлен, иначе Терминал'], ['ghostty', 'Ghostty'], ['terminal', 'Терминал']],
+          a.terminal || 'auto', v => { a.terminal = v; changed(); })),
+        hold && field(null, toggle({ label: 'Сразу голосовой ввод', hint: 'запись идёт, пока держишь кнопку',
+          value: a.voice !== false, onChange: v => { a.voice = v; changed(true); } })),
+        voice && field('Клавиша диктовки', text('key', 'space'),
+          'Как в Claude Code: по умолчанию Space. Если переназначал voice:pushToTalk в ~/.claude/keybindings.json — впиши ту же.'),
+        h('div', { class: 'hint' }, (voice
+          ? 'Держи кнопку: откроется новое окно терминала с Claude Code в этой папке, и как только он запустится (обычно 2–3 секунды), ' +
+            'начнётся запись — говори. Отпустил — запись остановилась, текст в поле ввода. Отпустишь раньше, чем Claude запустился, — он просто откроется. ' +
+            'Голосовой ввод должен быть включён в самом Claude Code в режиме hold: команда /voice hold.'
+          : 'Открывает новое окно терминала с Claude Code в этой папке.' + (hold ? '' : ' Чтобы сразу включался голосовой ввод, поставь это действие в «Удержание».')) +
+          (MAC ? ' В первый раз macOS спросит, можно ли StreamDeck управлять Ghostty или Терминалом, — разреши. ' : ' ') +
+          'В папке, где Claude ещё не запускался, он сначала спросит, доверять ли ей, — ответь в терминале.'),
+      ];
     }
   }
   return [];
@@ -967,11 +998,31 @@ function refreshPorts() {
 const two = n => String(n).padStart(2, '0');
 const fmtTime = ms => { const d = new Date(ms); return two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds()); };
 const logLine = l => h('div', { class: 'll ' + l.level }, h('time', {}, fmtTime(l.at)), h('span', {}, l.text));
+// Журнал платы: плата сама записывает, что с ней было (и помнит это после перезагрузки). Программа забирает его
+// и кладёт в файл рядом со своим журналом - так видно, что делали обе стороны в одно время
+let boardLogPath = '', boardLogBusy = false, logDir = '';
+function saveBoardLog() {
+  boardLogBusy = true;
+  renderLog();
+  invoke('save_board_log')
+    .then(p => { boardLogPath = p; toast('Журнал платы сохранён'); })
+    .catch(e => toast('Журнал платы не сохранён: ' + e))
+    .finally(() => { boardLogBusy = false; renderLog(); });
+}
 function renderLog() {
   $('#log').replaceChildren(
     h('p', { class: 'hint' }, 'Что нажали и что выполнилось, ошибки и связь с платой. Новое — сверху.'),
     h('div', { class: 'logbox', id: 'logbox' }, LOG.slice().reverse().map(logLine)),
-    h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => { LOG = []; renderLog(); } }, 'Очистить')));
+    h('div', { class: 'btns' },
+      h('button', { class: 'btn', onclick: () => { LOG = []; renderLog(); } }, 'Очистить'),
+      h('button', { class: 'btn', disabled: boardLogBusy, onclick: saveBoardLog,
+        title: 'Плата записывает, что с ней происходит: кнопки, связь с программой, Bluetooth, перезагрузки и их причины. ' +
+          'Журнал переживает перезагрузку платы, но не выключение питания' }, boardLogBusy ? 'Забираю журнал…' : 'Сохранить журнал платы'),
+      logDir && h('button', { class: 'btn', title: 'Технический журнал программы streamdeck.log (по-английски, подробно) и сохранённые журналы платы',
+        onclick: () => invoke('test_actions', { actions: [{ type: 'open', target: logDir }], what: 'Папка журналов' }) }, 'Папка журналов')),
+    boardLogPath && h('div', { class: 'saved' },
+      h('div', { class: 'hint', title: boardLogPath }, 'Сохранён: ' + boardLogPath.split(/[\\/]/).pop()),
+      h('button', { class: 'btn sm', onclick: () => invoke('test_actions', { actions: [{ type: 'open', target: boardLogPath }], what: 'Журнал платы' }) }, 'Открыть')));
 }
 
 // ================= старт =================
@@ -989,6 +1040,7 @@ async function start() {
   LOG = st.log;
   cfgPath = st.configPath;
   shotFolder = st.shotFolder;
+  logDir = st.logDir;
   version = st.version;
   FW = st.firmware;
   sel = S.connected && S.page < C.pages.length ? S.page : 0;

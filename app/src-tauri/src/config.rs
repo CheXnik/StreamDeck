@@ -224,10 +224,38 @@ pub enum Action {
         #[serde(default)]
         to: ShotTo,
     },
+    // Claude Code в папке, в новом окне терминала. В удержании с voice - сразу голосовой ввод, пока держат кнопку
+    Claude {
+        #[serde(default)]
+        folder: String,
+        #[serde(default)]
+        terminal: TermApp,
+        #[serde(default = "default_true")]
+        voice: bool,
+        // клавиша диктовки Claude Code (voice:pushToTalk в его keybindings.json)
+        #[serde(default = "default_voice_key")]
+        key: String,
+    },
+}
+
+// В каком терминале открывать Claude Code (только macOS; на Windows - своё окно консоли)
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TermApp {
+    #[default]
+    Auto,     // Ghostty, если установлен, иначе Терминал
+    Ghostty,
+    Terminal, // Терминал macOS
 }
 
 fn is_false(b: &bool) -> bool {
     !*b
+}
+fn default_true() -> bool {
+    true
+}
+fn default_voice_key() -> String {
+    "space".into()
 }
 fn default_page_to() -> String {
     "next".into()
@@ -328,6 +356,8 @@ impl Action {
                     ShotTo::Both => "в папку и буфер обмена",
                 }
             ),
+            Action::Claude { folder, .. } if folder.trim().is_empty() => "Claude Code (папка не выбрана)".into(),
+            Action::Claude { folder, .. } => format!("Claude Code в {}", short(folder.trim(), 40)),
         }
     }
 }
@@ -561,6 +591,24 @@ mod tests {
         assert_eq!(c.screenshots, Screenshots::default());
         let s: Screenshots = serde_json::from_str(r#"{"folder":"D:\\Shots"}"#).unwrap();
         assert_eq!((s.folder.as_str(), s.name.as_str()), ("D:\\Shots", "Скриншот %Y-%m-%d %H-%M-%S"));
+    }
+
+    // Claude Code: из окна приходит только папка - остальное по умолчанию (свой терминал, голос, Space)
+    #[test]
+    fn claude_from_ui_json() {
+        let a: Vec<Action> = serde_json::from_str(
+            r#"[{"type":"claude","folder":"~/Projects/A"},
+                {"type":"claude","folder":"/x","terminal":"ghostty","voice":false,"key":"cmd+k"}]"#,
+        )
+        .unwrap();
+        assert_eq!(a[0], Action::Claude { folder: "~/Projects/A".into(), terminal: TermApp::Auto, voice: true, key: "space".into() });
+        assert_eq!(a[1], Action::Claude { folder: "/x".into(), terminal: TermApp::Ghostty, voice: false, key: "cmd+k".into() });
+        assert_eq!(a[0].describe(), "Claude Code в ~/Projects/A");
+        assert_eq!(Action::Claude { folder: " ".into(), terminal: TermApp::Terminal, voice: true, key: String::new() }.describe(),
+            "Claude Code (папка не выбрана)");
+        assert_eq!(serde_json::to_value(&a[1]).unwrap()["terminal"], serde_json::json!("ghostty"));
+        let t: TermApp = serde_json::from_str(r#""terminal""#).unwrap();
+        assert_eq!(t, TermApp::Terminal);
     }
 
     #[test]

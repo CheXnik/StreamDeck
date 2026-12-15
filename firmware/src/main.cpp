@@ -14,6 +14,8 @@
 #include "Store.h"
 #include "HostLink.h"
 #include "BtKeyboard.h"
+#include "Log.h"
+#include "Stamp.h"
 
 
 CRGB leds[NUM_LEDS];                         // Кадр рисуется сюда, потом уходит на ленту в showLeds()
@@ -41,7 +43,8 @@ uint8_t appPage() {
 
 void appSetPage(uint8_t p) {
   page = p < cfg.pages ? p : cfg.pages - 1;
-  pageAt = millis() | 1;
+  pageAt = stamp();
+  logEv(LG_PAGE, page);
   hostPage();
 }
 
@@ -62,6 +65,7 @@ void keysTick() {
     KeyEvent e = keys[i].tick(digitalRead(keyPins[i]) == LOW, ms, DEBOUNCE_MS, cfg.holdMs);
     if (e == KE_NONE) continue;
     uint8_t num = i + 1;                     // кнопки нумеруются с 1, как на корпусе
+    logEv(LG_KEY, num, e);
     if (e == KE_DOWN) appPressFx(num);       // эффект нажатия - на любую кнопку, и на меню тоже
     if (num == cfg.menuKey) onMenuKey(e, keys[i]);
     else hostKey(num, e, keys[i]);
@@ -76,7 +80,7 @@ uint8_t pressKey = 1;
 
 void appPressFx(uint8_t key) {
   if (!cfg.pressFx) return;
-  pressAt = millis() | 1;
+  pressAt = stamp();
   pressKey = key;
 }
 
@@ -87,10 +91,23 @@ void render(uint32_t now) {
   if (!host) hostLedsOn = false;             // программа пропала - её картинку не держим
   if (pageAt && now - pageAt >= cfg.pageMs) pageAt = 0;
 
-  if (pageAt || (host && !hostLedsOn)) drawPage(leds, page, cfg.pages, cfg.pageColor);
-  else if (hostLedsOn) drawLeds(leds, hostLeds, now);
-  else if (cfg.idle) drawIdle(leds, cfg.idleColor, now);
-  else fill_solid(leds, NUM_LEDS, CRGB::Black);
+  uint8_t show;                              // что показываем - для журнала (LG_SHOW): 3 - синяя волна ожидания
+  if (pageAt || (host && !hostLedsOn)) {
+    show = 1;
+    drawPage(leds, page, cfg.pages, cfg.pageColor);
+  } else if (hostLedsOn) {
+    show = 2;
+    drawLeds(leds, hostLeds, now);
+  } else if (cfg.idle) {
+    show = 3;
+    drawIdle(leds, cfg.idleColor, now);
+  } else {
+    show = 4;
+    fill_solid(leds, NUM_LEDS, CRGB::Black);
+  }
+  static uint8_t shown = 0;
+  if (show != shown) logEv(LG_SHOW, show);
+  shown = show;
 
   if (pressAt) {                             // эффект нажатия - поверх всего
     uint32_t t = now - pressAt;
@@ -192,6 +209,7 @@ static bool anyKeyDown() {
 }
 
 void sleepNow() {
+  logEv(LG_SLEEP);
   hostSleep();
   delay(20);                                 // чтобы строка успела уйти в монитор порта, если он открыт
   storeFlush();
@@ -216,7 +234,9 @@ void sleepNow() {
   gpio_sleep_set_pull_mode((gpio_num_t)LED_PIN, GPIO_PULLDOWN_ONLY);
   gpio_sleep_sel_en((gpio_num_t)LED_PIN);
 
+  uint32_t sleptAt = millis();
   esp_light_sleep_start();                   // спим до нажатия
+  logEv(LG_WAKE, 0, logMs((millis() - sleptAt) / 1000));
 
   // Ждать, пока все кнопки отпущены дольше DEBOUNCE_MS (дребезг - не отпускание): иначе после перезагрузки нажатие
   // пришло бы программе, а кнопка меню перелистнула бы страницу. Не дольше 3 с - вдруг кнопка залипла
@@ -242,6 +262,7 @@ void sleepTick() {
 
 
 void setup() {
+  logBegin();                                // журнал платы - первым: в нём причина, по которой плата перезагрузилась
   for (uint8_t i = 0; i < NUM_KEYS; i++) pinMode(keyPins[i], INPUT_PULLUP);
 
   stripBegin();
@@ -257,17 +278,34 @@ void setup() {
 }
 
 
+// Часть цикла шла дольше LOG_SLOW_MS - в журнал (LG_SLOW): так видно, где и насколько плата подвисала
+static void slow(uint8_t where, uint32_t since) {
+  uint32_t ms = millis() - since;
+  if (ms >= LOG_SLOW_MS) logEv(LG_SLOW, where, logMs(ms));
+}
+
 void loop() {
+  static uint32_t loopEnd = 0;
+  uint32_t t = millis();
+  if (loopEnd) slow(0, loopEnd);             // между циклами: процессор был занят другим (Bluetooth)
   hostTick();                                // команды от программы по USB
+  slow(1, t);
+  t = millis();
   keysTick();                                // кнопки -> программе, кнопка меню -> страницы
-  storeTick();                               // отложенное сохранение настроек
+  slow(2, t);
+  storeTick();                               // отложенное сохранение настроек (своя запись LG_SAVE с длительностью)
+  t = millis();
   sleepTick();                               // долго нет программы - уснуть до нажатия
+  slow(4, t);
 
   uint32_t now = micros();
   if (now - lastFrame >= FRAME_US) {         // ровно FPS кадров в секунду
     lastFrame += FRAME_US;
     if (now - lastFrame >= FRAME_US) lastFrame = now;   // отстали -> не догоняем пачкой кадров
+    t = millis();
     render(millis());
     showLeds();
+    slow(5, t);
   }
+  loopEnd = millis();
 }

@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const PROTOCOL_VERSION: u32 = 4; // должна совпадать с PROTOCOL_VERSION в прошивке
+pub const PROTOCOL_VERSION: u32 = 5; // должна совпадать с PROTOCOL_VERSION в прошивке
 pub const USB_VID: u16 = 0x303A; // встроенный USB Serial/JTAG ESP32-C3
 pub const USB_PID: u16 = 0x1001;
 
@@ -38,6 +38,23 @@ pub enum FromDeck {
         #[serde(default)]
         cmd: Option<String>,
     },
+    // кусок журнала платы - ответ на log (boardlog.rs)
+    Log(LogChunk),
+}
+
+/// Кусок журнала платы (PROTOCOL.md «Журнал платы»)
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+pub struct LogChunk {
+    pub from: u32,  // номер первой записи в куске
+    pub end: u32,   // номер следующей записи: всё, что меньше, можно забрать
+    pub first: u32, // самая старая запись, что ещё есть
+    pub now: u32,   // millis() платы сейчас
+    pub boot: u32,  // номер включения
+    #[serde(default)]
+    pub heap: u32,
+    #[serde(default)]
+    pub minheap: u32,
+    pub e: Vec<[u32; 4]>, // [ms, событие, a, b]
 }
 
 #[derive(Deserialize, Debug, Clone, PartialEq)]
@@ -98,6 +115,10 @@ pub fn auto() -> Value {
 pub fn fx(k: u8) -> Value {
     json!({"t": "fx", "k": k})
 }
+/// Кусок журнала платы начиная с записи from (протокол 5)
+pub fn log(from: u32) -> Value {
+    json!({"t": "log", "from": from})
+}
 /// Нажать как Bluetooth-клавиатура: зажато ровно это - модификаторы (биты HID) и до 6 клавиш (коды HID)
 pub fn kb(mods: u8, keys: &[u8]) -> Value {
     json!({"t": "kb", "m": mods, "k": keys})
@@ -136,6 +157,9 @@ mod tests {
         assert_eq!(parse("{\"t\":\"pong\"}\r\n"), Some(FromDeck::Pong { bt: None })); // прошивка старше протокола 4
         assert_eq!(parse(r#"{"t":"pong","bt":true}"#), Some(FromDeck::Pong { bt: Some(true) }));
         assert_eq!(parse(r#"{"t":"err","e":"json"}"#), Some(FromDeck::Err { e: "json".into(), cmd: None }));
+        // кусок журнала платы (протокол 5)
+        let l = parse(r#"{"t":"log","from":312,"end":1336,"first":312,"now":845210,"boot":7,"heap":181240,"minheap":150372,"e":[[12,1,3,7],[15,4,1,0]]}"#);
+        assert!(matches!(l, Some(FromDeck::Log(LogChunk { from: 312, end: 1336, boot: 7, ref e, .. })) if e[1] == [15, 4, 1, 0]));
     }
 
     #[test]

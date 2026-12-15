@@ -3,7 +3,10 @@
 // при обрыве переоткрывает порт раз в секунду. Строки из порта читает ещё один поток (reader) -
 // ожидание данных не мешает пингу и командам из окна. Что отвечать плате, решает Session.
 // Прошить плату (flash.rs): порт отпускается, прошивка идёт в своём потоке, потом связь - заново, как после обрыва.
+// Журнал платы (boardlog.rs): забирается командой log кусками - следующий кусок просится, когда пришёл прошлый.
 use crate::actions::Job;
+use crate::boardlog::{BoardLog, Dump};
+use crate::diag;
 use crate::config::LedMode;
 use crate::protocol::{self, FromDeck, USB_PID, USB_VID};
 use crate::session::{Fill, Look, Out, Session};
@@ -24,6 +27,8 @@ const HELLO_AGAIN: Duration = Duration::from_secs(2); // плата могла �
 const SILENT: Duration = Duration::from_secs(6); // порт открыт, а плата молчит - сказать человеку
 const READ_TIMEOUT: Duration = Duration::from_millis(200);
 const AFTER_FLASH: Duration = Duration::from_secs(1); // плата перезагружается в новую прошивку
+const LOG_WAIT: Duration = Duration::from_secs(2); // плата не прислала кусок журнала за это время - не дождёмся
+const LOG_PROTO: u32 = 5; // журнал платы - с этой версии протокола
 
 pub enum DeckMsg {
     Line(u64, FromDeck),  // строка от платы (номер подключения - чтобы не путать со старым портом)
@@ -39,6 +44,14 @@ pub enum DeckMsg {
     Keyboard { mods: u8, keys: Vec<u8> }, // плата-клавиатура: зажато ровно это (биты модификаторов и коды HID)
     Flash(Sender<Result<(), String>>), // прошить плату прошивкой из программы; ответ - когда закончится
     Flashed(Result<(), String>),       // поток прошивки закончил
+    BoardLog(Sender<Result<BoardLog, String>>), // забрать журнал платы; ответ - когда заберётся весь
+}
+
+/// Журнал платы забирается: что уже пришло, кому ответить, когда ждали последний кусок
+struct Dumping {
+    dump: Dump,
+    reply: Sender<Result<BoardLog, String>>,
+    asked: Instant,
 }
 
 pub fn channel() -> (Sender<DeckMsg>, Receiver<DeckMsg>) {
@@ -63,6 +76,7 @@ fn spawn_with(hub: Hub, jobs: Sender<Job>, tx: Sender<DeckMsg>, rx: Receiver<Dec
         opener,
         flasher,
         flashing: None,
+        dumping: None,
         conn: None,
         gen: 0,
         session,
@@ -98,6 +112,7 @@ struct Deck {
     opener: Opener,
     flasher: FlashFn,
     flashing: Option<Sender<Result<(), String>>>, // плата прошивается: кому ответить, когда закончится
+    dumping: Option<Dumping>,                      // журнал платы забирается
     conn: Option<Conn>,
     gen: u64,
     session: Session,
@@ -148,11 +163,13 @@ impl Deck {
             s.problem = None;
         });
         self.hub.log(Level::Info, format!("Порт {path} открыт, жду ответа платы"));
+        diag::info("deck", format!("port {path} opened ({}), sending hello", if auto { "found by USB id" } else { "from settings" }));
         self.send(protocol::hello());
     }
 
     fn problem(&mut self, text: String) {
         if self.problem.as_deref() != Some(text.as_str()) {
+            diag::warn("deck", format!("cannot connect to the board: {text}"));
             self.hub.log(Level::Warn, text.clone());
             self.problem = Some(text.clone());
         }
@@ -196,6 +213,7 @@ impl Deck {
             DeckMsg::Keyboard { mods, keys } => return if self.session.bt { self.send(protocol::kb(mods, &keys)) },
             DeckMsg::Flash(reply) => return self.start_flash(reply),
             DeckMsg::Flashed(result) => return self.flashed(result),
+            DeckMsg::BoardLog(reply) => return self.start_dump(reply),
         };
         self.sync_status(); // окно узнаёт раньше, чем уйдут команды плате
         self.apply(outs);
@@ -225,14 +243,23 @@ impl Deck {
     }
 
     fn on_line(&mut self, msg: FromDeck) {
+        if let FromDeck::Log(chunk) = &msg {
+            return self.log_chunk(chunk);
+        }
         if let FromDeck::Key { k, e, p, .. } = &msg {
+            diag::info("key", format!("key {k} {e:?} on page {}", p + 1));
             self.hub.key(*k, *e, *p); // окно подсветит кнопку
         }
         let cfg = self.hub.config();
-        let was = self.session.device.is_some();
+        let (was, bt) = (self.session.device.is_some(), self.session.bt);
         let outs = self.session.on_message(msg, &cfg);
         if let (false, Some(d), Some(c)) = (was, &self.session.device, &self.conn) {
             self.hub.log(Level::Info, format!("Плата «{}» на связи ({})", d.name, c.path));
+            let fw = d.fw.as_deref().unwrap_or("?");
+            diag::info("deck", format!("board online: \"{}\" {}, firmware {fw}, protocol {}, port {}", d.name, d.id, d.proto, c.path));
+        }
+        if self.session.bt != bt {
+            diag::info("deck", format!("board as bluetooth keyboard: {}", if self.session.bt { "connected" } else { "disconnected" }));
         }
         self.sync_status(); // окно узнаёт раньше, чем уйдут команды плате
         self.apply(outs);
@@ -243,6 +270,7 @@ impl Deck {
             match o {
                 Out::Send(v) => self.send(v),
                 Out::Run(job) => {
+                    diag::info("job", format!("{:?}: {:?} ({})", job.hold, job.actions, job.what));
                     if !job.actions.is_empty() {
                         let list: Vec<String> = job.actions.iter().map(|a| a.describe()).collect();
                         self.hub.log(Level::Info, format!("{} → {}", job.what, list.join(", ")));
@@ -257,6 +285,7 @@ impl Deck {
     fn send(&mut self, v: Value) {
         let Some(c) = self.conn.as_mut() else { return };
         let line = protocol::line(&v);
+        crate::diag::wire(true, &line);
         match c.port.write_all(line.as_bytes()).and_then(|_| c.port.flush()) {
             Ok(()) => self.last_send = Instant::now(), // любая команда держит связь не хуже пинга
             Err(e) => self.lost(format!("не удалось отправить: {e}")),
@@ -264,7 +293,9 @@ impl Deck {
     }
 
     fn lost(&mut self, why: String) {
+        self.end_dump(Err("связь с платой потеряна".into()));
         let Some(c) = self.conn.take() else { return };
+        diag::warn("deck", format!("board lost ({}): {why}", c.path));
         let outs = self.session.reset();
         self.next_try = Instant::now() + RETRY;
         self.hub.log(Level::Warn, format!("Связь с платой потеряна ({}): {why}", c.path));
@@ -273,8 +304,53 @@ impl Deck {
         self.apply(outs); // концы удержаний: зажатые клавиши отпустить
     }
 
+    // ---------------------------------------------- журнал платы
+    fn start_dump(&mut self, reply: Sender<Result<BoardLog, String>>) {
+        let proto = self.session.device.as_ref().map(|d| d.proto);
+        let refuse = match proto {
+            _ if self.dumping.is_some() => Some("журнал уже забирается".to_string()),
+            _ if self.flashing.is_some() => Some("плата прошивается".to_string()),
+            None => Some("плата не на связи".to_string()),
+            Some(p) if p < LOG_PROTO => {
+                Some("прошивка платы старая и журнала не ведёт: прошей её (вкладка «Плата» → «Прошивка платы»)".to_string())
+            }
+            Some(_) => None,
+        };
+        if let Some(e) = refuse {
+            let _ = reply.send(Err(e));
+            return;
+        }
+        diag::info("deck", "reading the board log");
+        self.dumping = Some(Dumping { dump: Dump::default(), reply, asked: Instant::now() });
+        self.send(protocol::log(0)); // плата отдаст с самой старой записи
+    }
+
+    fn log_chunk(&mut self, chunk: &protocol::LogChunk) {
+        let Some(d) = self.dumping.as_mut() else { return }; // не просили (или уже не ждём)
+        match d.dump.add(chunk) {
+            Some(next) => {
+                d.asked = Instant::now();
+                self.send(protocol::log(next));
+            }
+            None => {
+                let d = self.dumping.take().expect("только что был");
+                let _ = d.reply.send(Ok(d.dump.finish()));
+            }
+        }
+    }
+
+    fn end_dump(&mut self, result: Result<BoardLog, String>) {
+        if let Some(d) = self.dumping.take() {
+            if let Err(e) = &result {
+                diag::warn("deck", format!("board log not read: {e}"));
+            }
+            let _ = d.reply.send(result);
+        }
+    }
+
     // ---------------------------------------------- прошивка
     fn start_flash(&mut self, reply: Sender<Result<(), String>>) {
+        self.end_dump(Err("плата прошивается".into()));
         if self.flashing.is_some() {
             let _ = reply.send(Err("Плата уже прошивается".into()));
             return;
@@ -312,8 +388,14 @@ impl Deck {
     fn flashed(&mut self, result: Result<(), String>) {
         let Some(reply) = self.flashing.take() else { return };
         match &result {
-            Ok(()) => self.hub.log(Level::Info, "Плата прошита и перезагружается"),
-            Err(e) => self.hub.log(Level::Error, format!("Не удалось прошить плату: {e}")),
+            Ok(()) => {
+                diag::info("deck", "firmware flashed, the board restarts");
+                self.hub.log(Level::Info, "Плата прошита и перезагружается")
+            }
+            Err(e) => {
+                diag::error("deck", format!("flashing failed: {e}"));
+                self.hub.log(Level::Error, format!("Не удалось прошить плату: {e}"))
+            }
         }
         self.hub.update_status(|s| s.flash = None);
         self.next_try = Instant::now() + AFTER_FLASH;
@@ -367,6 +449,9 @@ impl Deck {
 
     fn tick(&mut self) {
         let now = Instant::now();
+        if self.dumping.as_ref().is_some_and(|d| now - d.asked >= LOG_WAIT) {
+            self.end_dump(Err("плата не прислала журнал".into()));
+        }
         let Some(c) = self.conn.as_mut() else { return };
         let mut hello = false;
         if self.session.device.is_none() {
@@ -459,7 +544,9 @@ fn spawn_reader(mut port: Box<dyn SerialPort>, gen: u64, stop: Arc<AtomicBool>, 
                     buf.extend_from_slice(&chunk[..n]);
                     while let Some(i) = buf.iter().position(|&b| b == b'\n') {
                         let line: Vec<u8> = buf.drain(..=i).collect();
-                        if let Some(msg) = protocol::parse(&String::from_utf8_lossy(&line)) {
+                        let line = String::from_utf8_lossy(&line);
+                        crate::diag::wire(false, &line); // и не JSON: текст загрузчика чипа - значит, плата перезагрузилась
+                        if let Some(msg) = protocol::parse(&line) {
                             if tx.send(DeckMsg::Line(gen, msg)).is_err() {
                                 return;
                             }
@@ -581,6 +668,51 @@ mod tests {
         assert!(hub.status().bt, "окно и поток действий знают, что плата - клавиатура");
         tx.send(DeckMsg::Keyboard { mods: 0x09, keys: vec![] }).unwrap();
         assert_eq!(read_until(&mut fake, "kb"), serde_json::json!({"t":"kb","m":9,"k":[]}));
+    }
+
+    // журнал платы: программа просит кусками, пока не заберёт до end; плата молчит - отказ, а не вечное ожидание
+    #[test]
+    fn dumps_board_log() {
+        let (mut fake, mut slave) = TTYPort::pair().expect("псевдотерминал");
+        fake.set_timeout(Duration::from_millis(100)).unwrap();
+        slave.set_timeout(READ_TIMEOUT).unwrap();
+        let mut slave = Some(slave);
+        let opener: Opener = Box::new(move |_| slave.take().map(|s| Box::new(s) as Box<dyn SerialPort>).ok_or_else(|| "порт уже отдан".into()));
+        let mut cfg = Config::default();
+        cfg.device.port = "fake".into();
+        let hub = Hub::new(cfg, Arc::new(|_| {}));
+        let (jobs_tx, _jobs) = mpsc::channel();
+        let (tx, rx) = channel();
+        spawn_with(hub.clone(), jobs_tx, tx.clone(), rx, opener, Arc::new(|_, _| Err("не нужна".into())));
+
+        assert_eq!(read_line(&mut fake)["t"], "hello");
+        let state = r#"{"t":"state","name":"StreamDeck","id":"X","proto":5,"keys":6,"leds":5,"max":8,"p":0,"set":{}}"#;
+        fake.write_all(format!("{state}\n").as_bytes()).unwrap();
+        wait("плата на связи", || hub.status().connected);
+
+        let (rtx, answer) = mpsc::channel();
+        tx.send(DeckMsg::BoardLog(rtx)).unwrap();
+        assert_eq!(read_until(&mut fake, "log")["from"], 0);
+        fake.write_all(b"{\"t\":\"log\",\"from\":0,\"end\":3,\"first\":0,\"now\":5000,\"boot\":2,\"e\":[[10,1,1,2],[20,2,3,1]]}\n").unwrap();
+        assert_eq!(read_until(&mut fake, "log")["from"], 2);
+        fake.write_all(b"{\"t\":\"log\",\"from\":2,\"end\":3,\"first\":0,\"now\":5001,\"boot\":2,\"e\":[[30,2,3,3]]}\n").unwrap();
+        let log = answer.recv_timeout(Duration::from_secs(3)).expect("ответа нет").expect("журнал");
+        assert_eq!(log.entries.iter().map(|e| e.ms).collect::<Vec<_>>(), vec![10, 20, 30]);
+        assert_eq!((log.now, log.boot), (5001, 2));
+
+        let (rtx, answer) = mpsc::channel();
+        tx.send(DeckMsg::BoardLog(rtx)).unwrap();
+        assert_eq!(read_until(&mut fake, "log")["from"], 0);
+        // плата читает (иначе запись в псевдотерминал встанет на tcdrain), но журнал не шлёт
+        let until = Instant::now() + Duration::from_secs(4);
+        let silent = loop {
+            if let Ok(r) = answer.try_recv() {
+                break r;
+            }
+            assert!(Instant::now() < until, "ответа нет");
+            let _ = fake.read(&mut [0u8; 256]);
+        };
+        assert_eq!(silent, Err("плата не прислала журнал".into()));
     }
 
     fn wait(what: &str, ok: impl Fn() -> bool) {

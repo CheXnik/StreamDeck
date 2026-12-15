@@ -3,6 +3,7 @@
 #include <NimBLEHIDDevice.h>
 #include <atomic>
 #include "config.hpp"
+#include "Log.h"
 
 // Описание отчётов для компьютера: обычная клавиатура, как у USB. Отчёт 1 от платы: байт модификаторов,
 // пустой байт, 6 клавиш (коды HID, страница 7). Отчёт 1 от компьютера - лампочки Caps Lock и т.п.: плата их принимает и молчит
@@ -51,14 +52,23 @@ static uint8_t report[2 + KB_KEYS];          // что сейчас зажато
 
 
 // ================================================ // СОБЫТИЯ BLUETOOTH
+// Всё, что делает связь, - в журнал платы (Log.h): по нему видно, рвался ли Bluetooth и почему
 class ServerEvents : public NimBLEServerCallbacks {
-  void onDisconnect(NimBLEServer*, NimBLEConnInfo&, int) override {
+  void onConnect(NimBLEServer*, NimBLEConnInfo&) override {
+    logEv(LG_BLE, LB_CONNECT);
+  }
+  void onDisconnect(NimBLEServer*, NimBLEConnInfo&, int reason) override {
+    logEv(LG_BLE, LB_DISCONNECT, (uint16_t)reason);
     secured = false;                         // компьютер сам отпускает клавиши отключившейся клавиатуры
     subscribed = false;                      // реклама возобновится сама (advertiseOnDisconnect): можно подключиться снова
   }
   // И при первом связывании, и при каждом переподключении уже связанного компьютера
   void onAuthenticationComplete(NimBLEConnInfo& info) override {
     secured = info.isEncrypted();
+    logEv(LG_BLE, LB_AUTH, info.isEncrypted());
+  }
+  void onConnParamsUpdate(NimBLEConnInfo& info) override {
+    logEv(LG_BLE, LB_PARAMS, info.getConnInterval());
   }
 };
 
@@ -66,6 +76,7 @@ class InputEvents : public NimBLECharacteristicCallbacks {
   // Подписка: компьютер включил уведомления (бит 1). У связанного компьютера она восстанавливается сама при переподключении
   void onSubscribe(NimBLECharacteristic*, NimBLEConnInfo&, uint16_t value) override {
     subscribed = value & 1;
+    logEv(LG_BLE, LB_SUBSCRIBE, value & 1);
   }
 };
 
@@ -113,7 +124,13 @@ bool kbChanged() {
 void kbSet(uint8_t mods, const uint8_t* keys, uint8_t n) {
   uint8_t r[sizeof(report)] = {mods, 0};
   for (uint8_t i = 0; i < n && i < KB_KEYS; i++) r[2 + i] = keys[i];
-  if (!kbConnected() || !memcmp(r, report, sizeof(r))) return;   // некому или уже так
+  if (!memcmp(r, report, sizeof(r))) return;                     // уже так
+  uint16_t what = r[2] | (uint16_t)(n < KB_KEYS ? n : KB_KEYS) << 8;   // для журнала: первая клавиша и сколько их
+  if (!kbConnected()) {                                          // некому: нажатие пропало - видно в журнале
+    logEv(LG_KB_SKIP, mods, what);
+    return;
+  }
+  logEv(LG_KB, mods, what);
   memcpy(report, r, sizeof(r));
   input->setValue(report, sizeof(report));
   input->notify();

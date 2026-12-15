@@ -1,4 +1,6 @@
 #include "Store.h"
+#include "Log.h"
+#include "Stamp.h"
 #include <LittleFS.h>
 #include "Effects.h"
 
@@ -78,21 +80,26 @@ void storeLoad() {
 }
 
 void storeSaveNow() {
+  uint32_t t = millis();                 // запись во флеш останавливает процессор - в журнал, сколько она шла
   JsonDocument doc;
   doc["v"] = 1;
   settingsToJson(doc["set"].to<JsonObject>());
 
   File f = LittleFS.open(FILE_TMP, "w");
-  if (!f) return;
+  if (!f) {
+    logEv(LG_SAVE, 1, logMs(millis() - t));   // a = 1 - не записалось
+    return;
+  }
   serializeJson(doc, f);
   f.close();
   LittleFS.remove(FILE_MAIN);
   LittleFS.rename(FILE_TMP, FILE_MAIN);
   dirtyAt = 0;
+  logEv(LG_SAVE, 0, logMs(millis() - t));
 }
 
 void storeChanged() {
-  dirtyAt = millis() | 1;
+  dirtyAt = stamp();
 }
 
 void storeTick() {

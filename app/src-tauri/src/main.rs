@@ -7,8 +7,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")] // без чёрного окна консоли на Windows
 
 mod actions;
+mod boardlog;
+mod claude;
 mod config;
 mod deck;
+mod diag;
 mod flash;
 mod hotkey;
 mod lang;
@@ -43,6 +46,7 @@ struct App {
     jobs: Sender<Job>,
     config_path: PathBuf,
     shot_folder: PathBuf, // папка скриншотов, если в настройках не задана
+    log_dir: PathBuf,     // папка журналов: технический журнал (diag.rs) и сохранённые журналы платы
     capture: AtomicU64,   // номер записи сочетания в окне - для страховки ниже
 }
 
@@ -57,6 +61,7 @@ struct Snapshot {
     log: Vec<LogLine>,
     config_path: String,
     shot_folder: String,
+    log_dir: String,
     version: &'static str,
     firmware: Option<flash::Bundled>, // прошивка платы, вложенная в программу (None - сборка без неё)
 }
@@ -69,6 +74,7 @@ fn get_state(app: State<'_, App>) -> Snapshot {
         log: app.hub.log_lines(),
         config_path: app.config_path.display().to_string(),
         shot_folder: app.shot_folder.display().to_string(),
+        log_dir: app.log_dir.display().to_string(),
         version: env!("CARGO_PKG_VERSION"),
         firmware: flash::bundled(),
     }
@@ -80,10 +86,12 @@ fn list_monitors() -> Result<Vec<shot::Monitor>, String> {
     shot::monitors()
 }
 
-// Выбор папки и звука - системным окном. async: окно ждёт ответа человека не на главном потоке
+// Выбор папки и звука - системным окном. async: окно ждёт ответа человека не на главном потоке.
+// title - заголовок окна выбора (папка скриншотов, папка для Claude Code)
 #[tauri::command]
-async fn pick_folder(app: AppHandle) -> Option<String> {
-    app.dialog().file().set_title("Папка для скриншотов").blocking_pick_folder().map(|p| p.to_string())
+async fn pick_folder(app: AppHandle, title: Option<String>) -> Option<String> {
+    let title = title.unwrap_or_else(|| "Папка для скриншотов".into());
+    app.dialog().file().set_title(title).blocking_pick_folder().map(|p| p.to_string())
 }
 
 #[tauri::command]
@@ -107,7 +115,8 @@ fn save_config(app: State<'_, App>, config: Config) -> Result<(), String> {
     Ok(())
 }
 
-// Кнопка «Проверить» в окне. hold - проверка удержания: подержать кнопку полторы секунды и отпустить
+// Кнопка «Проверить» в окне. hold - проверка удержания: подержать кнопку полторы секунды и отпустить.
+// С голосовым вводом Claude Code - 6 секунд: за полторы Claude не успеет запуститься, и запись не проверить
 #[tauri::command]
 fn test_actions(app: State<'_, App>, actions: Vec<Action>, what: String, hold: Option<bool>) {
     if hold != Some(true) {
@@ -115,7 +124,8 @@ fn test_actions(app: State<'_, App>, actions: Vec<Action>, what: String, hold: O
         return;
     }
     const TEST_KEY: u8 = 0; // у настоящих кнопок номера 1..6
-    let wait = vec![Action::Delay { ms: 1500 }];
+    let dictation = actions.iter().any(|a| matches!(a, Action::Claude { voice: true, .. }));
+    let wait = vec![Action::Delay { ms: if dictation { 6000 } else { 1500 } }];
     let _ = app.jobs.send(Job { actions, what: what.clone(), hold: Hold::Start(TEST_KEY) });
     let _ = app.jobs.send(Job { actions: wait, what: what.clone(), hold: Hold::No });
     let _ = app.jobs.send(Job { actions: vec![], what, hold: Hold::End(TEST_KEY) });
@@ -178,6 +188,43 @@ async fn flash_firmware(app: State<'_, App>) -> Result<(), String> {
     app.deck.send(DeckMsg::Flash(tx)).map_err(|_| fail("поток платы не работает, перезапусти программу".into()))?;
     let answer = tauri::async_runtime::spawn_blocking(move || rx.recv()).await;
     answer.map_err(|e| fail(e.to_string()))?.map_err(|_| fail("прошивка прервалась".into()))? // ошибку прошивки поток платы уже записал
+}
+
+// «Сохранить журнал платы»: забрать журнал у платы (boardlog.rs) и записать в файл вместе с техническим журналом
+// программы (diag.rs) - в папку журналов (macOS: ~/Library/Logs/local.streamdeck.host). Ответ - путь к файлу.
+// Таких файлов хранится BOARD_LOGS последних: старые удаляются
+const BOARD_LOGS: usize = 20;
+#[tauri::command]
+async fn save_board_log(app: State<'_, App>, handle: AppHandle) -> Result<String, String> {
+    diag::info("app", "board log requested");
+    let fail = |e: String| {
+        app.hub.log(Level::Error, format!("Журнал платы не сохранён: {e}"));
+        e
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.deck.send(DeckMsg::BoardLog(tx)).map_err(|_| fail("поток платы не работает, перезапусти программу".into()))?;
+    let answer = tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(Duration::from_secs(30))).await;
+    let log = answer.map_err(|e| fail(e.to_string()))?.map_err(|_| fail("плата не отдала журнал".into()))?.map_err(fail)?;
+
+    let clock = boardlog::Clock::local();
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let device = app.hub.status().device;
+    let about = format!(
+        "App StreamDeck {}; board {}",
+        env!("CARGO_PKG_VERSION"),
+        device.map_or("-".into(), |d| format!("\"{}\" {}, firmware {}, protocol {}", d.name, d.id, d.fw.as_deref().unwrap_or("?"), d.proto))
+    );
+    let text = boardlog::render(&log, at, clock, &about, &diag::lines());
+    let dir = handle.path().app_log_dir().map_err(|e| fail(format!("нет папки журналов: {e}")))?;
+    std::fs::create_dir_all(&dir).map_err(|e| fail(format!("не создать папку {}: {e}", dir.display())))?;
+    let name = format!("board-log {}.txt", clock.date_time(at).replace(':', "-"));
+    let path = dir.join(name);
+    std::fs::write(&path, text).map_err(|e| fail(format!("не записать {}: {e}", path.display())))?;
+    diag::prune(&dir, "board-log ", BOARD_LOGS);
+    diag::info("app", format!("board log saved: {} entries, {}", log.entries.len(), path.display()));
+    let path = path.display().to_string();
+    app.hub.log(Level::Info, format!("Журнал платы сохранён ({} записей): {path}", log.entries.len()));
+    Ok(path)
 }
 
 // Окно спрашивает, когда возвращается в фокус: вдруг разрешение на клавиши только что выдали
@@ -282,7 +329,11 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
+            // технический журнал - первым: в нём всё, что дальше (diag.rs)
+            let log_dir = app.path().app_log_dir()?;
+            diag::init(&log_dir);
             let config_path = app.path().app_config_dir()?.join("config.json");
+            diag::info("app", format!("StreamDeck {} started (pid {}), config {}", env!("CARGO_PKG_VERSION"), std::process::id(), config_path.display()));
             let (config, note) = config::load(&config_path);
 
             let handle = app.handle().clone();
@@ -321,7 +372,7 @@ fn main() {
             let (deck_tx, deck_rx) = deck::channel();
             let jobs = actions::spawn(hub.clone(), deck_tx.clone(), main, shots);
             deck::spawn(hub.clone(), jobs.clone(), deck_tx.clone(), deck_rx);
-            app.manage(App { hub, deck: deck_tx, jobs, config_path, shot_folder, capture: AtomicU64::new(0) });
+            app.manage(App { hub, deck: deck_tx, jobs, config_path, shot_folder, log_dir, capture: AtomicU64::new(0) });
 
             tray(app)?;
             if !std::env::args().any(|a| a == "--hidden") {
@@ -343,6 +394,7 @@ fn main() {
             set_fill,
             preview_press_fx,
             flash_firmware,
+            save_board_log,
             capture_hotkeys,
             check_keyboard,
             open_keyboard_settings,

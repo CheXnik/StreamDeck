@@ -5,6 +5,8 @@
 #include "Effects.h"
 #include "Store.h"
 #include "BtKeyboard.h"
+#include "Log.h"
+#include "Stamp.h"
 
 static char line[MAX_LINE + 1];         // строка, которая сейчас принимается
 static uint16_t lineLen = 0;
@@ -26,6 +28,16 @@ static void send(JsonDocument& doc) {
   Serial.write((const uint8_t*)s.c_str(), s.length());
 }
 
+// Длинная строка (кусок журнала): подождать места в буфере порта, но не дольше 100 мс. Без ожидания при
+// setTxTimeoutMs(0) не влезший хвост выбросился бы, и программа получила бы обрезанный JSON
+static void sendWait(JsonDocument& doc) {
+  String s;
+  serializeJson(doc, s);
+  s += '\n';
+  for (uint32_t t = millis(); Serial.availableForWrite() < (int)s.length() && millis() - t < 100;) delay(1);
+  Serial.write((const uint8_t*)s.c_str(), s.length());
+}
+
 static void sendError(const char* e, const char* cmd = nullptr) {
   JsonDocument doc;
   doc["t"] = "err";
@@ -34,7 +46,8 @@ static void sendError(const char* e, const char* cmd = nullptr) {
   send(doc);
 }
 
-void hostState() {
+void hostState(uint8_t why) {
+  logEv(LG_STATE, why);
   JsonDocument doc;
   doc["t"] = "state";
   doc["name"] = DEVICE_NAME;
@@ -65,6 +78,7 @@ void hostKey(uint8_t num, KeyEvent e, const Key& key) {
 
 // Bluetooth-клавиатуру подключили или отключили
 static void hostBt() {
+  logEv(LG_BT, kbConnected());
   JsonDocument doc;
   doc["t"] = "bt";
   doc["on"] = kbConnected();
@@ -86,19 +100,60 @@ void hostSleep() {
 }
 
 
+// Журнал платы кусками по LOG_CHUNK записей начиная с from (Log.h, PROTOCOL.md «log»)
+static void sendLog(uint32_t from) {
+  LogEntry e[LOG_CHUNK];
+  uint16_t n = logRead(from, e, LOG_CHUNK);
+  JsonDocument doc;
+  doc["t"] = "log";
+  doc["from"] = from;                    // с какой записи кусок (старше первой оставшейся не бывает)
+  doc["end"] = logEnd();                 // номер следующей записи: всё, что меньше, можно забрать
+  doc["first"] = logFirst();
+  doc["now"] = millis();                 // по нему программа переводит время записей в часы
+  doc["boot"] = logBoots();
+  doc["heap"] = ESP.getFreeHeap();
+  doc["minheap"] = ESP.getMinFreeHeap();
+  JsonArray a = doc["e"].to<JsonArray>();
+  for (uint16_t i = 0; i < n; i++) {
+    JsonArray x = a.add<JsonArray>();
+    x.add(e[i].ms);
+    x.add(e[i].ev);
+    x.add(e[i].a);
+    x.add(e[i].b);
+  }
+  sendWait(doc);
+}
+
+
 // ================================================ // КОМАНДЫ ОТ ПРОГРАММЫ
+// Что из этого записать в журнал (кроме ping, kb и log: пингов слишком много, у kb своя запись)
+static void logCmd(const char* t) {
+  if (!strcmp(t, "led")) return;         // у led своя запись - с подробностями (LG_LED)
+  static const char* const NAMES[] = {"hello", "set", "page", "leds", "led", "auto", "defaults", "fx", "reboot"};
+  for (uint8_t i = 0; i < sizeof(NAMES) / sizeof(NAMES[0]); i++) {
+    if (!strcmp(t, NAMES[i])) return logEv(LG_CMD, i + 1);   // номера - как LogCmd
+  }
+}
+
 static void onCommand(const char* s, uint16_t len) {
   JsonDocument doc;
   if (deserializeJson(doc, s, len)) {
+    logEv(LG_ERR, 1, len);
     sendError("json");
     return;
   }
   bool lost = !hostConnected();          // программа молчала дольше HOST_TIMEOUT: плата уже забыла её картинку на ленте
-  lastRxMs = millis() | 1;
+  uint32_t now = millis();
+  // В журнал - связь: программа появилась (a = 1 - впервые после включения) или долго молчала
+  if (!lastRxMs) logEv(LG_HOST_ON, 1);
+  else if (lost) logEv(LG_HOST_ON, 0, logMs(now - lastRxMs));
+  else if (now - lastRxMs >= LOG_GAP_MS) logEv(LG_GAP, 0, logMs(now - lastRxMs));
+  lastRxMs = stampOf(now);
   const char* t = doc["t"] | "";
+  logCmd(t);
   // Сказать ей об этом состоянием, как после перезагрузки, - она пришлёт картинку заново.
   // hello, set и defaults отвечают состоянием сами
-  if (lost && strcmp(t, "hello") && strcmp(t, "set") && strcmp(t, "defaults")) hostState();
+  if (lost && strcmp(t, "hello") && strcmp(t, "set") && strcmp(t, "defaults")) hostState(LS_LOST);
 
   if (!strcmp(t, "ping")) {              // держит связь, когда больше слать нечего
     if (kbChanged()) hostBt();           // Bluetooth только что сменился - сначала событием, чтобы pong ему не противоречил
@@ -109,7 +164,7 @@ static void onCommand(const char* s, uint16_t len) {
 
   } else if (!strcmp(t, "hello")) {      // программа подключилась - отдать ей всё
     kbReleaseAll();                      // новая программа не знает, что зажимала прежняя
-    hostState();
+    hostState(LS_HELLO);
 
   } else if (!strcmp(t, "kb")) {         // нажать как клавиатура - зажато ровно это: {"m": модификаторы, "k": [коды HID]}
     uint8_t keys[KB_KEYS];
@@ -123,7 +178,7 @@ static void onCommand(const char* s, uint16_t len) {
     settingsFromJson(doc["v"].as<JsonObjectConst>());
     if (appPage() >= cfg.pages) appSetPage(cfg.pages - 1);   // страниц стало меньше
     storeChanged();
-    hostState();                         // в ответ - что получилось: плата могла поправить значения
+    hostState(LS_SET);                   // в ответ - что получилось: плата могла поправить значения
 
   } else if (!strcmp(t, "page")) {       // перейти на страницу (ответ - событие page)
     appSetPage(doc["p"] | 0);
@@ -140,6 +195,8 @@ static void onCommand(const char* s, uint16_t len) {
     Led l;
     ledFromJson(l, doc.as<JsonObjectConst>());
     int i = doc["i"] | -1;
+    const CRGB& c = l.c[0];                // цвет в журнал - в 16 битах (RGB565), для «какой это был цвет» хватает
+    logEv(LG_LED, (uint8_t)((i < 0 ? 0 : i + 1) | (l.pattern << 4)), (uint16_t)((c.r >> 3) << 11 | (c.g >> 2) << 5 | c.b >> 3));
     if (i >= NUM_LEDS) return;
     for (uint8_t j = 0; j < NUM_LEDS; j++) {
       if (i < 0 || i == j) hostLeds[j] = l;
@@ -153,16 +210,20 @@ static void onCommand(const char* s, uint16_t len) {
     settingsDefault();
     if (appPage() >= cfg.pages) appSetPage(cfg.pages - 1);
     storeChanged();
-    hostState();
+    hostState(LS_DEFAULTS);
 
   } else if (!strcmp(t, "fx")) {         // показать эффект нажатия, как будто нажали кнопку k (кнопка «Показать» в программе)
     appPressFx(doc["k"] | 1);
 
   } else if (!strcmp(t, "reboot")) {
     storeSaveNow();
-    rebootAt = millis() | 1;
+    rebootAt = stamp();
+
+  } else if (!strcmp(t, "log")) {        // журнал платы: {"from": номер записи} -> кусок журнала
+    sendLog(doc["from"].as<uint32_t>());
 
   } else {
+    logEv(LG_ERR, 2);
     sendError("cmd", t);
   }
 }
@@ -180,7 +241,7 @@ void hostBegin() {
   Serial.setTxBufferSize(1024);
   Serial.begin(115200);                  // у USB-порта скорость ни на что не влияет
   Serial.setTxTimeoutMs(0);              // порт никто не читает - не ждать, а выбросить: иначе кнопки и лента подвиснут
-  hostState();
+  hostState(LS_BOOT);
 }
 
 void hostTick() {
@@ -188,7 +249,10 @@ void hostTick() {
   while (Serial.available()) {
     char c = Serial.read();
     if (c == '\n' || c == '\r') {
-      if (lineLong) sendError("long");
+      if (lineLong) {
+        logEv(LG_ERR, 3);
+        sendError("long");
+      }
       else if (lineLen) onCommand(line, lineLen);
       lineLen = 0;
       lineLong = false;
@@ -203,7 +267,10 @@ void hostTick() {
   // Программа пропала (выдернули USB, закрыли) посреди удержания - отпустить клавиши, иначе так и останутся зажатыми
   static bool was = false;
   bool now = hostConnected();
-  if (was && !now) kbReleaseAll();
+  if (was && !now) {
+    logEv(LG_HOST_OFF, 0, logMs(millis() - lastRxMs));
+    kbReleaseAll();
+  }
   was = now;
   if (kbChanged()) hostBt();
 }

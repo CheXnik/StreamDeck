@@ -84,6 +84,10 @@ struct Inner {
     log: VecDeque<LogLine>,
 }
 
+fn epoch_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
 #[derive(Clone)]
 pub struct Hub {
     inner: Arc<Mutex<Inner>>,
@@ -126,9 +130,9 @@ impl Hub {
     }
 
     pub fn log(&self, level: Level, text: impl Into<String>) {
-        let at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-        let line = LogLine { at, level, text: text.into() };
+        let line = LogLine { at: epoch_ms(), level, text: text.into() };
         eprintln!("[{:?}] {}", line.level, line.text); // видно и в терминале при запуске из него
+        crate::diag::log(level.into(), "ui", line.text.clone()); // и в техническом журнале - рядом с подробностями
         {
             let mut g = self.lock();
             if g.log.len() >= LOG_LINES {
@@ -142,6 +146,7 @@ impl Hub {
     pub fn log_lines(&self) -> Vec<LogLine> {
         self.lock().log.iter().cloned().collect()
     }
+
 
     pub fn key(&self, k: u8, e: KeyEvent, p: u8) {
         (self.ui)(UiEvent::Key(KeyNote { k, e, p }));
