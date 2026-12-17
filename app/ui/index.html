@@ -1606,7 +1606,7 @@ function secSleep() {
 function secKeys() {
   const d = C.device;
   return ['Как плата понимает нажатия. Действует на всех страницах.',
-    slider({ label: 'Удержание начинается через', min: 200, max: 2000, step: 50, value: d.holdMs, fmt: v => v + ' мс', onInput: v => devSet({ holdMs: v }) }),
+    slider({ label: 'Удержание начинается через', min: 100, max: 2000, step: 50, value: d.holdMs, fmt: v => v + ' мс', onInput: v => devSet({ holdMs: v }) }),
     h('hr'),
     field('Кнопка меню', pad(d.menuKey, k => setMenuKey(d.menuKey === k ? 0 : k)),
       d.menuKey ? 'Кнопка ' + d.menuKey + ' листает страницы прямо на плате: нажать — следующая, удержать — первая. Щёлкни её ещё раз, чтобы освободить.'
