@@ -6,9 +6,9 @@ import type { Binding } from '../gen/Binding';
 import type { Trig } from '../lib/actions';
 import { store } from '../lib/platform';
 
-export type Tab = 'keys' | 'dev' | 'log';
+export type Tab = 'keys' | 'dev' | 'log' | 'plug';
 const savedTab = store.get('tab');
-export const tab = signal<Tab>(savedTab === 'dev' || savedTab === 'log' ? savedTab : 'keys');
+export const tab = signal<Tab>(savedTab === 'dev' || savedTab === 'log' || savedTab === 'plug' ? savedTab : 'keys');
 /** Раздел «Платы» */
 export const section = signal(store.get('section') || 'link');
 
@@ -36,6 +36,10 @@ export const viewMode = signal<'3d' | 'top'>(store.get('view') === 'top' ? 'top'
 export const lookOpen = signal(false);
 /** Что красим: корпус, все кнопки или кнопку с номером (с 0) */
 export const lookAt = signal<'case' | 'keys' | number>('case');
+
+// ---------- «Плагины» ----------
+/** Открытый плагин (id); '' - первый в списке */
+export const plugSel = signal(store.get('plugin') || '');
 
 // ---------- «Плата» и «Журнал» ----------
 /** Поиск разделов «Платы» */

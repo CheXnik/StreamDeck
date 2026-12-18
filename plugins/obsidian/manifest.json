@@ -1,0 +1,75 @@
+{
+  "$schema": "../../sdk/manifest.schema.json",
+  "id": "deckling.obsidian",
+  "name": "Obsidian",
+  "version": "1.0.0",
+  "api": 1,
+  "os": ["mac", "windows"],
+  "icon": "icon.svg",
+  "color": "#7c3aed",
+  "description": { "en": "Open, create, search and add to notes", "ru": "Открыть, создать, найти и дописать заметку" },
+  "author": "Deckling",
+  "app": { "name": "Obsidian", "bundleId": "md.obsidian", "scheme": "obsidian" },
+  "permissions": ["open:obsidian"],
+  "actions": [
+    {
+      "id": "open",
+      "name": { "en": "Open a note", "ru": "Открыть заметку" },
+      "description": { "en": "A note of a vault, by its path", "ru": "Заметку хранилища — по пути от его корня" },
+      "fields": [
+        { "key": "vault", "type": "text", "label": { "en": "Vault", "ru": "Хранилище" }, "required": true,
+          "placeholder": { "en": "Vault name", "ru": "Название, как в Obsidian" } },
+        { "key": "file", "type": "text", "label": { "en": "Note", "ru": "Заметка" }, "required": true, "placeholder": "Inbox/Ideas",
+          "hint": { "en": "Path from the vault root; .md can be left out", "ru": "Путь от корня хранилища, .md можно не писать" } }
+      ],
+      "run": [{ "type": "open", "target": "obsidian://open?vault={{vault}}&file={{file}}" }]
+    },
+    {
+      "id": "vault",
+      "name": { "en": "Open a vault", "ru": "Открыть хранилище" },
+      "fields": [
+        { "key": "vault", "type": "text", "label": { "en": "Vault", "ru": "Хранилище" }, "required": true,
+          "placeholder": { "en": "Vault name", "ru": "Название, как в Obsidian" } }
+      ],
+      "run": [{ "type": "open", "target": "obsidian://open?vault={{vault}}" }]
+    },
+    {
+      "id": "new",
+      "name": { "en": "New note", "ru": "Новая заметка" },
+      "description": { "en": "Creates a note and opens it", "ru": "Создаёт заметку и открывает её" },
+      "fields": [
+        { "key": "vault", "type": "text", "label": { "en": "Vault", "ru": "Хранилище" }, "required": true,
+          "placeholder": { "en": "Vault name", "ru": "Название, как в Obsidian" } },
+        { "key": "file", "type": "text", "label": { "en": "Name", "ru": "Название" }, "required": true, "placeholder": "Inbox/Idea",
+          "hint": { "en": "Path from the vault root. If such a note exists, Obsidian adds a number", "ru": "Путь от корня хранилища. Если такая заметка уже есть, Obsidian добавит к названию номер" } },
+        { "key": "content", "type": "text", "multiline": true, "label": { "en": "Text", "ru": "Текст" } }
+      ],
+      "run": [{ "type": "open", "target": "obsidian://new?vault={{vault}}&file={{file}}&content={{content}}" }]
+    },
+    {
+      "id": "append",
+      "name": { "en": "Add to a note", "ru": "Дописать в заметку" },
+      "description": { "en": "Adds text to the end without opening the note", "ru": "Добавляет текст в конец, не открывая заметку" },
+      "fields": [
+        { "key": "vault", "type": "text", "label": { "en": "Vault", "ru": "Хранилище" }, "required": true,
+          "placeholder": { "en": "Vault name", "ru": "Название, как в Obsidian" } },
+        { "key": "file", "type": "text", "label": { "en": "Note", "ru": "Заметка" }, "required": true, "placeholder": "Inbox",
+          "hint": { "en": "Created if it does not exist", "ru": "Если её нет, Obsidian создаст" } },
+        { "key": "content", "type": "text", "multiline": true, "label": { "en": "Text", "ru": "Текст" }, "required": true, "default": "- [ ] " }
+      ],
+      "run": [{ "type": "open", "target": "obsidian://new?vault={{vault}}&file={{file}}&content={{content}}&append=true&silent=true" }]
+    },
+    {
+      "id": "search",
+      "name": { "en": "Search", "ru": "Искать" },
+      "description": { "en": "Opens search in a vault", "ru": "Открывает поиск в хранилище" },
+      "fields": [
+        { "key": "vault", "type": "text", "label": { "en": "Vault", "ru": "Хранилище" }, "required": true,
+          "placeholder": { "en": "Vault name", "ru": "Название, как в Obsidian" } },
+        { "key": "query", "type": "text", "label": { "en": "What to find", "ru": "Что искать" },
+          "hint": { "en": "Empty: just opens search", "ru": "Пусто — просто откроет поиск" } }
+      ],
+      "run": [{ "type": "open", "target": "obsidian://search?vault={{vault}}&query={{query}}" }]
+    }
+  ]
+}

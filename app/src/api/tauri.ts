@@ -12,6 +12,8 @@ import type { InputSource } from '../gen/InputSource';
 import type { KeyNote } from '../gen/KeyNote';
 import type { LogLine } from '../gen/LogLine';
 import type { Monitor } from '../gen/Monitor';
+import type { PluginInfo } from '../gen/PluginInfo';
+import type { PluginPreview } from '../gen/PluginPreview';
 import type { PortInfo } from '../gen/PortInfo';
 import type { RaycastCatalog } from '../gen/RaycastCatalog';
 import type { Snapshot } from '../gen/Snapshot';
@@ -36,6 +38,7 @@ export interface Commands {
   set_autostart: [{ on: boolean }, void];
   pick_folder: [{ title?: string } | undefined, string | null];
   pick_sound: [undefined, string | null];
+  pick_file: [{ title: string; extensions: string[]; kind?: string }, string | null];
   play_sound: [{ path: string }, void];
   flash_firmware: [undefined, void];
   sleep_board: [undefined, void];
@@ -43,6 +46,10 @@ export interface Commands {
   read_board_log: [undefined, string];
   save_program_log: [{ text: string }, string];
   set_blur: [{ radius: number }, void];
+  list_plugins: [undefined, PluginInfo[]];
+  read_plugin: [{ path: string }, PluginPreview];     // что в файле .deckling и какие разрешения он просит
+  install_plugin: [{ path: string }, PluginInfo];
+  remove_plugin: [{ id: string }, void];
 }
 
 type Args<K extends keyof Commands> = undefined extends Commands[K][0] ? [args?: Commands[K][0]] : [args: Commands[K][0]];

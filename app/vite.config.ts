@@ -21,7 +21,8 @@ function inlineEarly(): Plugin {
 export default defineConfig(({ mode }) => ({
   plugins: [preact(), inlineEarly()],
   clearScreen: false,                 // ошибки Rust в терминале не стираются
-  server: { port: 1420, strictPort: true, watch: { ignored: ['**/src-tauri/**'] } },
+  // ../plugins - манифесты и значки официальных плагинов: их показывает демо (src/demo/plugins.ts)
+  server: { port: 1420, strictPort: true, watch: { ignored: ['**/src-tauri/**'] }, fs: { allow: ['.', '../plugins'] } },
   define: { __DEMO__: JSON.stringify(mode === 'demo') },
   build: {
     // окно - WKWebView на macOS 14+ и WebView2 на Windows

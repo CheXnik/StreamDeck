@@ -2,9 +2,10 @@
 // Значок, название и коротко что делает; щелчок раскрывает настройки, под ними - заменить и удалить словами.
 // Действий несколько - слева ручка: потянуть, чтобы переставить
 import type { Action } from '../gen/Action';
-import { actIcon, actName } from '../lib/actions';
+import { actIcon } from '../lib/actions';
+import { imgKey } from '../lib/plugins';
 import { save } from '../state/config';
-import { describeA } from '../state/catalogs';
+import { describeA, titleA, troubleA, unfilledA } from '../state/catalogs';
 import { openAct, pickOpen, swapAt } from '../state/ui';
 import { Icon, IconButton } from '../ui/Icon';
 import { toast } from '../ui/toast';
@@ -20,7 +21,8 @@ export function ActionRow({ list, i, hold, open }: { list: Action[]; i: number; 
       <div class="ah">
         {list.length > 1 && <span class="grip" title="Потяни, чтобы переставить"><Icon name="grip" /></span>}
         <button type="button" class="at" aria-expanded={open} title={open ? 'Свернуть' : 'Настроить'} onClick={flip}>
-          <Badge type={a.type} icon={actIcon(a)} /><span><b>{actName(a.type)}</b><small>{describeA(a)}</small></span>
+          <Badge type={a.type} icon={actIcon(a)} img={a.type === 'plugin' ? imgKey(a.plugin, a.action) : undefined} />
+          <span><b>{titleA(a)}</b><small class={troubleA(a) ? 'bad' : unfilledA(a) ? 'warn' : undefined}>{describeA(a)}</small></span>
         </button>
         <IconButton icon="down" title={open ? 'Свернуть' : 'Настроить'} onClick={flip} class="ib chev" />
       </div>

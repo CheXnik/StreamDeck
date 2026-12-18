@@ -12,6 +12,7 @@ import './keys/pages.css';
 import './keys/editor.css';
 import './board/board.css';
 import './log/log.css';
+import './plugins/plugins.css';
 import './deck/Stage.css';
 import './app/Problems.css';
 import './deck/Tools.css';

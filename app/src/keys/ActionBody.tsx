@@ -10,6 +10,7 @@ import { Hint, More, Select, Slider, Tiles } from '../ui/controls';
 import { ClaudeBody } from './bodies/ClaudeBody';
 import { HotkeyBody } from './bodies/HotkeyBody';
 import { LedBody } from './bodies/LedBody';
+import { PluginBody } from './bodies/PluginBody';
 import { RaycastBody } from './bodies/RaycastBody';
 import { ScreenshotBody } from './bodies/ScreenshotBody';
 import { CodeInput } from './CodeInput';
@@ -55,6 +56,7 @@ export function ActionBody({ a, changed, hold }: { a: Action; changed: () => voi
     case 'screenshot': return <ScreenshotBody a={a} changed={changed} />;
     case 'claude': return <ClaudeBody a={a} changed={changed} hold={hold} />;
     case 'raycast': return <RaycastBody a={a} changed={changed} />;
+    case 'plugin': return <PluginBody a={a} changed={changed} />;
   }
   return null;
 }

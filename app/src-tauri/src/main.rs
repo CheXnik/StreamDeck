@@ -15,6 +15,7 @@ mod diag;
 mod flash;
 mod hotkey;
 mod lang;
+mod plugins;
 mod protocol;
 mod raycast;
 mod session;
@@ -69,6 +70,7 @@ struct Snapshot {
     firmware: Option<flash::Bundled>, // прошивка платы, вложенная в программу (None - сборка без неё)
     glass: &'static str,              // "native" - окно прозрачное, шапка и панели стеклом; "" - сплошные
     titlebar: &'static str,           // "overlay" - кнопки окна macOS лежат поверх страницы; "" - обычная шапка системы
+    plugins: Vec<plugins::PluginInfo>, // установленные плагины (plugins.rs)
 }
 
 fn main_window(app: &AppHandle) -> Option<&tauri::utils::config::WindowConfig> {
@@ -171,6 +173,7 @@ fn get_state(handle: AppHandle, app: State<'_, App>) -> Snapshot {
         firmware: flash::bundled(),
         glass: glass(&handle),
         titlebar: titlebar(&handle),
+        plugins: plugins::list(),
     }
 }
 
@@ -191,6 +194,59 @@ async fn pick_folder(app: AppHandle, title: Option<String>) -> Option<String> {
 #[tauri::command]
 async fn pick_sound(app: AppHandle) -> Option<String> {
     app.dialog().file().set_title("Звук скриншота").add_filter("Звук", &["wav", "mp3"]).blocking_pick_file().map(|p| p.to_string())
+}
+
+// Выбрать файл системным окном: плагин .deckling, файл для поля плагина. extensions - без точки ("deckling"), пусто - любой
+#[tauri::command]
+async fn pick_file(app: AppHandle, title: String, extensions: Vec<String>, kind: Option<String>) -> Option<String> {
+    let mut d = app.dialog().file().set_title(title);
+    if !extensions.is_empty() {
+        let ext: Vec<&str> = extensions.iter().map(String::as_str).collect();
+        d = d.add_filter(kind.unwrap_or_else(|| ext.join(", ")), &ext);
+    }
+    d.blocking_pick_file().map(|p| p.to_string())
+}
+
+// ================================================ // ПЛАГИНЫ (plugins.rs)
+// Установленные: список для окна (и в get_state), поставить из файла (сначала read_plugin - что в нём и какие
+// разрешения он просит, окно показывает это человеку; потом install_plugin), удалить. Включён ли плагин - в настройках
+// (config.plugins), их правит окно. Файлы и распаковка - async: не на главном потоке
+#[tauri::command]
+fn list_plugins() -> Vec<plugins::PluginInfo> {
+    plugins::list()
+}
+
+#[tauri::command]
+async fn read_plugin(path: String) -> Result<plugins::PluginPreview, String> {
+    plugins::preview(std::path::Path::new(&path)).inspect_err(|e| diag::warn("plugin", format!("{path} refused: {e}")))
+}
+
+#[tauri::command]
+async fn install_plugin(app: State<'_, App>, path: String) -> Result<plugins::PluginInfo, String> {
+    match plugins::install(std::path::Path::new(&path)) {
+        Ok((p, old)) => {
+            diag::info("plugin", format!("{} {} installed from {path}", p.id, p.version));
+            let what = match old {
+                Some(v) => format!("обновлён с {v} до {}", p.version),
+                None => format!("{} установлен", p.version),
+            };
+            app.hub.log(Level::Info, format!("Плагин {} {what}", p.name));
+            Ok(p)
+        }
+        Err(e) => {
+            diag::warn("plugin", format!("{path} not installed: {e}"));
+            app.hub.log(Level::Error, format!("Плагин не установлен: {e}"));
+            Err(e)
+        }
+    }
+}
+
+#[tauri::command]
+async fn remove_plugin(app: State<'_, App>, id: String) -> Result<(), String> {
+    let name = plugins::remove(&id).inspect_err(|e| app.hub.log(Level::Error, e.clone()))?;
+    diag::info("plugin", format!("{id} removed"));
+    app.hub.log(Level::Info, format!("Плагин {name} удалён. Кнопки с его действиями остались: они заработают, если поставить его снова"));
+    Ok(())
 }
 
 // Кнопка «▶» у звука скриншота
@@ -489,6 +545,10 @@ fn main() {
             let config_path = app.path().app_config_dir()?.join("config.json");
             diag::info("app", format!("StreamDeck {} started (pid {}), config {}", env!("CARGO_PKG_VERSION"), std::process::id(), config_path.display()));
             let (config, note) = config::load(&config_path);
+            // плагины - до потока действий: он берёт их шаблоны (папка plugins рядом с config.json)
+            for n in plugins::init(config_path.with_file_name("plugins")) {
+                if n.contains(" is broken") { diag::warn("plugin", n) } else { diag::info("plugin", n) }
+            }
 
             let handle = app.handle().clone();
             let ui: Ui = Arc::new(move |ev| {
@@ -566,7 +626,12 @@ fn main() {
             list_raycast,
             pick_folder,
             pick_sound,
-            play_sound
+            pick_file,
+            play_sound,
+            list_plugins,
+            read_plugin,
+            install_plugin,
+            remove_plugin
         ])
         .build(tauri::generate_context!())
         .expect("не удалось запустить программу")

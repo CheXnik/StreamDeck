@@ -42,11 +42,11 @@
   .stage{height:330px;flex:none}.mid{position:absolute;left:0;right:0;top:var(--bar);height:330px}
   .dock,.left>section:first-child{height:auto;overflow:visible;display:contents}.dock>section{height:auto}
   .scroll{overflow:visible;flex:none}
-  #devNav .nav{display:flex;overflow-x:auto;gap:4px;padding:10px 12px}.nav h3,.nav button .val{display:none}.nav button{width:auto;flex:none;display:flex}
-  #pagesBox{order:1}#editor{order:2}#pageCard{order:3}#devNav{order:1}#dev,#log{order:2}
-  #pagesBox,#editor,#pageCard,#devNav,#dev,#log{background:var(--dock)}
+  #devNav .nav,#plugNav .nav{display:flex;overflow-x:auto;gap:4px;padding:10px 12px}.nav h3,.nav button .val{display:none}.nav button{width:auto;flex:none;display:flex}
+  #pagesBox{order:1}#editor{order:2}#pageCard{order:3}#devNav,#plugNav{order:1}#dev,#log,#plugin{order:2}
+  #pagesBox,#editor,#pageCard,#devNav,#dev,#log,#plugNav,#plugin{background:var(--dock)}
   #left>section:first-child>.scroll{display:contents}
-  #editor[hidden],#devNav[hidden],#dev[hidden],#log[hidden],.dock>section[hidden]{display:none!important}
+  #editor[hidden],#devNav[hidden],#dev[hidden],#log[hidden],#plugNav[hidden],#plugin[hidden],.dock>section[hidden]{display:none!important}
   .wtabs{grid-template-columns:repeat(2,1fr)}
   .ltabs{gap:18px}.ltabs button{font-size:16px}#logTools .ib{width:36px}
   .ib{width:40px;height:40px}.ah{grid-template-columns:26px minmax(0,1fr) auto}

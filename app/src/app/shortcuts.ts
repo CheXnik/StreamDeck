@@ -1,11 +1,12 @@
 // ================================================ // СОЧЕТАНИЯ И ПОВЕДЕНИЕ ОКНА
-// ⌘1-3 - вкладки, ⌘Z / ⇧⌘Z - отменить и вернуть правку, ⌘C / ⌘V - кнопка, Esc - закрыть, что открыто.
+// ⌘1-4 - вкладки, ⌘Z / ⇧⌘Z - отменить и вернуть правку, ⌘C / ⌘V - кнопка, Esc - закрыть, что открыто.
 // Окно программы, а не страница: своё меню по правой кнопке, двойной щелчок не выделяет текст
 import { toggleLook } from '../deck/Tools';
 import { invoke } from '../api/tauri';
 import { config } from '../state/app';
 import { redo, undo } from '../state/config';
 import { keyCopy, keyPaste } from '../state/keyops';
+import { installing } from '../state/plugins';
 import { pickKey, showTab, typing } from '../state/nav';
 import { recording, stopRecording } from '../state/recorder';
 import { key, lookOpen, pickOpen, tab } from '../state/ui';
@@ -14,7 +15,7 @@ export function windowBehaviour(): void {
   addEventListener('keydown', e => {
     if (recording() || !config.peek()) return;
     const mod = (e.metaKey || e.ctrlKey) && !e.altKey;
-    if (mod && !e.shiftKey && /^Digit[123]$/.test(e.code)) { e.preventDefault(); showTab((['keys', 'dev', 'log'] as const)[+e.code.slice(5) - 1]!); return; }
+    if (mod && !e.shiftKey && /^Digit[1234]$/.test(e.code)) { e.preventDefault(); showTab((['keys', 'dev', 'log', 'plug'] as const)[+e.code.slice(5) - 1]!); return; }
     if (mod && e.code === 'KeyZ' && !typing()) { e.preventDefault(); (e.shiftKey ? redo : undo)(); }
     else if (mod && !e.shiftKey && (e.code === 'KeyC' || e.code === 'KeyV') && tab.peek() === 'keys' && key.peek() && !lookOpen.peek() && !typing()) {
       e.preventDefault();
@@ -22,6 +23,7 @@ export function windowBehaviour(): void {
     }
     else if (e.key === 'Escape') {
       if (lookOpen.peek()) toggleLook(false);
+      else if (installing.peek()) installing.value = null;
       else if (pickOpen.peek()) pickOpen.value = false;
       else if (tab.peek() === 'keys' && key.peek() && !typing()) pickKey(key.peek());
     }

@@ -1,0 +1,67 @@
+/* ================= «Плагины»: список, карточка, окно установки; плагин в редакторе кнопки =================
+   Значок плагина - его собственная картинка (обычно скруглённый квадрат), поэтому без плитки .bdg вокруг */
+
+/* слева: «Установить из файла…» над списком, список - как разделы «Платы» (.nav) */
+.plgadd{flex:none;padding:12px 10px 4px}
+.plgadd .btn{min-height:28px}
+img.plgico{display:block;width:22px;height:22px;border-radius:5.5px;object-fit:contain}
+.nav button .val.bad{color:var(--bad)}
+
+/* справа: заголовок со значком */
+.plghead{flex-direction:row!important;align-items:center;gap:14px!important}
+.plghead>div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.plgbig{flex:none;width:52px;height:52px;border-radius:12px;object-fit:contain;filter:drop-shadow(0 2px 6px rgba(0,0,0,.35))}
+span.plgbig svg.i{width:28px;height:28px}
+.plgact{display:flex;flex-direction:column;gap:2px}
+.plgact b{font-weight:550}
+.plgact small{color:var(--muted);font-size:12px;line-height:1.35}
+.plgact.off b{color:var(--muted)}
+.perm{display:flex;flex-direction:column;gap:3px}
+small.warn,.perms small{display:flex;align-items:center;gap:5px;color:var(--warn);font-size:12px;line-height:1.35}
+small.warn svg.i,.perms small svg.i{width:13px;height:13px;flex:none}
+button.plguse{display:flex;align-items:center;justify-content:space-between;width:100%;text-align:left}
+button.plguse svg.i{width:14px;height:14px;color:var(--faint)}
+button.plguse:hover{background:var(--hover)}
+.box>button.plguse:first-child{border-radius:10px 10px 0 0}.box>button.plguse:last-child{border-radius:0 0 10px 10px}.box>button.plguse:only-child{border-radius:10px}
+.note.bad{background:rgba(255,130,114,.12);color:#ffc2b8}
+.plgask{display:flex;flex-direction:column;gap:10px;width:100%;line-height:1.45}
+.plgaskb{display:flex;gap:8px;justify-content:flex-end}
+.btn.danger{background:rgba(255,90,70,.85);color:#fff}.btn.danger:hover:not(:disabled){background:#ff5a46}
+.plgintro .btn{margin-top:2px}
+
+/* выбор действия: кнопка на вкладку «Плагины» под группами */
+.pkmore{display:block;width:calc(100% - 12px);margin:6px 6px 2px;padding:7px 8px;border-radius:7px;color:var(--muted);font-size:12.5px;text-align:left}
+.pkmore:hover{background:rgba(255,255,255,.09);color:var(--text)}
+/* значок плагина на плитке: его картинка во всю плитку */
+.bdg.plg{background:none;box-shadow:none;overflow:hidden}
+.bdg.plg img.appimg{width:100%;height:100%;border-radius:inherit}
+.acts .at>span.bdg.plg{background:none;box-shadow:0 1px 2px rgba(0,0,0,.35)}
+.act small.bad{color:var(--bad)}
+
+/* форма плагина: обязательное поле и незаполненное */
+.lab .req{margin-left:7px;color:var(--faint);font-size:11px;font-weight:500}
+.f.miss .lab .req{color:var(--warn)}
+.act small.warn{color:var(--warn)}
+.unit{flex:none;color:var(--muted)}
+input[type=number]{width:100%;min-height:26px;padding:3px 8px;border-radius:6px;border:1px solid transparent;background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.17),inset 0 1px 1.5px rgba(0,0,0,.22)}
+input[type=number]:focus{outline:none;box-shadow:inset 0 0 0 .5px rgba(255,255,255,.2),var(--ring)}
+
+/* окно установки: лист посередине окна поверх всего, сцена за ним притушена */
+.sheetbg{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(0,0,0,.38);animation:sheetbg .15s ease-out}
+@keyframes sheetbg{from{opacity:0}}
+.sheet{display:flex;flex-direction:column;gap:16px;width:min(440px,100%);max-height:100%;overflow:auto;padding:22px 22px 18px;border-radius:14px;line-height:1.45;
+  background:rgba(30,30,33,.86);-webkit-backdrop-filter:blur(30px) saturate(190%);backdrop-filter:blur(30px) saturate(190%);
+  box-shadow:inset 0 0 0 .5px rgba(255,255,255,.17),0 0 0 .5px rgba(0,0,0,.6),0 24px 60px rgba(0,0,0,.55);animation:sheetin .16s ease-out}
+@keyframes sheetin{from{opacity:0;transform:translateY(8px) scale(.98)}}
+.sheet>header{display:flex;align-items:center;gap:14px}
+.sheet>header>div{display:flex;flex-direction:column;gap:3px;min-width:0}
+.sheet h2{margin:0;font-size:16px;font-weight:650}
+.sheet h3{margin:0 0 7px;color:var(--faint);font-size:11px;font-weight:600}
+.sheet p{margin:0}
+.perms{display:flex;flex-direction:column;margin:0;padding:0;list-style:none;border-radius:10px;background:var(--grp);box-shadow:inset 0 0 0 .5px var(--grpe)}
+.perms li{position:relative;display:flex;flex-direction:column;gap:3px;padding:9px 12px}
+.perms li+li::before{content:"";position:absolute;top:0;left:12px;right:12px;height:1px;background:var(--sep)}
+.perms em{margin-left:8px;padding:1px 6px;border-radius:4px;background:var(--soft);color:#ffa47a;font-size:11px;font-style:normal;font-weight:600}
+.sheetbtns{display:flex;justify-content:flex-end;gap:8px;padding-top:4px}
+.sheetbtns .btn{min-width:96px;min-height:28px}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.sheet{background:rgba(44,44,48,.98)}}

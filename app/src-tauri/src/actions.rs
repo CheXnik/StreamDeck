@@ -29,6 +29,7 @@ use crate::config::{color, Action, KeyMode, LedMode, Media, ShotTo};
 use crate::deck::DeckMsg;
 use crate::hotkey::{self, Combo, KeyName, Mod};
 use crate::lang;
+use crate::plugins::{self, Step};
 use crate::raycast;
 use crate::session::Look;
 use crate::state::{Hub, Level};
@@ -252,6 +253,21 @@ impl Runner {
                 if let (Some(k), Some(combo)) = (hold, combo) {
                     self.dictation.retain(|d| d.key != k);
                     self.dictation.push(Dictation { key: k, combo, wait: claude::Waiter::new(&dir, since, Instant::now()) });
+                }
+                Ok(())
+            }
+            // плагин: его шаблон для этой ОС - здесь же, шаг за шагом, как часть списка кнопки (в удержании - с удержанием).
+            // Значения подставлены и разрешения проверены в plugins::plan; ошибка шага останавливает весь список
+            Action::Plugin { plugin, action, settings, .. } => {
+                let steps = plugins::plan(&self.hub.config(), plugin, action, settings)?;
+                let many = steps.len() > 1;
+                for step in &steps {
+                    diag::debug("action", format!("plugin {plugin}/{action}: {step:?}"));
+                    let done = match step {
+                        Step::Builtin(a) => self.run(a, hold),
+                        Step::AppleScript { app, script, launch, program } => plugins::run_applescript(app, script, *launch, program).map(drop),
+                    };
+                    done.map_err(|e| if many { format!("{}: {e}", step.describe()) } else { e })?;
                 }
                 Ok(())
             }
@@ -891,7 +907,7 @@ fn open(target: &str, _hub: &Hub, _what: String) -> Result<(), String> {
 }
 
 /// "~/Documents" -> папка пользователя/Documents. На Windows переменной HOME обычно нет, там USERPROFILE
-fn expand_home(s: &str) -> String {
+pub(crate) fn expand_home(s: &str) -> String {
     let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     home_path(s, std::env::var(var).ok().as_deref())
 }

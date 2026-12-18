@@ -1,6 +1,6 @@
 import { describe as group, expect, it } from 'vitest';
 import type { Binding } from '../gen/Binding';
-import { ACTIONS, describe, emptyBinding, faceOf, isEmpty, needsDelay, newAction, summary, type DescribeCtx } from './actions';
+import { ACTIONS, actTitle, describe, emptyBinding, faceOf, isEmpty, needsDelay, newAction, summary, type DescribeCtx } from './actions';
 
 const ctx: DescribeCtx = { langName: id => id === 'com.apple.keylayout.Russian' ? 'Русская' : id, pageName: n => n === 1 ? 'Медиа' : n === 2 ? '' : undefined, monLabel: () => 'монитор 1' };
 
@@ -31,5 +31,35 @@ group('actions', () => {
     expect(needsDelay([{ type: 'text', text: 'a' }])).toBe(true);
     expect(needsDelay([{ type: 'raycast', link: 'raycast://extensions/raycast/window-management/left-half', title: '' }])).toBe(true);
     expect(needsDelay([{ type: 'media', key: 'mute' }])).toBe(false);
+  });
+});
+
+group('действие плагина', () => {
+  const spotify = {
+    id: 'deckling.spotify', name: 'Spotify', version: '1.0.0', description: null, author: null, homepage: null, color: null, icon: '', os: ['mac' as const], app: null,
+    permissions: [], problem: null,
+    actions: [{ id: 'play', name: 'Включить плейлист', description: null, icon: null, here: true, keyboard: false, fields: [{ key: 'uri', type: 'text', label: 'Ссылка',
+      hint: null, required: true, default: null, placeholder: null, multiline: false, min: null, max: null, step: null, unit: null, options: [], custom: false, extensions: [] }] },
+    { id: 'keys', name: 'Сочетание', description: null, icon: null, here: true, keyboard: true, fields: [] }],
+  };
+  const pctx: DescribeCtx = { ...ctx, plugin: id => (id === spotify.id ? spotify : undefined), pluginOn: () => true };
+  const a = (action: string, settings = {}) => ({ type: 'plugin' as const, plugin: 'deckling.spotify', action, uid: 'u1', settings });
+  it('название и описание - из плагина; нет его - так и сказано', () => {
+    expect(actTitle(a('play'), pctx)).toBe('Включить плейлист');
+    expect(describe(a('play', { uri: 'spotify:playlist:1' }), pctx)).toBe('Spotify · spotify:playlist:1');
+    expect(describe(a('play'), { ...ctx })).toBe('Плагин deckling.spotify не установлен');
+    expect(actTitle(a('play'), ctx)).toBe('Действие плагина');
+    expect(describe(a('play'), { ...pctx, pluginOn: () => false })).toBe('Плагин Spotify выключен');
+    expect(describe(a('play'), pctx)).toBe('заполни: Ссылка');
+  });
+  it('на кнопке - значок плагина, в сводке - название действия', () => {
+    const b = emptyBinding();
+    b.tap.push(a('play'));
+    expect(faceOf(b)).toEqual({ icon: 'puzzle', app: 'plugin:deckling.spotify/play' });
+    expect(summary(b, pctx)).toBe('Включить плейлист');
+  });
+  it('«Проверить» ждёт, если действие плагина жмёт клавиши', () => {
+    expect(needsDelay([a('play')], x => x.action === 'keys')).toBe(false);
+    expect(needsDelay([a('keys')], x => x.action === 'keys')).toBe(true);
   });
 });

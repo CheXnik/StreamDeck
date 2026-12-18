@@ -11,7 +11,9 @@ import type { Config } from '../gen/Config';
 import type { LedLook } from '../gen/LedLook';
 import type { LogLine } from '../gen/LogLine';
 import type { Status } from '../gen/Status';
+import type { PluginInfo } from '../gen/PluginInfo';
 import { DEMO_CONFIG } from './config';
+import { DEMO_FILE, DEMO_MEETINGS, DEMO_PLUGINS } from './plugins';
 
 declare global {
   interface Window {
@@ -36,6 +38,8 @@ const dim = (c: number) => [16, 8, 0].reduce((s, sh) => { const v = c >> sh & 25
 
 export function installDemo(): void {
   let config = clone(window.__CFG || DEMO_CONFIG);
+  config.plugins ||= {};   // настройки стенда - из старой версии, без раздела плагинов
+  let plugins: PluginInfo[] = clone(DEMO_PLUGINS);
   const status: Status = {
     connected: true, port: PORT, device: { name: 'StreamDeck', id: 'C3-5A1F', proto: 6, max: 8, fw: FWID },
     page: 0, problem: null, fill: 'off', leds: [], dots: [], keyboard: true, bt: true, flash: null, asleep: false,
@@ -140,7 +144,7 @@ export function installDemo(): void {
         configPath: '~/Library/Application Support/local.streamdeck.host/config.json',
         shotFolder: '~/Pictures/Screenshots', logDir: '~/Library/Logs/local.streamdeck.host', version: '0.9.3',
         firmware: { fw: FWID, built: Date.now() - 2 * 3600e3, size: 1218560 },
-        glass: window.__DEMO_OPTS?.glass ?? 'demo', titlebar: '',
+        glass: window.__DEMO_OPTS?.glass ?? 'demo', titlebar: '', plugins: clone(plugins),
       };
     },
     save_config: a => { config = clone(a.config); push(); },
@@ -157,6 +161,24 @@ export function installDemo(): void {
     set_autostart: () => undefined,
     read_board_log: async () => { await wait(100); return BLOG.join('\n'); },
     set_blur: () => undefined,
+    pick_file: a => (a.extensions.includes('deckling') ? DEMO_FILE : '~/Documents/note.md'),
+    list_plugins: () => clone(plugins),
+    read_plugin: () => {
+      const have = plugins.find(p => p.id === DEMO_MEETINGS.plugin.id);
+      if (have) throw new Error('Плагин ' + have.name + ' ' + have.version + ' уже установлен');
+      return clone(DEMO_MEETINGS);
+    },
+    install_plugin: async () => {
+      await wait(300);
+      plugins = [...plugins.filter(p => p.id !== DEMO_MEETINGS.plugin.id), clone(DEMO_MEETINGS.plugin)].sort((a, b) => a.id.localeCompare(b.id));
+      say('Плагин ' + DEMO_MEETINGS.plugin.name + ' ' + DEMO_MEETINGS.plugin.version + ' установлен');
+      return clone(DEMO_MEETINGS.plugin);
+    },
+    remove_plugin: a => {
+      const p = plugins.find(x => x.id === a.id);
+      plugins = plugins.filter(x => x.id !== a.id);
+      say('Плагин ' + (p?.name || a.id) + ' удалён. Кнопки с его действиями остались: они заработают, если поставить его снова');
+    },
   };
   mockIPC((cmd, args) => {
     const f = (cmds as Record<string, (a: unknown) => unknown>)[cmd];

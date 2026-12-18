@@ -366,5 +366,6 @@ export const DEMO_CONFIG: Config = {
       "#2a50b4"
     ],
     "sameKeys": false
-  }
+  },
+  "plugins": {}
 };

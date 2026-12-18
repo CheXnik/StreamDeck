@@ -1,0 +1,82 @@
+{
+  "$schema": "../../sdk/manifest.schema.json",
+  "id": "deckling.spotify",
+  "name": "Spotify",
+  "version": "1.0.0",
+  "api": 1,
+  "os": ["mac", "windows"],
+  "icon": "icon.svg",
+  "color": "#1db954",
+  "description": { "en": "Playback without a sign-in: on macOS through Spotify itself, on Windows with the media keys", "ru": "Музыка без входа в аккаунт: на macOS — через сам Spotify, на Windows — медиаклавишами" },
+  "author": "Deckling",
+  "app": { "name": "Spotify", "bundleId": "com.spotify.client", "scheme": "spotify" },
+  "permissions": ["applescript:com.spotify.client"],
+  "actions": [
+    {
+      "id": "playPause",
+      "name": { "en": "Play / pause", "ru": "Пауза / играть" },
+      "description": { "en": "Starts Spotify if it is not running", "ru": "Запустит Spotify, если он не запущен" },
+      "run": {
+        "mac": [{ "type": "applescript", "app": "com.spotify.client", "script": "playpause", "launch": true }],
+        "windows": [{ "type": "media", "key": "playPause" }]
+      }
+    },
+    {
+      "id": "next",
+      "name": { "en": "Next track", "ru": "Следующий трек" },
+      "run": {
+        "mac": [{ "type": "applescript", "app": "com.spotify.client", "script": "next track" }],
+        "windows": [{ "type": "media", "key": "next" }]
+      }
+    },
+    {
+      "id": "prev",
+      "name": { "en": "Previous track", "ru": "Предыдущий трек" },
+      "run": {
+        "mac": [{ "type": "applescript", "app": "com.spotify.client", "script": "previous track" }],
+        "windows": [{ "type": "media", "key": "prev" }]
+      }
+    },
+    {
+      "id": "louder",
+      "name": { "en": "Louder", "ru": "Громче" },
+      "description": { "en": "Spotify's own volume, +10 %. On Windows: the system volume", "ru": "Громкость самого Spotify, +10 %. На Windows — громкость системы" },
+      "run": {
+        "mac": [{ "type": "applescript", "app": "com.spotify.client", "script": "set sound volume to (sound volume + 10)" }],
+        "windows": [{ "type": "media", "key": "volumeUp" }]
+      }
+    },
+    {
+      "id": "quieter",
+      "name": { "en": "Quieter", "ru": "Тише" },
+      "description": { "en": "Spotify's own volume, −10 %. On Windows: the system volume", "ru": "Громкость самого Spotify, −10 %. На Windows — громкость системы" },
+      "run": {
+        "mac": [{ "type": "applescript", "app": "com.spotify.client", "script": "set sound volume to (sound volume - 10)" }],
+        "windows": [{ "type": "media", "key": "volumeDown" }]
+      }
+    },
+    {
+      "id": "shuffle",
+      "name": { "en": "Shuffle on / off", "ru": "Перемешивание вкл/выкл" },
+      "os": ["mac"],
+      "run": [{ "type": "applescript", "app": "com.spotify.client", "script": "set shuffling to not shuffling" }]
+    },
+    {
+      "id": "repeat",
+      "name": { "en": "Repeat on / off", "ru": "Повтор вкл/выкл" },
+      "os": ["mac"],
+      "run": [{ "type": "applescript", "app": "com.spotify.client", "script": "set repeating to not repeating" }]
+    },
+    {
+      "id": "play",
+      "name": { "en": "Play a playlist, album or track", "ru": "Включить плейлист, альбом или трек" },
+      "description": { "en": "By its Spotify URI", "ru": "По его ссылке Spotify" },
+      "os": ["mac"],
+      "fields": [
+        { "key": "uri", "type": "text", "label": { "en": "Spotify URI", "ru": "Ссылка Spotify" }, "required": true, "placeholder": "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M",
+          "hint": { "en": "In Spotify: Share, hold ⌥, Copy Spotify URI", "ru": "В Spotify: «Поделиться», зажми ⌥ — «Копировать URI Spotify»" } }
+      ],
+      "run": [{ "type": "applescript", "app": "com.spotify.client", "script": "play track {{uri}}", "launch": true }]
+    }
+  ]
+}

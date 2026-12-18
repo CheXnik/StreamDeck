@@ -5,11 +5,13 @@ import type { Action } from '../gen/Action';
 import type { Binding } from '../gen/Binding';
 import { emptyBinding, isEmpty, needsDelay } from '../lib/actions';
 import { clone } from '../lib/format';
+import { renewUids } from '../lib/plugins';
 import { MOD } from '../lib/platform';
 import type { MenuItem } from '../ui/menu';
 import { toast } from '../ui/toast';
 import { C } from './app';
 import { save } from './config';
+import { pluginById } from './plugins';
 import { copied, key, openAct, pickOpen, sel, trig } from './ui';
 
 export const curKey = (): Binding => C().pages[sel.value]!.keys[key.value - 1]!;
@@ -29,7 +31,14 @@ function keyPut(val: Binding, text: string): void {
   toast(text, ['Отменить', () => { Object.assign(b, old); save(); }]);
 }
 
-export const keyPaste = (): void => { const c = copied.value; if (c && key.value && C().device.menuKey !== key.value) keyPut(c, 'Вставлено в кнопку ' + key.value); };
+// у вставленной копии - свои экземпляры действий плагинов (uid)
+export const keyPaste = (): void => {
+  const c = copied.value;
+  if (!c || !key.value || C().device.menuKey === key.value) return;
+  const b = clone(c);
+  renewUids(b);
+  keyPut(b, 'Вставлено в кнопку ' + key.value);
+};
 export const keyClear = (): void => { if (canCopy()) keyPut(emptyBinding(), 'Кнопка ' + key.value + ' очищена'); };
 
 export const keyMenu = (): MenuItem[] => [
@@ -43,7 +52,7 @@ export const keyMenu = (): MenuItem[] => [
  *  переключиться. hold - удержание: программа «подержит кнопку» полторы секунды (с голосом Claude - шесть) и отпустит */
 export function testActions(list: Action[], what: string, hold?: boolean): void {
   let actions = clone(list);
-  if (needsDelay(actions)) {
+  if (needsDelay(actions, a => !!pluginById(a.plugin)?.actions.find(x => x.id === a.action)?.keyboard)) {
     actions = [{ type: 'delay', ms: 2000 }, ...actions];
     toast('Выполню через 2 секунды — переключись в нужное окно');
   } else if (hold && actions.some(a => a.type === 'claude' && a.voice !== false)) {

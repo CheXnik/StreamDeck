@@ -8,10 +8,12 @@ import type { Binding } from '../gen/Binding';
 import type { InputSource } from '../gen/InputSource';
 import type { Monitor } from '../gen/Monitor';
 import type { RaycastCatalog } from '../gen/RaycastCatalog';
-import { describe, summary, type DescribeCtx } from '../lib/actions';
+import { actTitle, describe, pluginTrouble, summary, type DescribeCtx } from '../lib/actions';
 import { MAC } from '../lib/platform';
 import { rcItems, type RaycastItem } from '../lib/raycast';
 import { C } from './app';
+import { missing } from '../lib/plugins';
+import { pluginById, pluginOn } from './plugins';
 
 // ---------- языки ввода macOS (действие «Язык ввода») ----------
 const LANGS = signal<InputSource[]>([]);
@@ -55,6 +57,14 @@ export function rcCatalog(again?: boolean): RaycastState {
 export const raycastItems = (): RaycastItem[] => rcItems(rcCatalog(), MAC);
 
 // ---------- описать действие и кнопку ----------
-export const describeCtx: DescribeCtx = { langName, pageName: n => C().pages[n - 1]?.name, monLabel };
+export const describeCtx: DescribeCtx = { langName, pageName: n => C().pages[n - 1]?.name, monLabel, plugin: pluginById, pluginOn };
 export const describeA = (a: Action): string => describe(a, describeCtx);
+export const titleA = (a: Action): string => actTitle(a, describeCtx);
+/** С действием плагина что-то не так (не установлен, выключен…) - текст; иначе '' */
+export const troubleA = (a: Action): string => (a.type === 'plugin' ? pluginTrouble(a, describeCtx) : '');
+/** У действия плагина не заполнены обязательные поля: не выполнится, пока не заполнят */
+export const unfilledA = (a: Action): boolean => {
+  if (a.type !== 'plugin' || troubleA(a)) return false;
+  return missing(pluginById(a.plugin)?.actions.find(x => x.id === a.action)?.fields || [], a.settings).length > 0;
+};
 export const summaryB = (b: Binding): string => summary(b, describeCtx);

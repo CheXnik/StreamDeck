@@ -9,9 +9,9 @@ The exact types are in [src/api.ts](src/api.ts) (with the runtime globals in [sr
 [manifest.schema.json](manifest.schema.json) checks a manifest in the editor. If they disagree with this text,
 one of them is a bug.
 
-> **Status: draft of API 1.** Nothing here is implemented yet. The app learns templates in 0.14.0, code in 0.15.0,
-> and the SDK package `@deckling/sdk` ships in 0.16.0. Until then API 1 may still change; from then on it only grows
-> (see "Versions").
+> **Status: draft of API 1.** Since 0.14.0 the app installs plugins from a file and runs templates; it refuses a plugin
+> with code (`main`) or an `indicator` until 0.15.0 learns code. The SDK package `@deckling/sdk` ships in 0.16.0.
+> Until then API 1 may still change; from then on it only grows (see "Versions").
 
 "Stream Deck" is a trademark of Elgato. Deckling has nothing to do with Elgato's `.sdPlugin` format or their SDK.
 
@@ -80,7 +80,8 @@ The smallest plugin is a manifest and an icon:
 
 - A zip archive with the `.deckling` extension. `manifest.json` is at the root, not in a folder.
 - Paths inside use `/` between parts; no absolute paths, no `.` or `..` parts, no hidden files, no links.
-- At most 20 MB unpacked and 1000 files; `manifest.json` at most 256 KB.
+- At most 20 MB unpacked and 1000 files; `manifest.json` at most 256 KB; each icon at most 256 KB.
+- `__MACOSX/` and `.DS_Store`, which Finder's "Compress" adds, are skipped; any other hidden file fails the install.
 - No source code inside: `plugin.js` is the built bundle (see "Code: building").
 - The app unpacks a plugin into its own folder (see "Inside the app") and never writes there: a plugin's own data
   lives elsewhere (`sd.paths.data`) and survives updates.
@@ -97,7 +98,7 @@ The smallest plugin is a manifest and an icon:
 | `version` | ✔ | semantic version, `1.2.3` or `1.2.3-beta.1`; an update must be greater |
 | `api` | ✔ | API version the plugin is written for: `1` |
 | `os` | ✔ | where it works: `["mac", "windows"]`, `["mac"]`… The app refuses to install it elsewhere |
-| `icon` | ✔ | path in the package: SVG, or square PNG of at least 128 px |
+| `icon` | ✔ | path in the package: SVG, or square PNG of at least 128 px; at most 256 KB |
 | `description` | | text: what the plugin is for |
 | `author` | | name |
 | `homepage` | | https URL |
@@ -476,11 +477,12 @@ asks again; one that asks for fewer updates quietly. Templates use the same perm
 
 - A plugin's `version` decides updates: only a greater version replaces an installed one.
 - A plugin that is turned off or removed takes nothing with it: keys keep its actions and their settings, the window
-  shows "Plugin Spotify is not installed" on them, and running one fails with that message.
+  shows "Plugin Spotify is not installed" (or "is turned off") on them, and running one fails with that message.
 
 ## Distribution
 
-- **From a file** (from 0.14.0): "Install from file…" in the Plugins tab.
+- **From a file** (from 0.14.0): "Install from file…" in the Plugins tab. The install dialog lists the permissions;
+  an update marks the new ones.
 - **Double-click** on a `.deckling` (planned for 0.17.0).
 - **Catalog** (planned for 0.17.0): a JSON list on GitHub. At first it lists only the official plugins (`deckling.*`);
   opening it to others will not change the format. Each entry: `id`, `name`, `version`, `api`, `os`, `url` of the
@@ -489,7 +491,8 @@ asks again; one that asks for fewer updates quietly. Templates use the same perm
 - **The SDK** (0.16.0): the npm package `@deckling/sdk` with the types and a command line: `create` (a new plugin
   in TypeScript), `dev` (link a folder to the app, restart the plugin on save, its log in the terminal), `build`,
   `validate`, `pack` (into `.deckling`). The official plugins (Spotify, Obsidian) live in `plugins/` of this
-  repository and are built with the same SDK.
+  repository and are built with the same SDK. Until it ships, `npm run plugins` in `app/` zips each `plugins/<name>/`
+  into `plugins/dist/<name>-<version>.deckling`; the app's own tests check their manifests.
 
 ## Examples
 
@@ -710,7 +713,26 @@ A plugin action on a key is one more variant of `Action` (`config.rs`, stage 3):
 - `led` only for `indicator` actions: the LED the person picked, 1–5; 0 or absent — none.
 
 Plugin-wide settings and whether a plugin is on: `"plugins": { "deckling.spotify": { "enabled": true,
-"settings": { "clientId": "…" } } }`. Secrets and tokens are never here.
+"settings": { "clientId": "…" } } }`. No entry means on. Removing a plugin removes its entry. Secrets and tokens are
+never here.
+
+`uid` is made by the window (8 characters, `a-z0-9`): when an action is added, when a copied key is pasted, and at
+start for any that is empty or repeated. The app does not make them: the window sends the whole settings and never
+gets them back, so a `uid` made by the app would be lost on the next save.
+
+### Templates in the app (0.14.0)
+
+- `src-tauri/src/plugins.rs`: the package, the checks, install and update (unpacked into `.new-<id>`, then swapped with
+  the old folder), the installed plugins in memory, and `plan`: a plugin step on a key becomes built-in actions with the
+  values filled in and each step checked against the permissions. The actions thread runs them as part of the key's list.
+- The checks report the first problem in the app's language, with where it is (`actions[2].run[0].key: …`). The shape
+  check repeats [manifest.schema.json](manifest.schema.json); a test runs good and broken manifests through both.
+- `applescript` runs `osascript` with the script on stdin, inside `tell application id "<app>"`; without `launch`, inside
+  `if application id "<app>" is running … else error number -600`. The step waits up to 5 s; the first script to a
+  program waits for the person to answer macOS's Automation question, so after 5 s the step fails and `osascript` goes
+  on by itself.
+- Window commands: `list_plugins`, `read_plugin` (what a `.deckling` holds and which permissions are new; installs
+  nothing), `install_plugin`, `remove_plugin`. The window gets texts in its own language and icons as `data:` URLs.
 
 ### The plugin host process
 

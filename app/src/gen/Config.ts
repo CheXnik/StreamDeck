@@ -2,6 +2,7 @@
 import type { Device } from "./Device";
 import type { Look } from "./Look";
 import type { Page } from "./Page";
+import type { PluginConf } from "./PluginConf";
 import type { Screenshots } from "./Screenshots";
 
-export type Config = { device: Device, pages: Array<Page>, screenshots: Screenshots, look: Look, };
+export type Config = { device: Device, pages: Array<Page>, screenshots: Screenshots, look: Look, plugins: { [key in string]: PluginConf }, };

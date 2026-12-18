@@ -3,6 +3,7 @@
 // новое действие в программе - сюда newAction, describe, ACTION_INFO и редактор в keys/bodies
 import type { Action } from '../gen/Action';
 import type { Binding } from '../gen/Binding';
+import type { PluginInfo } from '../gen/PluginInfo';
 import type { Media } from '../gen/Media';
 import type { Pattern } from '../gen/Pattern';
 import type { PressFx } from '../gen/PressFx';
@@ -10,6 +11,7 @@ import type { ShotTo } from '../gen/ShotTo';
 import { short } from './format';
 import { prettyKeys } from './hotkeys';
 import { MAC } from './platform';
+import { imgKey, missing, pluginSummary, trouble, type PluginStep } from './plugins';
 import { rcGroup } from './raycast';
 
 export type ActionType = Action['type'];
@@ -37,6 +39,7 @@ export const ACT_INFO: Record<string, [string, string, string]> = {
   raycast: ['#ff6b63', '#e0352b', 'Любая команда Raycast'], page: ['#cb85ff', '#9242ea', 'Перейти на другую страницу кнопок'],
   led: ['#ffc947', '#f59c0c', 'Зажечь или погасить индикатор'], ledsAuto: ['#9a9fa5', '#666b71', 'Вернуть ленте подсветку страницы'],
   delay: ['#9a9fa5', '#666b71', 'Подождать перед следующим действием'],
+  plugin: ['#9d8cff', '#6b55e0', 'Действие плагина'],
 };
 
 export function newAction(type: ActionType): Action {
@@ -47,6 +50,7 @@ export function newAction(type: ActionType): Action {
     ledsAuto: { type: 'ledsAuto' }, delay: { type: 'delay', ms: 200 }, screenshot: { type: 'screenshot', monitor: '', to: 'file' },
     claude: { type: 'claude', folder: '', terminal: 'auto', voice: true, key: 'space' },
     raycast: { type: 'raycast', link: '', title: '' },
+    plugin: { type: 'plugin', plugin: '', action: '', uid: '', settings: {} },   // настоящее - newPluginAction (lib/plugins.ts)
   };
   return made[type];
 }
@@ -82,6 +86,19 @@ export interface DescribeCtx {
   langName: (id: string) => string;
   pageName: (n: number) => string | undefined;   // страница с 1; нет такой - undefined
   monLabel: (id: string) => string;
+  /** установленный плагин по id; нет - не установлен */
+  plugin?: (id: string) => PluginInfo | undefined;
+  /** включён ли плагин (настройки) */
+  pluginOn?: (id: string) => boolean;
+}
+
+/** Действие плагина: что о нём сказать, если с ним что-то не так ('' - всё хорошо) */
+export const pluginTrouble = (a: PluginStep, ctx: DescribeCtx): string => trouble(a, ctx.plugin?.(a.plugin), ctx.pluginOn?.(a.plugin) ?? true);
+
+/** Название действия: у плагина - из его манифеста */
+export function actTitle(a: Action, ctx: DescribeCtx): string {
+  if (a.type !== 'plugin') return actName(a.type);
+  return ctx.plugin?.(a.plugin)?.actions.find(x => x.id === a.action)?.name || 'Действие плагина';
 }
 
 /** Коротко, что делает действие: подпись строки действия и колпачка */
@@ -108,6 +125,12 @@ export function describe(a: Action, ctx: DescribeCtx, mac = MAC): string {
       return name ? 'папка ' + short(name, 18) : 'папка не задана';
     }
     case 'raycast': return a.title || (a.link ? short(a.link.replace(/^raycast:\/\/(extensions\/)?/i, ''), 28) : 'команда не выбрана');
+    case 'plugin': {
+      const p = ctx.plugin?.(a.plugin), bad = pluginTrouble(a, ctx);
+      if (bad) return bad;
+      const act = p!.actions.find(x => x.id === a.action)!, empty = missing(act.fields, a.settings);
+      return empty.length ? 'заполни: ' + empty.map(f => f.label).join(', ') : pluginSummary(a, act, p!);
+    }
   }
   return '?';
 }
@@ -122,25 +145,30 @@ export function summary(b: Binding, ctx: DescribeCtx): string {
   const all = allActs(b);
   if (!all.length) return '';
   const a = all[0]!;
-  return (a.type === 'hotkey' || a.type === 'media' || a.type === 'text' || (a.type === 'raycast' && a.title) ? describe(a, ctx) : actName(a.type)) + (all.length > 1 ? ' +' + (all.length - 1) : '');
+  return (a.type === 'hotkey' || a.type === 'media' || a.type === 'text' || (a.type === 'raycast' && a.title) ? describe(a, ctx) : actTitle(a, ctx)) + (all.length > 1 ? ' +' + (all.length - 1) : '');
 }
 
 /** Значок действия: медиа - своей клавишей, Raycast - группой встроенной команды (окна, система…) */
 export function actIcon(a: Action): string {
   if (a.type === 'media') return a.key;
   if (a.type === 'raycast') { const g = rcGroup(a.link); return g ? g[2] : 'raycast'; }
+  if (a.type === 'plugin') return 'puzzle';
   return a.type;
 }
 
-/** Чем нарисовать кнопку: сочетание клавиш - буквами, остальное - значком первого действия (app - логотип программы) */
+/** Чем нарисовать кнопку: сочетание клавиш - буквами, остальное - значком первого действия (app - логотип программы
+ *  или значок плагина: ключ картинки в appImgs) */
 export function faceOf(b: Binding, mac = MAC): { glyph?: string; icon?: string; app?: string } {
   const a = allActs(b)[0];
   if (!a) return {};
+  if (a.type === 'plugin') return { icon: 'puzzle', app: imgKey(a.plugin, a.action) };
   if (a.type === 'hotkey') { const g = prettyKeys(a.keys, mac); return g && g.length <= 14 ? { glyph: g, icon: 'hotkey' } : { icon: 'hotkey' }; }
   return { icon: actIcon(a), app: a.type };
 }
 
-/** Перед «Проверить»: клавиши и текст уйдут в окно, где фокус, - ждать 2 с, чтобы успеть переключиться */
-export function needsDelay(list: Action[]): boolean {
-  return list.some(a => a.type === 'hotkey' || a.type === 'text' || (a.type === 'raycast' && (rcGroup(a.link) || [])[0] === 'window-management'));
+/** Перед «Проверить»: клавиши и текст уйдут в окно, где фокус, - ждать 2 с, чтобы успеть переключиться.
+ *  keys - жмёт ли клавиши действие плагина (его шаблон знает программа) */
+export function needsDelay(list: Action[], keys: (a: PluginStep) => boolean = () => false): boolean {
+  return list.some(a => a.type === 'hotkey' || a.type === 'text' || (a.type === 'raycast' && (rcGroup(a.link) || [])[0] === 'window-management')
+    || (a.type === 'plugin' && keys(a)));
 }

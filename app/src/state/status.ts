@@ -10,8 +10,10 @@ import { toast } from '../ui/toast';
 import { autostart, C, config, down, held, info, programLog, status } from './app';
 import { refreshPorts } from './board';
 import { readBoard } from './boardlog';
-import { startHistory } from './config';
+import { fixUids } from '../lib/plugins';
+import { save, startHistory } from './config';
 import { applyBlur, applyGlass, glassMode } from './glass';
+import { setPlugins } from './plugins';
 import { selectKey, typing } from './nav';
 import { key, logTab, openAct, sel, tab } from './ui';
 
@@ -62,6 +64,9 @@ export async function start(): Promise<void> {
   await listen('key', onKey);
   await listen('log', onLog);
   const st = await invoke('get_state');
+  // у каждого действия плагина - свой uid (файл правили руками, старая копия кнопки): поправить до начала истории
+  // правок, иначе ⌘Z вернул бы пустые; поправили - сохранить
+  const fixed = fixUids(st.config);
   startHistory(st.config);
   status.value = st.status;
   programLog.value = st.log;
@@ -81,7 +86,9 @@ export async function start(): Promise<void> {
   sel.value = st.status.connected && st.status.page < st.config.pages.length ? st.status.page : 0;
   const k = store.get('key') === '' ? 1 : +store.get('key') || 0;   // последняя открытая кнопка; первый запуск - первая
   key.value = k > NUM_KEYS ? 1 : k;
+  setPlugins(st.plugins);
   config.value = st.config;            // окно рисует настройки с этого момента
+  if (fixed) save();
   loadView();
   refreshPorts();
   if (tab.peek() === 'log' && logTab.peek() === 'board') readBoard();

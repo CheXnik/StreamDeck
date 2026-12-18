@@ -3,7 +3,9 @@
 // (на macOS - ~/Library/Application Support/local.streamdeck.host/). Меняется в окне программы.
 // Пишется через временный файл: если программа упадёт посреди записи, старый файл останется целым.
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use ts_rs::TS;
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -20,6 +22,23 @@ pub struct Config {
     pub pages: Vec<Page>,
     pub screenshots: Screenshots,
     pub look: Look,
+    // плагины Deckling (plugins.rs): включён ли и общие настройки, по id плагина. Нет записи - плагин включён.
+    // Секреты и токены здесь не хранятся никогда (они в Связке ключей, этап 4)
+    pub plugins: BTreeMap<String, PluginConf>,
+}
+
+#[derive(TS, Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[ts(export)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PluginConf {
+    pub enabled: bool,
+    pub settings: Map<String, Value>, // поля settings из манифеста, как их заполнили: JSON как есть
+}
+
+impl Default for PluginConf {
+    fn default() -> Self {
+        PluginConf { enabled: true, settings: Map::new() }
+    }
 }
 
 // Как StreamDeck выглядит в окне (3D-модель): цвета корпуса и колпачков. Плате это не нужно, только окну
@@ -276,6 +295,23 @@ pub enum Action {
         #[serde(default)]
         title: String,
     },
+    // действие плагина Deckling (plugins.rs, ../sdk/PLUGINS.md): plugin - id плагина, action - id действия в его манифесте,
+    // uid - постоянный номер этого экземпляра (окно даёт его при добавлении, копия получает новый), settings - форма
+    // действия как её заполнили: JSON как есть, normalized() их не трогает, и без плагина они не теряются.
+    // led - только для действий-индикаторов (код плагина, этап 4): светодиод 1..5, 0 - никакой; 0 в файл не пишется
+    Plugin {
+        #[serde(default)]
+        plugin: String,
+        #[serde(default)]
+        action: String,
+        #[serde(default)]
+        uid: String,
+        #[serde(default)]
+        settings: Map<String, Value>,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        #[ts(optional, as = "Option<u8>")]
+        led: u8,
+    },
 }
 
 // В каком терминале открывать Claude Code (только macOS; на Windows - своё окно консоли)
@@ -291,6 +327,9 @@ pub enum TermApp {
 
 fn is_false(b: &bool) -> bool {
     !*b
+}
+fn is_zero(n: &u8) -> bool {
+    *n == 0
 }
 fn default_true() -> bool {
     true
@@ -405,6 +444,8 @@ impl Action {
             Action::Raycast { link, .. } if link.trim().is_empty() => "Raycast (команда не выбрана)".into(),
             Action::Raycast { title, .. } if !title.trim().is_empty() => format!("Raycast: {}", short(title.trim(), 40)),
             Action::Raycast { link, .. } => format!("Raycast: {}", short(link.trim(), 60)),
+            // названия - из манифеста установленного плагина; нет его - по id
+            Action::Plugin { plugin, action, .. } => crate::plugins::title(plugin, action),
         }
     }
 }
@@ -422,7 +463,7 @@ pub fn color(s: &str) -> u32 {
 }
 
 /// Ровно "#rrggbb" - такой цвет понимает выбор цвета в окне
-fn is_color(s: &str) -> bool {
+pub(crate) fn is_color(s: &str) -> bool {
     s.len() == 7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit())
 }
 
@@ -494,6 +535,7 @@ impl Default for Config {
             device: Device::default(),
             screenshots: Screenshots::default(),
             look: Look::default(),
+            plugins: BTreeMap::new(),
             pages: vec![
                 Page {
                     name: "Медиа".into(),
@@ -692,6 +734,39 @@ mod tests {
         assert_eq!(a[1].describe(), "Raycast: raycast://extensions/thomas/visual-studio-code/open-new-win…");
         assert_eq!(a[2].describe(), "Raycast (команда не выбрана)");
         assert_eq!(serde_json::to_value(&a[0]).unwrap(), serde_json::json!({"type":"raycast","link":"raycast://extensions/raycast/window-management/left-half","title":"Left Half"}));
+    }
+
+    // действие плагина: настройки - JSON как есть (normalized их не трогает), led 0 в файл не пишется;
+    // раздел plugins: нет записи или нет enabled - плагин включён
+    #[test]
+    fn plugin_from_ui_json() {
+        let c: Config = serde_json::from_str(
+            r#"{"pages":[{"keys":[{"press":[
+                {"type":"plugin","plugin":"deckling.spotify","action":"playlist","uid":"k3f9q2m1",
+                 "settings":{"uri":"spotify:playlist:37i9","n":4,"on":true,"x":{"deep":[1,null]}}},
+                {"type":"plugin","plugin":"deckling.spotify","action":"nowPlaying","uid":"a1","led":3},
+                {"type":"plugin"}]}]}],
+              "plugins":{"deckling.spotify":{"settings":{"clientId":"abc"}},"deckling.obsidian":{"enabled":false}}}"#,
+        )
+        .unwrap();
+        let c = c.normalized();
+        let press = &c.pages[0].keys[0].press;
+        let Action::Plugin { plugin, action, uid, settings, led } = &press[0] else { panic!("не плагин: {:?}", press[0]) };
+        assert_eq!((plugin.as_str(), action.as_str(), uid.as_str(), *led), ("deckling.spotify", "playlist", "k3f9q2m1", 0));
+        assert_eq!(Value::Object(settings.clone()), serde_json::json!({"uri":"spotify:playlist:37i9","n":4,"on":true,"x":{"deep":[1,null]}}));
+        assert!(matches!(&press[1], Action::Plugin { led: 3, .. }));
+        assert_eq!(press[2], Action::Plugin { plugin: String::new(), action: String::new(), uid: String::new(), settings: Map::new(), led: 0 });
+        assert!(c.plugins["deckling.spotify"].enabled);
+        assert_eq!(c.plugins["deckling.spotify"].settings["clientId"], serde_json::json!("abc"));
+        assert!(!c.plugins["deckling.obsidian"].enabled);
+        // в файл - как пришло; led 0 не пишется
+        let v = serde_json::to_value(&press[0]).unwrap();
+        assert_eq!(v["settings"]["x"], serde_json::json!({"deep":[1,null]}));
+        assert!(v.get("led").is_none());
+        assert_eq!(serde_json::to_value(&press[1]).unwrap()["led"], serde_json::json!(3));
+        // старый config.json без раздела plugins читается
+        let old: Config = serde_json::from_str(r#"{"pages":[]}"#).unwrap();
+        assert!(old.plugins.is_empty());
     }
 
     #[test]
