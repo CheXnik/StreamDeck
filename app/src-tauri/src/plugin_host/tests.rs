@@ -313,9 +313,32 @@ fn run_timeout_and_load_error() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Стек ошибки в журнале плагина - по карте исходников (как кладёт deckling build): строки TypeScript, а не plugin.js
+#[test]
+fn stack_points_into_typescript() {
+    let dir = tmp("srcmap");
+    // строка 2 plugin.js - строка 3 src/plugin.ts
+    let map = r#"{"version":3,"sources":["src/plugin.ts"],"mappings":"AAAA;AAEA"}"#;
+    let code = format!(
+        "import {{ definePlugin }} from '@deckling/sdk';\nexport default definePlugin({{ actions: {{ tap: {{ run() {{ console.error(new Error('mapped')); }} }} }} }});\n//# sourceMappingURL=data:application/json;base64,{}\n",
+        plugins::base64(map.as_bytes())
+    );
+    let m = json!({"id": "test.map", "name": "Map", "version": "1.0.0", "api": 1, "os": ["mac", "windows"], "icon": "icon.svg",
+        "main": "plugin.js", "actions": [{"id": "tap", "name": "Tap"}]});
+    let p = plugin(&dir.join("pkg"), m, &code);
+    let (hub, _) = hub(Config::default());
+    let (deck_tx, _deck_rx) = mpsc::channel();
+    let hosts = Hosts::new(hub, deck_tx, dir.join("data"), thread_host(), find(p));
+    assert_eq!(hosts.run("test.map", "tap", "m1", &Map::new(), At::default(), &mut |_| Ok(())), Ok(None));
+    let logged: Vec<String> = crate::diag::lines().into_iter().filter(|l| l.target == "plugin:test.map").map(|l| l.text).collect();
+    let text = logged.iter().find(|t| t.contains("mapped")).unwrap_or_else(|| panic!("{logged:?}"));
+    assert!(text.contains("(src/plugin.ts:3:1)") && !text.contains("plugin.js:2"), "{text}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// Свои плагины (../../plugins, собранные npm run plugins) в настоящем хосте: Obsidian дописывает в ежедневную заметку
 /// по настройкам хранилища (папка, формат имени, шаблон, заголовок), Spotify без входа объясняет, что нужно войти.
-/// cargo test official_plugins_run -- --ignored (сначала npm run plugins в app/)
+/// cargo test official_plugins_run -- --ignored (сначала npm run plugins: в app/ или в корне)
 #[test]
 #[ignore]
 fn official_plugins_run() {

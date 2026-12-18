@@ -1,0 +1,25 @@
+{
+  "$schema": "../../manifest.schema.json",
+  "id": "com.example.counter",
+  "name": { "en": "Counter", "ru": "Счётчик" },
+  "version": "0.1.0",
+  "api": 1,
+  "os": ["mac", "windows"],
+  "icon": "icon.svg",
+  "color": "#22c55e",
+  "description": { "en": "State on the key cap and an LED of the strip: counts presses, lights up at the goal", "ru": "Состояние на колпачке и светодиод ленты: считает нажатия, загорается у цели" },
+  "author": "Deckling examples",
+  "main": "plugin.js",
+  "actions": [
+    {
+      "id": "count",
+      "name": { "en": "Count presses", "ru": "Считать нажатия" },
+      "description": { "en": "In Tap: +1. In Hold: back to zero. The LED lights up when the goal is reached", "ru": "В «Нажатии»: +1. В «Удержании»: снова ноль. Светодиод загорается, когда цель достигнута" },
+      "indicator": true,
+      "fields": [
+        { "key": "goal", "type": "number", "label": { "en": "Goal", "ru": "Цель" }, "default": 10, "min": 1, "max": 10000 },
+        { "key": "color", "type": "color", "label": { "en": "LED colour at the goal", "ru": "Цвет светодиода у цели" }, "default": "#22c55e" }
+      ]
+    }
+  ]
+}

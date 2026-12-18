@@ -1,0 +1,19 @@
+{
+  "$schema": "./node_modules/@deckling/sdk/manifest.schema.json",
+  "id": "__PLUGIN_ID__",
+  "name": "__PLUGIN_NAME__",
+  "version": "0.1.0",
+  "api": 1,
+  "os": ["mac", "windows"],
+  "icon": "icon.svg",
+  "description": "What this plugin adds to the keys",
+  "main": "plugin.js",
+  "actions": [
+    {
+      "id": "greet",
+      "name": "Say hello",
+      "description": "A greeting on the key cap; a press counts",
+      "fields": [{ "key": "who", "type": "text", "label": "Who", "default": "world" }]
+    }
+  ]
+}

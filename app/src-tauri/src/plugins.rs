@@ -11,6 +11,8 @@
 //
 // Установленные плагины - в памяти программы (REGISTRY): их читает поток действий и описания действий в журнале.
 // Включён ли плагин и его общие настройки - в config.json (раздел plugins), их правит окно.
+// С 0.16.0 там же - плагины из папок разработки (режим разработчика, dev.rs): без установки, прямо из папки, и важнее
+// установленного с тем же id, пока папка подключена.
 use crate::config::{self, Action, Config};
 use serde::de::{self, Deserializer, MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
@@ -128,7 +130,6 @@ pub struct Manifest {
 pub struct AppRef {
     pub name: String,
     pub bundle_id: Option<String>,
-    #[allow(dead_code)] // поиск программы по схеме ссылок и «Spotify не установлен» на карточке - потом
     pub scheme: Option<String>,
 }
 
@@ -1590,6 +1591,9 @@ pub struct PluginInfo {
     pub settings: Vec<PluginField>, // общие настройки на карточке плагина: поля, secret и oauth (этой ОС)
     pub code: bool,                 // есть свой код (plugin.js): работает своим процессом
     pub problem: Option<String>,    // плагин установлен, но не работает: что с ним
+    pub dev: Option<String>,        // из папки разработки (режим разработчика): эта папка
+    pub replaces: Option<String>,   // из папки разработки вместо установленного: его версия
+    pub app_missing: bool,          // программы, с которой он работает (app), на этом компьютере нет
 }
 
 #[derive(TS, Serialize, Clone, Debug, PartialEq)]
@@ -1785,6 +1789,9 @@ pub fn info(m: &Manifest, files: Files, os: Os) -> PluginInfo {
         settings: m.settings.iter().filter(|f| f.here(os)).map(field_info).collect(),
         code: m.main.is_some(),
         problem: check_here(m, os).err(),
+        dev: None,
+        replaces: None,
+        app_missing: false,
     }
 }
 
@@ -1806,6 +1813,9 @@ fn broken(id: &str, problem: String) -> PluginInfo {
         settings: vec![],
         code: false,
         problem: Some(problem),
+        dev: None,
+        replaces: None,
+        app_missing: false,
     }
 }
 
@@ -1822,6 +1832,13 @@ struct Registry {
     root: PathBuf,
     ok: BTreeMap<String, Arc<Installed>>,
     broken: BTreeMap<String, String>, // папка - почему не прочиталась
+    dev: Vec<DevEntry>,               // папки разработки (только в режиме разработчика), по порядку подключения
+}
+
+/// Папка разработки: прочитанный из неё плагин или почему не прочитался
+struct DevEntry {
+    folder: PathBuf,
+    plugin: Result<Arc<Installed>, String>,
 }
 
 fn registry() -> &'static RwLock<Registry> {
@@ -1882,16 +1899,152 @@ pub fn init(root: PathBuf) -> Vec<String> {
     notes
 }
 
+/// Плагин по id: из папки разработки, если она подключена, иначе установленный
 pub fn get(id: &str) -> Option<Arc<Installed>> {
-    registry().read().unwrap_or_else(|e| e.into_inner()).ok.get(id).cloned()
+    let reg = registry().read().unwrap_or_else(|e| e.into_inner());
+    reg.dev.iter().find_map(|d| d.plugin.as_ref().ok().filter(|p| p.manifest.id == id).cloned()).or_else(|| reg.ok.get(id).cloned())
 }
 
-/// Установленные - для окна
+/// Установленные и из папок разработки - для окна. Установленный, которого заменяет папка, - только папкой
 pub fn list() -> Vec<PluginInfo> {
     let reg = registry().read().unwrap_or_else(|e| e.into_inner());
-    let mut out: Vec<PluginInfo> = reg.ok.values().map(|p| p.info.clone()).collect();
+    let dev: BTreeSet<&str> = reg.dev.iter().filter_map(|d| d.plugin.as_ref().ok()).map(|p| p.manifest.id.as_str()).collect();
+    let mut out: Vec<PluginInfo> = reg.ok.values().filter(|p| !dev.contains(p.manifest.id.as_str())).map(|p| here_info(p)).collect();
     out.extend(reg.broken.iter().map(|(id, e)| broken(id, format!("Плагин не прочитался: {e}"))));
+    for d in &reg.dev {
+        out.push(match &d.plugin {
+            Ok(p) => PluginInfo { replaces: reg.ok.get(&p.manifest.id).map(|o| o.manifest.version.clone()), ..here_info(p) },
+            Err(e) => PluginInfo { dev: Some(d.folder.display().to_string()), ..broken(&dev_key(&d.folder), e.clone()) },
+        });
+    }
     out
+}
+
+/// Сведения для окна с тем, что меняется без переустановки: есть ли на компьютере программа плагина
+fn here_info(p: &Installed) -> PluginInfo {
+    PluginInfo { app_missing: p.manifest.app.as_ref().is_some_and(|a| !app_found(a)), ..p.info.clone() }
+}
+
+// ================================================ // ПАПКИ РАЗРАБОТКИ
+// Режим разработчика (dev.rs): плагин читается прямо из папки, где его пишут, - без .deckling и установки. Проверки
+// те же, что при установке (кроме версии: её не сравнивают). Код плагина запускается из этой же папки. Папку программа
+// читает, только когда её подключили или попросили «Обновить» (кнопка на карточке, deckling dev после сборки), -
+// диск сама не опрашивает.
+
+/// id для окна у папки, из которой плагин не прочитался: настоящего id у неё нет
+pub fn dev_key(folder: &Path) -> String {
+    format!("dev:{}", folder.display())
+}
+
+fn load_dev(folder: &Path) -> R<Arc<Installed>> {
+    let files = disk_files(folder);
+    let bytes = fs::read(folder.join("manifest.json")).map_err(|e| format!("в папке {} нет manifest.json ({e})", folder.display()))?;
+    let m = parse_manifest(&bytes, &files)?;
+    check_here(&m, Os::here())?;
+    let info = PluginInfo { dev: Some(folder.display().to_string()), ..info(&m, &files, Os::here()) };
+    Ok(Arc::new(Installed { manifest: m, info, dir: folder.to_path_buf() }))
+}
+
+/// Второй папке с тем же id - отказ: какой из двух брать, было бы непонятно
+fn load_dev_unique(folder: &Path, before: &[DevEntry]) -> R<Arc<Installed>> {
+    let p = load_dev(folder)?;
+    match before.iter().find(|d| d.plugin.as_ref().is_ok_and(|o| o.manifest.id == p.manifest.id)) {
+        Some(d) => Err(format!("плагин {} уже подключён из папки {}", p.manifest.id, d.folder.display())),
+        None => Ok(p),
+    }
+}
+
+/// Какие папки разработки подключены (режим выключен - никаких). Уже прочитанные не перечитываются.
+/// Ответ - id плагинов, которых это коснулось (их процессы надо перезапустить), и что сказать в журнал
+pub fn set_dev(folders: &[PathBuf]) -> (BTreeSet<String>, Vec<String>) {
+    let mut reg = registry().write().unwrap_or_else(|e| e.into_inner());
+    let mut old = std::mem::take(&mut reg.dev);
+    let (mut changed, mut notes) = (BTreeSet::new(), vec![]);
+    let mut next: Vec<DevEntry> = vec![];
+    for f in folders {
+        let entry = match old.iter().position(|d| &d.folder == f) {
+            Some(i) => old.remove(i),
+            None => {
+                let plugin = load_dev_unique(f, &next);
+                notes.push(dev_note(f, &plugin));
+                if let Ok(p) = &plugin {
+                    changed.insert(p.manifest.id.clone());
+                }
+                DevEntry { folder: f.clone(), plugin }
+            }
+        };
+        next.push(entry);
+    }
+    for d in old {
+        if let Ok(p) = d.plugin {
+            notes.push(format!("plugin {} from {} unlinked", p.manifest.id, d.folder.display()));
+            changed.insert(p.manifest.id.clone());
+        }
+    }
+    reg.dev = next;
+    (changed, notes)
+}
+
+/// Прочитать папку разработки заново («Обновить»). Ответ - id, которых это коснулось (был и стал), и что сказать в журнал
+pub fn reload_dev(folder: &Path) -> (BTreeSet<String>, Option<String>) {
+    let mut reg = registry().write().unwrap_or_else(|e| e.into_inner());
+    let Some(i) = reg.dev.iter().position(|d| d.folder == folder) else { return (BTreeSet::new(), None) };
+    let mut changed = BTreeSet::new();
+    if let Ok(p) = &reg.dev[i].plugin {
+        changed.insert(p.manifest.id.clone());
+    }
+    let plugin = load_dev_unique(folder, &reg.dev[..i]);
+    let note = dev_note(folder, &plugin);
+    if let Ok(p) = &plugin {
+        changed.insert(p.manifest.id.clone());
+    }
+    reg.dev[i].plugin = plugin;
+    (changed, Some(note))
+}
+
+fn dev_note(folder: &Path, p: &R<Arc<Installed>>) -> String {
+    match p {
+        Ok(p) => format!("plugin {} {} loaded from {} (developer mode)", p.manifest.id, p.manifest.version, folder.display()),
+        Err(e) => format!("plugin folder {} is broken: {e}", folder.display()),
+    }
+}
+
+// ================================================ // ПРОГРАММА ПЛАГИНА
+// app в манифесте: есть ли программа на этом компьютере. macOS - по bundle id или по тому, кто открывает ссылки
+// scheme:, Windows - только по схеме (в реестре HKEY_CLASSES_ROOT\<схема> с «URL Protocol»). Только для карточки
+// («Spotify не найден на этом компьютере») - ставить и выполнять плагин это не мешает (PLUGINS.md, «app»)
+#[cfg(target_os = "macos")]
+pub fn app_found(a: &AppRef) -> bool {
+    use objc2_app_kit::NSWorkspace;
+    use objc2_foundation::{NSString, NSURL};
+    let ws = NSWorkspace::sharedWorkspace();
+    if a.bundle_id.as_deref().is_some_and(|b| ws.URLForApplicationWithBundleIdentifier(&NSString::from_str(b)).is_some()) {
+        return true;
+    }
+    a.scheme.as_deref().is_some_and(|s| {
+        NSURL::URLWithString(&NSString::from_str(&format!("{s}://"))).is_some_and(|url| ws.URLForApplicationToOpenURL(&url).is_some())
+    })
+}
+
+#[cfg(windows)]
+pub fn app_found(a: &AppRef) -> bool {
+    use windows::core::HSTRING;
+    use windows::Win32::System::Registry::{RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CLASSES_ROOT, KEY_READ};
+    let Some(s) = a.scheme.as_deref() else { return true }; // без схемы на Windows не узнать: не пугать человека
+    unsafe {
+        let mut key = HKEY::default();
+        if RegOpenKeyExW(HKEY_CLASSES_ROOT, &HSTRING::from(s), None, KEY_READ, &mut key).0 != 0 {
+            return false;
+        }
+        let found = RegQueryValueExW(key, &HSTRING::from("URL Protocol"), None, None, None, None).0 == 0;
+        let _ = RegCloseKey(key);
+        found
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+pub fn app_found(_a: &AppRef) -> bool {
+    true
 }
 
 /// Название плагина для человека; не установлен - его id
@@ -1930,7 +2083,8 @@ pub fn preview(path: &Path) -> R<PluginPreview> {
     check_install(&m, Os::here(), old.as_ref().map(|o| o.manifest.version.as_str()))?;
     let files = |p: &str| pkg.files.get(p).cloned();
     let added = m.permissions.iter().filter(|p| old.as_ref().is_none_or(|o| !o.manifest.permissions.contains(p))).cloned().collect();
-    Ok(PluginPreview { plugin: info(&m, &files, Os::here()), installed: old.map(|o| o.manifest.version.clone()), added })
+    let plugin = PluginInfo { app_missing: m.app.as_ref().is_some_and(|a| !app_found(a)), ..info(&m, &files, Os::here()) };
+    Ok(PluginPreview { plugin, installed: old.map(|o| o.manifest.version.clone()), added })
 }
 
 /// Поставить или обновить: распаковать рядом (.new-<id>), потом заменить старую папку целиком.
@@ -2335,6 +2489,42 @@ mod tests {
         assert_eq!(install(&p2).unwrap(), (list()[0].clone(), Some("1.0.0".to_string())));
         assert_eq!(list()[0].version, "1.1.0");
         assert!(!root.join(".old-com.example.test").exists() && !root.join(".new-com.example.test").exists());
+        // папка разработки с тем же id - важнее установленного, пока подключена; перечитывается по просьбе
+        let dev = root.with_extension("dev");
+        let _ = fs::remove_dir_all(&dev);
+        fs::create_dir_all(&dev).unwrap();
+        fs::write(dev.join("icon.svg"), "<svg/>").unwrap();
+        fs::write(dev.join("manifest.json"), serde_json::to_vec(&with(base(), &["version"], json!("2.0.0-dev"))).unwrap()).unwrap();
+        let broken_dev = root.with_extension("dev-broken");
+        fs::create_dir_all(&broken_dev).unwrap();
+        let (changed, notes) = set_dev(&[dev.clone(), broken_dev.clone()]);
+        assert_eq!(changed, BTreeSet::from(["com.example.test".to_string()]));
+        assert!(notes[1].contains("is broken"), "{notes:?}");
+        assert_eq!(get("com.example.test").unwrap().manifest.version, "2.0.0-dev");
+        let l = list();
+        assert_eq!(l.len(), 2, "установленный, которого заменяет папка, - только папкой");
+        assert_eq!((l[0].dev.as_deref(), l[0].replaces.as_deref()), (Some(dev.display().to_string().as_str()), Some("1.1.0")));
+        assert_eq!((l[1].id.clone(), l[1].problem.is_some()), (dev_key(&broken_dev), true));
+        fs::write(dev.join("manifest.json"), serde_json::to_vec(&with(base(), &["version"], json!("2.0.1-dev"))).unwrap()).unwrap();
+        assert_eq!(get("com.example.test").unwrap().manifest.version, "2.0.0-dev", "сама папку не перечитывает");
+        let (changed, _) = reload_dev(&dev);
+        assert_eq!(changed.len(), 1);
+        assert_eq!(get("com.example.test").unwrap().manifest.version, "2.0.1-dev");
+        assert_eq!(set_dev(&[dev.clone(), broken_dev.clone()]).0, BTreeSet::new(), "те же папки - не перечитываются");
+        // вторая папка с тем же id - отказ
+        let twin = root.with_extension("dev-twin");
+        fs::create_dir_all(&twin).unwrap();
+        fs::copy(dev.join("manifest.json"), twin.join("manifest.json")).unwrap();
+        fs::copy(dev.join("icon.svg"), twin.join("icon.svg")).unwrap();
+        set_dev(&[dev.clone(), twin.clone()]);
+        assert!(list().iter().any(|p| p.id == dev_key(&twin) && p.problem.as_deref().is_some_and(|e| e.contains("уже подключён"))));
+        // режим выключен - снова установленный
+        assert_eq!(set_dev(&[]).0, BTreeSet::from(["com.example.test".to_string()]));
+        assert_eq!(get("com.example.test").unwrap().manifest.version, "1.1.0");
+        assert!(list().iter().all(|p| p.dev.is_none()));
+        for d in [&dev, &broken_dev, &twin] {
+            let _ = fs::remove_dir_all(d);
+        }
         // после перезапуска - тот же список
         init(root.clone());
         assert_eq!(list().len(), 1);
@@ -2353,31 +2543,43 @@ mod tests {
         }
     }
 
-    /// Плагины этого репозитория (../../plugins) проходят ту же проверку, что и установка
+    /// Программа плагина (app): macOS ищет по bundle id и по тому, кто открывает ссылки схемы
+    #[cfg(target_os = "macos")]
     #[test]
-    fn official_plugins_are_valid() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
-        let mut n = 0;
-        for e in fs::read_dir(&dir).unwrap().flatten() {
-            let path = e.path();
-            if !path.join("manifest.json").exists() {
-                continue;
-            }
-            // plugin.js собирает npm run plugins из src/plugin.ts (в git его нет): исходник - вместо него
-            let disk = disk_files(&path);
-            let files = |p: &str| disk(p).or_else(|| (p == "plugin.js" && path.join("src/plugin.ts").exists()).then(Vec::new));
-            let m = parse_manifest(&fs::read(path.join("manifest.json")).unwrap(), &files).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            for os in &m.os {
-                check_install(&m, *os, None).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            }
-            assert!(m.id.starts_with("deckling."), "{}", m.id);
-            n += 1;
-        }
-        assert!(n >= 2, "в plugins/ нет плагинов");
+    fn finds_programs() {
+        let app = |b: Option<&str>, s: Option<&str>| AppRef { name: "X".into(), bundle_id: b.map(Into::into), scheme: s.map(Into::into) };
+        assert!(app_found(&app(Some("com.apple.finder"), None)));
+        assert!(app_found(&app(None, Some("https"))));
+        assert!(!app_found(&app(Some("com.example.nothing-here"), Some("nothing-here-scheme"))));
     }
 
-    /// Файлы из npm run plugins (../../plugins/dist, fflate) читаются и проходят установку, как файл от человека.
-    /// cargo test packed_plugins -- --ignored (сначала npm run plugins в app/)
+    /// Плагины этого репозитория (../../plugins) и примеры SDK (../../sdk/examples) проходят ту же проверку, что и установка
+    #[test]
+    fn official_plugins_are_valid() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for (dir, official) in [("plugins", true), ("sdk/examples", false)] {
+            let mut n = 0;
+            for e in fs::read_dir(root.join(dir)).unwrap().flatten() {
+                let path = e.path();
+                if !path.join("manifest.json").exists() {
+                    continue;
+                }
+                // plugin.js собирает deckling build из src/plugin.ts (в git его нет): исходник - вместо него
+                let disk = disk_files(&path);
+                let files = |p: &str| disk(p).or_else(|| (p == "plugin.js" && path.join("src/plugin.ts").exists()).then(Vec::new));
+                let m = parse_manifest(&fs::read(path.join("manifest.json")).unwrap(), &files).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                for os in &m.os {
+                    check_install(&m, *os, None).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                }
+                assert_eq!(m.id.starts_with("deckling."), official, "{}: deckling.* - только свои плагины", m.id);
+                n += 1;
+            }
+            assert!(n >= 2, "в {dir}/ нет плагинов");
+        }
+    }
+
+    /// Файлы из npm run plugins (../../plugins/dist, deckling pack) читаются и проходят установку, как файл от человека.
+    /// cargo test packed_plugins -- --ignored (сначала npm run plugins: в app/ или в корне)
     #[test]
     #[ignore]
     fn packed_plugins() {

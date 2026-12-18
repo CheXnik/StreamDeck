@@ -10,6 +10,8 @@
 //
 // Движок однопоточный: всё, что касается JS, - в главном цикле (run). Медленные вызовы sd идут в своих потоках
 // и возвращаются в цикл событием Ev::Op. JS без паузы дольше BURST прерывается; память движка - не больше MEMORY.
+// Места в стеке ошибок (plugin.js:12:5) переводятся по карте исходников в строки TypeScript (sourcemap.rs).
+mod sourcemap;
 mod sys;
 
 use crate::plugin_host::{FromHost, HostError, KeyState, ListItem, Paths, ToHost};
@@ -85,6 +87,7 @@ struct Host {
     settings: Map<String, Value>,
     dir: PathBuf,
     deadline: Rc<Cell<Option<Instant>>>,
+    map: RefCell<Option<(String, sourcemap::SourceMap)>>, // файл кода (plugin.js) и его карта исходников
 }
 
 impl Host {
@@ -96,7 +99,15 @@ impl Host {
     }
 
     fn log(&self, level: &str, msg: impl Into<String>) {
-        self.send(&FromHost::Log { level: level.into(), msg: msg.into() });
+        self.send(&FromHost::Log { level: level.into(), msg: self.mapped(msg.into()) });
+    }
+
+    /// Текст ошибки с местами в исходниках плагина вместо мест в plugin.js
+    fn mapped(&self, text: String) -> String {
+        match &*self.map.borrow() {
+            Some((file, m)) if text.contains(file.as_str()) => m.rewrite(&text, file),
+            _ => text,
+        }
     }
 
     fn next_id(&self) -> u64 {
@@ -180,6 +191,7 @@ pub fn run(dir: &Path, out: Box<dyn Write + Send>, tx: Sender<Ev>, rx: Receiver<
         settings,
         dir: dir.to_path_buf(),
         deadline: Rc::new(Cell::new(None)),
+        map: RefCell::new(None),
     });
 
     let rt = match Runtime::new() {
@@ -207,7 +219,7 @@ pub fn run(dir: &Path, out: Box<dyn Write + Send>, tx: Sender<Ev>, rx: Receiver<
     // модуль SDK, потом код плагина; не загрузился - ready с ошибкой (программа покажет её на карточке плагина)
     let loaded = burst(&host, || ctx.with(|ctx| load(&ctx, &host, &m)));
     if let Err(e) = loaded {
-        host.send(&FromHost::Ready { error: Some(HostError { code: "failed".into(), message: e }), appear: vec![] });
+        host.send(&FromHost::Ready { error: Some(HostError { code: "failed".into(), message: host.mapped(e) }), appear: vec![] });
     }
 
     let code = serve(&ctx, &host, &rx);
@@ -327,7 +339,7 @@ fn emit(ctx: &Context, host: &Rc<Host>, msg: Value, value: Option<OpOut>) {
             if let Err(e) = called {
                 let text = match host.deadline.get().is_some_and(|d| Instant::now() > d) {
                     true => format!("код плагина работал без паузы дольше {} с и прерван", BURST.as_secs()),
-                    false => js_error(&ctx, e),
+                    false => host.mapped(js_error(&ctx, e)),
                 };
                 host.log("error", text.clone());
                 // run, end, list не ответят сами: ответить ошибкой сразу, а не ждать предела программы
@@ -396,6 +408,8 @@ fn load(ctx: &Ctx, host: &Rc<Host>, m: &Manifest) -> Result<(), String> {
         return Err(format!("{main} больше {} МБ", MAX_MAIN >> 20));
     }
     let src = std::fs::read(&path).map_err(|e| format!("{main} не прочитался: {e}"))?;
+    // карта исходников - до выполнения: ошибка уже при загрузке покажет строку TypeScript
+    *host.map.borrow_mut() = std::str::from_utf8(&src).ok().and_then(sourcemap::SourceMap::from_code).map(|m| (main.to_string(), m));
     let (module, done) = Module::declare(ctx.clone(), main, src)
         .and_then(|m| m.eval())
         .map_err(|e| format!("{main} не загрузился: {}", js_error(ctx, e)))?;
@@ -661,3 +675,4 @@ mod tests {
         assert!(unbase64("**").is_none());
     }
 }
+

@@ -772,12 +772,15 @@ impl Hosts {
         self.refresh(&mut g, &cfg);
     }
 
-    /// Плагин поставили, обновили или удалили: старый процесс - остановить
+    /// Плагин поставили, обновили, удалили или перечитали из папки разработки: старый процесс - остановить.
+    /// Какие действия показывают состояние - узнать заново: у папки разработки код меняется без новой версии
     pub fn plugin_changed(&self, id: &str) {
         let mut g = self.lock();
-        self.stop(&mut g, id, "installed or removed");
+        self.stop(&mut g, id, "installed, removed or reloaded");
         g.paused.remove(id);
         g.crashes.remove(id);
+        let prefix = format!("{id}@");
+        g.appear.retain(|k, _| !k.starts_with(&prefix));
         let cfg = self.0.hub.config();
         self.refresh(&mut g, &cfg);
         self.runtime_changed(&mut g);

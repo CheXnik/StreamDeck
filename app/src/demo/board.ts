@@ -4,6 +4,7 @@
 // события status / key / log, лента с узорами и индикаторами, журнал платы. Клавиши 1-6 нажимают кнопки платы.
 // Плагины с кодом: списки (хранилища Obsidian, плейлисты Spotify - после «Войти»), вход, «Сейчас играет» Spotify -
 // трек меняется каждые 8 с, его обложка и название - на колпачке, светодиод горит, пока «играет» (нажатие - пауза).
+// Режим разработчика включён: «Счётчик» из папки, его журнал пополняется каждые 6 с; «Подключить папку…» - «Привет, мир».
 // window.__CFG - свои настройки (стенд берёт настоящий config.json), window.__DEMO_OPTS.glass - '' без стекла
 import { emit } from '@tauri-apps/api/event';
 import { mockIPC } from '@tauri-apps/api/mocks';
@@ -11,13 +12,15 @@ import type { Commands } from '../api/tauri';
 import type { Action } from '../gen/Action';
 import type { Config } from '../gen/Config';
 import type { LedLook } from '../gen/LedLook';
+import type { DevMode } from '../gen/DevMode';
 import type { LogLine } from '../gen/LogLine';
 import type { Status } from '../gen/Status';
 import type { PluginInfo } from '../gen/PluginInfo';
 import type { PluginKeyState } from '../gen/PluginKeyState';
+import type { PluginLogLine } from '../gen/PluginLogLine';
 import type { PluginOption } from '../gen/PluginOption';
 import { DEMO_CONFIG } from './config';
-import { DEMO_FILE, DEMO_MEETINGS, DEMO_PLUGINS } from './plugins';
+import { DEMO_DEV, DEMO_FILE, DEMO_MEETINGS, DEMO_PLUGINS } from './plugins';
 
 declare global {
   interface Window {
@@ -40,10 +43,12 @@ const solid = (c: number): LedLook => ({ c1: c, c2: 0, pat: 0, ms: 1000 });
 // точки страниц тусклые, как у платы (DOT_DIM = 40)
 const dim = (c: number) => [16, 8, 0].reduce((s, sh) => { const v = c >> sh & 255; return s | ((v ? ((v * 40) >> 8) + 1 : 0) << sh); }, 0);
 
+const START = Date.now();
+
 export function installDemo(): void {
   let config = clone(window.__CFG || DEMO_CONFIG);
   config.plugins ||= {};   // настройки стенда - из старой версии, без раздела плагинов
-  let plugins: PluginInfo[] = clone(DEMO_PLUGINS);
+  let installed: PluginInfo[] = clone(DEMO_PLUGINS);
   const status: Status = {
     connected: true, port: PORT, device: { name: 'StreamDeck', id: 'C3-5A1F', proto: 6, max: 8, fw: FWID },
     page: 0, problem: null, fill: 'off', leds: [], dots: [], keyboard: true, bt: true, flash: null, asleep: false,
@@ -74,6 +79,34 @@ export function installDemo(): void {
     push();
   }
   setInterval(() => { track = (track + 1) % TRACKS.length; sendNow(); }, 8000);
+
+  // ---------- режим разработчика: папки разработки и журнал плагина ----------
+  const COUNTER = 'com.example.counter', COUNTER_DIR = '~/Projects/deckling/counter', HELLO_DIR = '~/Projects/deckling/hello';
+  const dev: DevMode = { on: true, folders: [COUNTER_DIR] };
+  /** Список для окна: установленные и (в режиме разработчика) из папок - как plugins::list */
+  const plugins = (): PluginInfo[] => [...installed, ...(dev.on ? dev.folders.flatMap(f => (DEMO_DEV[f] ? [DEMO_DEV[f]!] : [])) : [])];
+  const devChanged = () => { emit('dev', clone(dev)); emit('plugins', clone(plugins())); };
+  const plog: PluginLogLine[] = [];
+  let live = false; // события - только после подмены связи (mockIPC ниже)
+  const pl = (plugin: string, text: string, level = 'info', app = false, at = Date.now()): PluginLogLine => {
+    const l = { at, level, plugin, app, text };
+    plog.push(l);
+    if (dev.on && live) emit('plugin_log', l);
+    return l;
+  };
+  pl(COUNTER, COUNTER + ' 0.1.0: process started', 'info', true, t0() - 95e3);
+  pl(COUNTER, COUNTER + ': ready', 'info', true, t0() - 94e3);
+  let count = 6;
+  for (let i = 1; i <= count; i++) {
+    if (i === count) pl(COUNTER, 'TypeError: cannot read property \'goal\' of undefined\n    at show (src/plugin.ts:21:30)\n    at run (src/plugin.ts:39:9)', 'error', false, t0() - 20e3);
+    pl(COUNTER, 'key 4: ' + i, 'debug', false, t0() - (90 - i * 12) * 1e3);
+  }
+  setInterval(() => { if (dev.on && dev.folders.includes(COUNTER_DIR)) pl(COUNTER, 'key 4: ' + ++count, 'debug'); }, 6000);
+  const reloaded = (id: string) => {
+    pl(id, id + ': stopping (installed, removed or reloaded)', 'info', true);
+    pl(id, id + ' 0.1.0: process started', 'info', true);
+    pl(id, id + ': ready', 'info', true);
+  };
   const PLAYLISTS: PluginOption[] = [
     ['spotify:playlist:37i9dQZF1DXcBWIGoYBM5M', 'Today’s Top Hits', '50 треков'], ['spotify:playlist:37i9dQZF1DX0XUsuxWHRQd', 'RapCaviar', '50 треков'],
     ['spotify:playlist:4kZ2n2gqX1JmQaFQxHnP1r', 'Для работы', '128 треков'], ['spotify:playlist:2y3ZuE8mT6wVgN1bPqK0sA', 'В дорогу', '74 трека'],
@@ -108,6 +141,7 @@ export function installDemo(): void {
     emit('status', clone(status));
   }
 
+  function t0(): number { return START; }
   const LOG: LogLine[] = [];
   function log(text: string, level: LogLine['level'] = 'info', at = Date.now()): LogLine {
     const l = { at, level, text };
@@ -116,8 +150,7 @@ export function installDemo(): void {
     return l;
   }
   const say = (text: string, level?: LogLine['level']) => { emit('log', log(text, level)); };
-  const t0 = Date.now();
-  for (let i = 0; i < 120; i++) log('Кнопка ' + (1 + i % 4) + ' · main: нажатие → действие номер ' + i, i % 17 ? 'info' : 'warn', t0 - (120 - i) * 3000);
+  for (let i = 0; i < 120; i++) log('Кнопка ' + (1 + i % 4) + ' · main: нажатие → действие номер ' + i, i % 17 ? 'info' : 'warn', START - (120 - i) * 3000);
   const BLOG: string[] = [];
   for (let i = 0; i < 200; i++) BLOG.push('[00:0' + (i % 10) + ':00.000] INFO Кнопка ' + (1 + i % 6) + ' нажата');
 
@@ -183,9 +216,10 @@ export function installDemo(): void {
         configPath: '~/Library/Application Support/local.streamdeck.host/config.json',
         shotFolder: '~/Pictures/Screenshots', logDir: '~/Library/Logs/local.streamdeck.host', version: '0.9.3',
         firmware: { fw: FWID, built: Date.now() - 2 * 3600e3, size: 1218560 },
-        glass: window.__DEMO_OPTS?.glass ?? 'demo', titlebar: '', plugins: clone(plugins),
+        glass: window.__DEMO_OPTS?.glass ?? 'demo', titlebar: '', plugins: clone(plugins()),
         pluginStates: nowAll().map(uid => ({ uid, plugin: SPOTIFY, state: nowState() })),
-        pluginRuntime: [{ id: SPOTIFY, running: true, paused: null }],
+        pluginRuntime: [{ id: SPOTIFY, running: true, paused: null }, { id: COUNTER, running: true, paused: null }],
+        dev: clone(dev),
       };
     },
     save_config: a => { config = clone(a.config); push(); },
@@ -203,15 +237,16 @@ export function installDemo(): void {
     read_board_log: async () => { await wait(100); return BLOG.join('\n'); },
     set_blur: () => undefined,
     pick_file: a => (a.extensions.includes('deckling') ? DEMO_FILE : '~/Documents/note.md'),
-    list_plugins: () => clone(plugins),
+    pick_folder: a => (a?.title?.includes('плагина') ? HELLO_DIR : '~/Pictures/Screenshots'),
+    list_plugins: () => clone(plugins()),
     read_plugin: () => {
-      const have = plugins.find(p => p.id === DEMO_MEETINGS.plugin.id);
+      const have = installed.find(p => p.id === DEMO_MEETINGS.plugin.id);
       if (have) throw new Error('Плагин ' + have.name + ' ' + have.version + ' уже установлен');
       return clone(DEMO_MEETINGS);
     },
     install_plugin: async () => {
       await wait(300);
-      plugins = [...plugins.filter(p => p.id !== DEMO_MEETINGS.plugin.id), clone(DEMO_MEETINGS.plugin)].sort((a, b) => a.id.localeCompare(b.id));
+      installed = [...installed.filter(p => p.id !== DEMO_MEETINGS.plugin.id), clone(DEMO_MEETINGS.plugin)].sort((a, b) => a.id.localeCompare(b.id));
       say('Плагин ' + DEMO_MEETINGS.plugin.name + ' ' + DEMO_MEETINGS.plugin.version + ' установлен');
       return clone(DEMO_MEETINGS.plugin);
     },
@@ -239,10 +274,21 @@ export function installDemo(): void {
       accounts[a.id] = (accounts[a.id] || []).filter(k => k !== a.key);
       say('Плагин Spotify: выход из аккаунта');
     },
-    restart_plugin: () => undefined,
+    restart_plugin: a => reloaded(a.id),
+    dev_set: a => { dev.on = a.on; devChanged(); },
+    dev_link: a => {
+      if (!dev.folders.includes(a.folder)) dev.folders.push(a.folder);
+      devChanged();
+      const p = DEMO_DEV[a.folder];
+      if (p) { pl(p.id, 'plugin ' + p.id + ' ' + p.version + ' loaded from ' + a.folder + ' (developer mode)', 'info', true); reloaded(p.id); }
+      return p?.id || 'dev:' + a.folder;
+    },
+    dev_unlink: a => { dev.folders = dev.folders.filter(f => f !== a.folder); devChanged(); },
+    dev_reload: a => { const p = DEMO_DEV[a.folder]; if (p) reloaded(p.id); emit('plugins', clone(plugins())); },
+    plugin_log: a => clone(plog.filter(l => l.plugin === a.id).slice(-300)),
     remove_plugin: a => {
-      const p = plugins.find(x => x.id === a.id);
-      plugins = plugins.filter(x => x.id !== a.id);
+      const p = installed.find(x => x.id === a.id);
+      installed = installed.filter(x => x.id !== a.id);
       say('Плагин ' + (p?.name || a.id) + ' удалён. Кнопки с его действиями остались: они заработают, если поставить его снова');
     },
   };
@@ -250,4 +296,5 @@ export function installDemo(): void {
     const f = (cmds as Record<string, (a: unknown) => unknown>)[cmd];
     return f ? f(args || {}) : null;
   }, { shouldMockEvents: true });
+  live = true;
 }

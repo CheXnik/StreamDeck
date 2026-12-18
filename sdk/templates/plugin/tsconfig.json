@@ -1,0 +1,4 @@
+{
+  "extends": "@deckling/sdk/tsconfig.plugin.json",
+  "include": ["src"]
+}

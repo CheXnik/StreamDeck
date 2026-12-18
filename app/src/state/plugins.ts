@@ -4,11 +4,15 @@
 // остальное; программа перезапускает процесс плагина, когда его настройки поменялись.
 // Установка из файла: выбрать .deckling → read_plugin (что в нём, какие разрешения) → окно установки → install_plugin.
 // Плагины с кодом (0.15.0): состояние экземпляров на колпачках (plugin_state), их процессы (plugin_runtime), секреты
-// и вход в аккаунт (в Связке ключей - окно знает только, заполнено ли), списки для полей select { list }
+// и вход в аккаунт (в Связке ключей - окно знает только, заполнено ли), списки для полей select { list }.
+// Режим разработчика (0.16.0): плагины из папок разработки без установки (их держит программа, dev.rs: окно просит
+// подключить, отключить, перечитать), журнал плагина на его карточке
 import { signal } from '@preact/signals';
 import { invoke } from '../api/tauri';
+import type { DevMode } from '../gen/DevMode';
 import type { PluginInfo } from '../gen/PluginInfo';
 import type { PluginKeyState } from '../gen/PluginKeyState';
+import type { PluginLogLine } from '../gen/PluginLogLine';
 import type { PluginOption } from '../gen/PluginOption';
 import type { PluginPreview } from '../gen/PluginPreview';
 import type { PluginRuntime } from '../gen/PluginRuntime';
@@ -21,6 +25,7 @@ import { toast } from '../ui/toast';
 import { C } from './app';
 import { save, saveNow } from './config';
 import { appImgs } from './logos';
+import { showTab } from './nav';
 import { plugSel } from './ui';
 
 export const plugins = signal<PluginInfo[]>([]);
@@ -268,4 +273,84 @@ export function optionLabel(plugin: string, list: string, value: string): string
     if (o) return o.label;
   }
   return undefined;
+}
+
+// ---------- режим разработчика ----------
+/** Плагины из папок разработки - без установки: включён ли режим и какие папки подключены (dev.json программы) */
+export const devMode = signal<DevMode>({ on: false, folders: [] });
+
+/** Переключатель «Режим разработчика». Ответ придёт событием dev (и список плагинов - plugins) */
+export async function setDevMode(on: boolean): Promise<void> {
+  try {
+    await invoke('dev_set', { on });
+  } catch (e) {
+    toast(String(e));
+  }
+}
+
+/** «Подключить папку…»: системное окно выбора папки, потом карточка плагина из неё */
+export async function linkFolder(): Promise<void> {
+  const folder = await invoke('pick_folder', { title: 'Папка плагина — та, где manifest.json' });
+  if (!folder) return;
+  try {
+    selectPlugin(await invoke('dev_link', { folder }));
+  } catch (e) {
+    toast(String(e));
+  }
+}
+
+/** «Отключить папку»: плагин из неё пропадает, кнопки с его действиями остаются как были */
+export async function unlinkFolder(folder: string): Promise<void> {
+  try {
+    await invoke('dev_unlink', { folder });
+    toast('Папка отключена. Кнопки с действиями плагина остались как были');
+  } catch (e) {
+    toast(String(e));
+  }
+}
+
+/** «Обновить»: программа читает папку заново и перезапускает код плагина */
+export async function reloadFolder(folder: string): Promise<void> {
+  try {
+    await invoke('dev_reload', { folder });
+    toast('Плагин перечитан из папки');
+  } catch (e) {
+    toast(String(e));
+  }
+}
+
+/** deckling dev подключил папку: открыть вкладку «Плагины» на её плагине */
+export function showPlugin(id: string): void {
+  selectPlugin(id);
+  showTab('plug');
+}
+
+/** Название папки разработки, из которой плагин не прочитался: у неё нет ни имени, ни id */
+export const folderName = (path: string): string => path.split(/[\\/]/).filter(Boolean).pop() || path;
+
+// ---------- журнал плагина на карточке (режим разработчика) ----------
+const LOG_MAX = 400;
+/** id плагина -> его строки. Есть, только если карточку открывали: новые строки дописываются событием plugin_log */
+export const pluginLogs = signal<Record<string, PluginLogLine[]>>({});
+/** «Очистить»: строки до этого времени не показывать, даже когда журнал придёт из программы заново */
+const cleared: Record<string, number> = {};
+
+export async function loadPluginLog(id: string): Promise<void> {
+  try {
+    const lines = (await invoke('plugin_log', { id })).filter(l => l.at > (cleared[id] ?? 0));
+    pluginLogs.value = { ...pluginLogs.peek(), [id]: lines };
+  } catch (e) {
+    toast(String(e));
+  }
+}
+
+export function onPluginLog(l: PluginLogLine): void {
+  const cur = pluginLogs.peek()[l.plugin];
+  if (!cur) return; // карточку не открывали: возьмёт из памяти программы, когда откроют
+  pluginLogs.value = { ...pluginLogs.peek(), [l.plugin]: [...cur, l].slice(-LOG_MAX) };
+}
+
+export function clearPluginLog(id: string): void {
+  cleared[id] = Date.now();
+  pluginLogs.value = { ...pluginLogs.peek(), [id]: [] };
 }

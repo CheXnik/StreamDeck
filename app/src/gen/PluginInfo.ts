@@ -4,4 +4,4 @@ import type { PluginActionInfo } from "./PluginActionInfo";
 import type { PluginField } from "./PluginField";
 import type { PluginPermission } from "./PluginPermission";
 
-export type PluginInfo = { id: string, name: string, version: string, description: string | null, author: string | null, homepage: string | null, color: string | null, icon: string, os: Array<Os>, app: string | null, permissions: Array<PluginPermission>, actions: Array<PluginActionInfo>, settings: Array<PluginField>, code: boolean, problem: string | null, };
+export type PluginInfo = { id: string, name: string, version: string, description: string | null, author: string | null, homepage: string | null, color: string | null, icon: string, os: Array<Os>, app: string | null, permissions: Array<PluginPermission>, actions: Array<PluginActionInfo>, settings: Array<PluginField>, code: boolean, problem: string | null, dev: string | null, replaces: string | null, appMissing: boolean, };

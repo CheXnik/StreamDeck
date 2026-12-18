@@ -1,0 +1,16 @@
+{
+  "name": "__PACKAGE_NAME__",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "deckling dev",
+    "build": "deckling build",
+    "check": "tsc --noEmit",
+    "validate": "deckling validate",
+    "pack": "deckling pack"
+  },
+  "devDependencies": {
+    "@deckling/sdk": "^__SDK_VERSION__",
+    "typescript": "__TS_VERSION__"
+  }
+}

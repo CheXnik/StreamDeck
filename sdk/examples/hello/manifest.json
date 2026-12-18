@@ -1,0 +1,24 @@
+{
+  "$schema": "../../manifest.schema.json",
+  "id": "com.example.hello",
+  "name": { "en": "Hello, world", "ru": "Привет, мир" },
+  "version": "0.1.0",
+  "api": 1,
+  "os": ["mac", "windows"],
+  "icon": "icon.svg",
+  "color": "#3b82f6",
+  "description": { "en": "The smallest plugin with code: a greeting on the key cap", "ru": "Самый маленький плагин с кодом: приветствие на колпачке" },
+  "author": "Deckling examples",
+  "main": "plugin.js",
+  "actions": [
+    {
+      "id": "hello",
+      "name": { "en": "Say hello", "ru": "Поздороваться" },
+      "description": { "en": "The greeting on the key; a press answers", "ru": "Приветствие на кнопке; нажатие отвечает" },
+      "fields": [
+        { "key": "who", "type": "text", "label": { "en": "Whom to greet", "ru": "С кем здороваться" },
+          "placeholder": { "en": "world", "ru": "мир" } }
+      ]
+    }
+  ]
+}

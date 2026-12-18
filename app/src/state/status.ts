@@ -13,7 +13,7 @@ import { readBoard } from './boardlog';
 import { fixUids } from '../lib/plugins';
 import { save, startHistory } from './config';
 import { applyBlur, applyGlass, glassMode } from './glass';
-import { onPluginState, pluginRuntime, setPluginStates, setPlugins } from './plugins';
+import { devMode, onPluginLog, onPluginState, pluginRuntime, setPluginStates, setPlugins, showPlugin } from './plugins';
 import { selectKey, typing } from './nav';
 import { key, logTab, openAct, sel, tab } from './ui';
 
@@ -65,6 +65,10 @@ export async function start(): Promise<void> {
   await listen('log', onLog);
   await listen('plugin_state', onPluginState);
   await listen('plugin_runtime', r => { pluginRuntime.value = r; });
+  await listen('plugins', setPlugins);
+  await listen('dev', m => { devMode.value = m; });
+  await listen('plugin_log', onPluginLog);
+  await listen('show_plugin', showPlugin);
   const st = await invoke('get_state');
   // у каждого действия плагина - свой uid (файл правили руками, старая копия кнопки): поправить до начала истории
   // правок, иначе ⌘Z вернул бы пустые; поправили - сохранить
@@ -91,6 +95,7 @@ export async function start(): Promise<void> {
   setPlugins(st.plugins);
   setPluginStates(st.pluginStates || []);
   pluginRuntime.value = st.pluginRuntime || [];
+  devMode.value = st.dev || { on: false, folders: [] };
   config.value = st.config;            // окно рисует настройки с этого момента
   if (fixed) save();
   loadView();

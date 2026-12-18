@@ -3,11 +3,17 @@
 // в PluginInfo переводит этот файл - упрощённо, как plugins.rs (тексты по-русски, разрешения словами).
 // Что отвечает их код (списки, «Сейчас играет», вход) - в board.ts.
 // «Установить из файла…» в демо предлагает вымышленный плагин «Созвоны» - с разрешением keyboard, чтобы было видно
-// предупреждение в окне установки
+// предупреждение в окне установки, и программой (Zoom), которой «нет на компьютере».
+// Режим разработчика: «Счётчик» из sdk/examples/counter подключён папкой, «Подключить папку…» подключает «Привет, мир»
+// (sdk/examples/hello)
 import type { PluginField } from '../gen/PluginField';
 import type { PluginInfo } from '../gen/PluginInfo';
 import type { PluginPreview } from '../gen/PluginPreview';
 import { MAC } from '../lib/platform';
+import counterIcon from '../../../sdk/examples/counter/icon.svg?raw';
+import counter from '../../../sdk/examples/counter/manifest.json?raw';
+import helloIcon from '../../../sdk/examples/hello/icon.svg?raw';
+import hello from '../../../sdk/examples/hello/manifest.json?raw';
 import obsidianIcon from '../../../plugins/obsidian/icon.svg?raw';
 import obsidian from '../../../plugins/obsidian/manifest.json?raw';
 import spotifyIcon from '../../../plugins/spotify/icon.svg?raw';
@@ -69,10 +75,17 @@ function info(json: string, icon: string): PluginInfo {
     }),
     settings: (m.settings || []).filter(here).map(field),
     code: !!m.main,
+    dev: null, replaces: null, appMissing: false,
   };
 }
 
 export const DEMO_PLUGINS: PluginInfo[] = [info(obsidian, obsidianIcon), info(spotify, spotifyIcon)];
+
+/** Папки разработки: что лежит в какой (как прочитала бы их программа) */
+export const DEMO_DEV: Record<string, PluginInfo> = {
+  '~/Projects/deckling/counter': { ...info(counter, counterIcon), dev: '~/Projects/deckling/counter' },
+  '~/Projects/deckling/hello': { ...info(hello, helloIcon), dev: '~/Projects/deckling/hello' },
+};
 
 /** Чужой плагин из файла: только шаблоны с сочетаниями клавиш - поэтому разрешение keyboard и предупреждение */
 const MEETINGS_ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="b" x2="0" y2="1"><stop offset="0" stop-color="#5aa9ff"/><stop offset="1" stop-color="#1f6fe0"/></linearGradient></defs>
@@ -83,13 +96,14 @@ export const DEMO_FILE = '~/Downloads/meetings-1.0.0.deckling';
 export const DEMO_MEETINGS: PluginPreview = {
   installed: null,
   added: ['keyboard'],
-  plugin: info(JSON.stringify({
+  plugin: { ...info(JSON.stringify({
     id: 'com.example.meetings', name: { en: 'Meetings', ru: 'Созвоны' }, version: '1.0.0', os: ['mac', 'windows'], author: 'Иван Петров',
+    app: { name: 'Zoom', bundleId: 'us.zoom.xos' },
     description: { ru: 'Микрофон, камера и выход из встречи одной кнопкой' }, permissions: ['keyboard'],
     actions: [
       { id: 'mic', name: { ru: 'Микрофон вкл/выкл' }, run: [{ type: 'hotkey', keys: 'cmd+shift+a' }] },
       { id: 'cam', name: { ru: 'Камера вкл/выкл' }, run: [{ type: 'hotkey', keys: 'cmd+shift+v' }] },
       { id: 'leave', name: { ru: 'Выйти из встречи' }, fields: [{ key: 'keys', type: 'hotkey', label: { ru: 'Сочетание' }, default: 'cmd+w' }], run: [{ type: 'hotkey', keys: '{{keys}}' }] },
     ],
-  }), MEETINGS_ICON),
+  }), MEETINGS_ICON), appMissing: true },
 };

@@ -1,0 +1,16 @@
+{
+  "name": "deckling-plugin-spotify",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "deckling dev",
+    "build": "deckling build",
+    "check": "tsc --noEmit",
+    "validate": "deckling validate",
+    "pack": "deckling pack --out ../dist"
+  },
+  "devDependencies": {
+    "@deckling/sdk": "^1.0.0",
+    "typescript": "^7.1.2"
+  }
+}

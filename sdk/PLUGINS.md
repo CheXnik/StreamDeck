@@ -9,9 +9,10 @@ The exact types are in [src/api.ts](src/api.ts) (with the runtime globals in [sr
 [manifest.schema.json](manifest.schema.json) checks a manifest in the editor. If they disagree with this text,
 one of them is a bug.
 
-> **Status: draft of API 1.** Since 0.14.0 the app installs plugins from a file and runs templates; since 0.15.0 it runs
+> **Status: API 1.** Since 0.14.0 the app installs plugins from a file and runs templates; since 0.15.0 it runs
 > plugin code (`main`) in its own process, shows state on the keys and the LED strip, builds lists and signs in.
-> The SDK package `@deckling/sdk` ships in 0.16.0. Until then API 1 may still change; from then on it only grows
+> Since 0.16.0 there is the SDK — the package `@deckling/sdk` with the types and the `deckling` command line — and the
+> app's developer mode, which runs a plugin straight from its folder (see "SDK"). From now on API 1 only grows
 > (see "Versions").
 
 "Stream Deck" is a trademark of Elgato. Deckling has nothing to do with Elgato's `.sdPlugin` format or their SDK.
@@ -117,8 +118,9 @@ The smallest plugin is a manifest and an icon:
 ```
 
 The program counts as installed if, on macOS, an app with `bundleId` is installed, or, on any OS, some program
-handles `scheme:` links. On Windows only `scheme` is used. The app uses this to suggest the plugin to people who have
-the program and to say "Spotify is not installed" on the plugin's card. It never blocks installing or running.
+handles `scheme:` links. On Windows only `scheme` is used. The app says "Spotify is not found on this computer" on the
+plugin's card and in the install dialog (since 0.16.0), and will use it to suggest the plugin to people who have the
+program. It never blocks installing or running.
 
 ### Actions
 
@@ -266,10 +268,14 @@ playlist with a quote); the values come from the person's own settings.
 
 ### Building
 
-The SDK's `build` command (stage 5) bundles `src/plugin.ts` and its dependencies with esbuild:
-`format: "esm"`, `platform: "neutral"`, `target: "es2023"`, `external: ["@deckling/sdk"]`, no minification,
-source map inline (errors in the log point into the TypeScript). Type checking uses `"lib": ["es2023"]` and
-`"types": []`, plus the SDK's globals: the DOM or Node typings would promise globals that do not exist.
+`deckling build` (see "SDK") bundles `src/plugin.ts` and its dependencies with esbuild into the manifest's `main`:
+`format: "esm"`, `platform: "neutral"` (with `mainFields: ["module", "main"]`, so npm packages resolve),
+`target: "es2023"`, `external: ["@deckling/sdk"]`, no minification, source map inline but without the sources
+(`sourcesContent: false`): the host maps the places in error stacks to the TypeScript (`plugin.js:41:13` becomes
+`src/plugin.ts:27:9` in the log), and the package still carries no source code. Anything else left outside the
+bundle fails the build. Before bundling it checks the types with the plugin's own TypeScript (`tsc --noEmit`), with
+`"lib": ["es2023"]` and `"types": []` plus the SDK's globals (`tsconfig.plugin.json` of the package): the DOM or
+Node typings would promise globals that do not exist.
 
 ### The module
 
@@ -411,6 +417,64 @@ program must not start it. On Windows it always rejects with `unsupported`.
 | `ctx.every` | at least every 250 ms |
 | `image` in state | 256 KB |
 
+## SDK
+
+The npm package `@deckling/sdk` (Node 20.12 or newer): the types of `'@deckling/sdk'` and the command line `deckling`.
+It is not on npm yet: in this repository `npm install` in the root builds it and links it to the examples and the
+official plugins, and `node_modules/.bin/deckling` runs it.
+
+```sh
+npx @deckling/sdk create my-plugin   # or: npm install --save-dev @deckling/sdk, then npx deckling …
+cd my-plugin && npm install
+npm run dev                          # deckling dev
+```
+
+| command | what it does |
+|---|---|
+| `deckling create <folder>` | a new plugin in TypeScript: `manifest.json`, `icon.svg`, `src/plugin.ts`, `package.json` with the scripts below, `tsconfig.json`. Asks for the name and the id on a terminal; `--name`, `--id`, `--yes` |
+| `deckling dev [folder]` | runs the plugin in the app straight from its folder (see "Developer mode"): builds, links the folder, rebuilds on every save of the sources, the manifest or the icons, checks the manifest and asks the app to reload the plugin; checks the types after each build without holding up the reload; prints the plugin's log until Ctrl+C |
+| `deckling build [folder]` | checks the manifest and the types, bundles the code (see "Code: building"). `--no-check` skips the types |
+| `deckling validate [folder]` | `manifest.json` against the schema and the rules beyond it (see "Inside the app: checks beyond the schema"), and the files it names. Lists every problem with its place: `actions[2].run[0].key: …` |
+| `deckling pack [folder]` | builds, validates and packs into `dist/<last part of the id>-<version>.deckling` (`--out <dir>`), printing its SHA-256. Hidden files, `node_modules`, the sources and the tooling (`src/`, `test/`, `dist/`, `package.json`, lock files, `tsconfig*.json`, `*.ts`, `*.map`, `*.md`) stay out; everything else in the folder goes in |
+
+A plugin folder made by `create`:
+
+```
+my-plugin/
+├── manifest.json        "$schema": "./node_modules/@deckling/sdk/manifest.schema.json"
+├── icon.svg
+├── src/plugin.ts        import { action, definePlugin, sd } from '@deckling/sdk'
+├── package.json         scripts: dev, build, check, validate, pack
+└── tsconfig.json        { "extends": "@deckling/sdk/tsconfig.plugin.json", "include": ["src"] }
+```
+
+The package also holds this file (`PLUGINS.md`) and `manifest.schema.json`. Two examples are in the repository:
+`sdk/examples/hello` (a greeting on the key cap: `appear`, `run`, `setState`, a form field) and `sdk/examples/counter`
+(an indicator: state on the key cap, an LED of the strip, `sd.storage`, `ctx.trigger`).
+
+### Developer mode
+
+The app's Plugins tab has a "Developer mode" switch at the bottom of its list. With it on, the app loads plugins
+straight from linked folders, without packing and installing them:
+
+- A folder is linked by `deckling dev` or by "Link a folder…" in the Plugins tab, and stays linked until "Unlink" on
+  its card. Links and the switch are kept by the app (`dev.json` next to its `config.json`).
+- A plugin from a folder goes through the same checks as an install, except the version. It works like an installed
+  one, keeps the same settings, data, secrets and sign-ins (they belong to its id) and **wins over an installed plugin
+  with the same id** while its folder is linked: the official plugins are debugged on the keys that already use them.
+  Two linked folders with the same id: the second one is refused.
+- The app does not watch the folder. It reads it again on "Reload" on the plugin's card, or when `deckling dev` asks
+  after a build; then it restarts the plugin's process.
+- The card shows the folder and the plugin's log (`sd.log`, `console`, errors, the process starting and crashing).
+  In developer mode every plugin with code shows its log and gets a "Restart" button.
+
+How `deckling dev` reaches the app: it starts the app's executable once more with `--dev-link <folder>` or
+`--dev-reload <folder>`. The app runs only once, so that second start hands its arguments to the running copy and
+quits at once. When the app is not running, it starts with the folder linked (on macOS through `open`, so that macOS
+sees the app itself, not a child of the terminal). `deckling dev` looks for the app in `/Applications` and
+`~/Applications` on macOS (then by its bundle id), in `%LOCALAPPDATA%\StreamDeck` and `%ProgramFiles%\StreamDeck` on
+Windows; `DECKLING_APP` points to it elsewhere. The plugin's log comes from the app's log file, `streamdeck.log`.
+
 ## Permissions
 
 A plugin can do only what its manifest asks for, and the person agrees to it when installing. Built-in actions that
@@ -494,11 +558,9 @@ asks again; one that asks for fewer updates quietly. Templates use the same perm
   opening it to others will not change the format. Each entry: `id`, `name`, `version`, `api`, `os`, `url` of the
   `.deckling`, its `sha256` and `size`. The app checks the SHA-256 before installing. Signing plugins — if it
   becomes necessary.
-- **The SDK** (0.16.0): the npm package `@deckling/sdk` with the types and a command line: `create` (a new plugin
-  in TypeScript), `dev` (link a folder to the app, restart the plugin on save, its log in the terminal), `build`,
-  `validate`, `pack` (into `.deckling`). The official plugins (Spotify, Obsidian) live in `plugins/` of this
-  repository and are built with the same SDK. Until it ships, `npm run plugins` in `app/` zips each `plugins/<name>/`
-  into `plugins/dist/<name>-<version>.deckling`; the app's own tests check their manifests.
+- **The SDK** (0.16.0): see "SDK". The official plugins (Spotify, Obsidian) live in `plugins/` of this repository and
+  are built with the same SDK: `npm run plugins` (in the root or in `app/`) runs `deckling pack` for each into
+  `plugins/dist/<name>-<version>.deckling`; the app's own tests check their manifests and run their code.
 
 ## Examples
 
@@ -691,7 +753,7 @@ export default definePlugin({
 
 ## Inside the app
 
-For whoever builds the plugin support into the app (stages 3–6 of the plan). Plugin authors do not need this.
+For whoever builds the plugin support into the app (stages 3–6 of the plan) and the SDK. Plugin authors do not need this.
 
 ### Where things are
 
@@ -812,6 +874,30 @@ for the thread that waits for it. Hold: `Hold::End` sends `end`.
   an instance: title and image for the key cap) and `plugin_runtime` (running, paused).
 - `sd.fetch` uses the system's TLS (Security.framework, SChannel) and its root certificates.
 
+### Developer mode and the SDK in the app (0.16.0)
+
+- `src-tauri/src/dev.rs`: whether developer mode is on and which folders are linked, kept in `dev.json` next to
+  `config.json`. Only the app writes it: the window asks (`dev_set`, `dev_link`, `dev_unlink`, `dev_reload`), and so
+  does `deckling dev`, through a second start of the app (`--dev-link`, `--dev-reload`; `single-instance` hands its
+  arguments to the running copy, which handles them in its callback; a first start with them handles them after setup).
+  Not in `config.json`: the window sends the whole settings, and a folder linked from a terminal would be lost.
+- `plugins.rs` keeps the plugins of linked folders next to the installed ones (`set_dev`, `reload_dev`): `get(id)`
+  takes a folder's first, `list()` shows an installed plugin that a folder replaces only as the folder's
+  (`PluginInfo.dev`, `replaces`). A folder that does not load is listed by `dev:<folder>` with its problem.
+  After any change the app restarts the processes of the plugins concerned (`Hosts::plugin_changed`, which also forgets
+  which actions have `appear`: a folder's code changes without a new version) and sends the window `plugins` and `dev`.
+- The plugin's log for the window: `diag` hands every line about a plugin (target `plugin:<id>`, or target `plugin`
+  starting with its id) to the window as `plugin_log` while developer mode is on; `plugin_log` (command) gives the
+  last lines from memory. `show_plugin` opens the Plugins tab on a folder `deckling dev` just linked.
+- Source maps (`host/sourcemap.rs`): the host reads the inline map at the end of `main` and rewrites `plugin.js:L:C`
+  in the texts it logs and in load errors.
+- `app` (`app_found` in `plugins.rs`): macOS — `NSWorkspace` by bundle id, then the handler of `scheme://`; Windows —
+  `HKEY_CLASSES_ROOT\<scheme>` with a `URL Protocol` value. `PluginInfo.appMissing` is worked out on every `list()`.
+- The SDK (`sdk/`): `src/api.ts` imports `Action` from `app/src/gen`; `npm run build` in `sdk/` copies those generated
+  files into `dist/gen/` and points the types there, since a published package cannot reach into the app. The command
+  line is `cli/*.ts`, bundled into `dist/cli.js`. In this repository `sdk/`, `sdk/examples/*` and `plugins/*` are npm
+  workspaces of the root `package.json`: one `npm install` in the root links them and builds the SDK.
+
 ### Checks beyond the schema
 
 The schema checks shapes. The app (when installing) and `validate` (SDK) also check:
@@ -836,7 +922,10 @@ The schema checks shapes. The app (when installing) and `validate` (SDK) also ch
   `BuiltinAction` in `api.ts` follows by itself (the types come from `app/src/gen`).
 - **`Manifest` and the field types in `api.ts` ↔ `manifest.schema.json`.**
 - **`api.ts` ↔ the host.** What `sd` and the runtime globals offer is what `api.ts` and `globals.d.ts` say.
-- When the SDK is published, the types from `app/src/gen` go into the package with it: the package cannot import
+- **The checks beyond the schema: `check_rules` in `plugins.rs` ↔ `sdk/cli/rules.ts`** (`validate`). The SDK's tests
+  (`npm test` in the root) run the repository's plugins and broken manifests through it.
+- The types from `app/src/gen` go into the package when it is built (`sdk/scripts/build.ts`): the package cannot import
   from the app.
 
-Check the types: `app/node_modules/.bin/tsc -p sdk` (from the repository root).
+Check the types: `npm run check` in the root (the SDK, its command line, the examples and the official plugins);
+`npm run check` in `app/` checks `sdk/src` against the app's generated types too.

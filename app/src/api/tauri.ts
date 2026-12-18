@@ -1,18 +1,21 @@
 // ================================================ // СВЯЗЬ С ПРОГРАММОЙ
 // Программа (Rust) держит связь с платой и выполняет бинды. Окно только правит настройки: после каждой правки они
 // целиком уходят программе (save_config), а программа присылает события: status - связь с платой, key - нажатия
-// (подсветить кнопку), log - журнал, plugin_state и plugin_runtime - плагины с кодом. Типы - из Rust (src/gen, ts-rs: cargo test)
+// (подсветить кнопку), log - журнал, plugin_state и plugin_runtime - плагины с кодом, plugins, dev, plugin_log и show_plugin -
+// режим разработчика плагинов. Типы - из Rust (src/gen, ts-rs: cargo test)
 // Новая команда окна: функция в main.rs + generate_handler! + строка в Commands здесь
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen as tauriListen } from '@tauri-apps/api/event';
 import type { Action } from '../gen/Action';
 import type { Config } from '../gen/Config';
+import type { DevMode } from '../gen/DevMode';
 import type { Fill } from '../gen/Fill';
 import type { InputSource } from '../gen/InputSource';
 import type { KeyNote } from '../gen/KeyNote';
 import type { LogLine } from '../gen/LogLine';
 import type { Monitor } from '../gen/Monitor';
 import type { PluginInfo } from '../gen/PluginInfo';
+import type { PluginLogLine } from '../gen/PluginLogLine';
 import type { PluginOption } from '../gen/PluginOption';
 import type { PluginPreview } from '../gen/PluginPreview';
 import type { PluginRuntime } from '../gen/PluginRuntime';
@@ -62,6 +65,12 @@ export interface Commands {
   plugin_sign_in: [{ id: string; key: string }, void];                        // отвечает, когда человек вошёл в браузере
   plugin_sign_out: [{ id: string; key: string }, void];
   restart_plugin: [{ id: string }, void];
+  // режим разработчика: плагины из папок без установки (dev.rs)
+  dev_set: [{ on: boolean }, void];
+  dev_link: [{ folder: string }, string];       // ответ - id плагина из этой папки
+  dev_unlink: [{ folder: string }, void];
+  dev_reload: [{ folder: string }, void];       // «Обновить»: прочитать папку заново и перезапустить код
+  plugin_log: [{ id: string }, PluginLogLine[]]; // последние строки журнала плагина
 }
 
 type Args<K extends keyof Commands> = undefined extends Commands[K][0] ? [args?: Commands[K][0]] : [args: Commands[K][0]];
@@ -77,6 +86,10 @@ export interface Events {
   log: LogLine;
   plugin_state: PluginStateNote;     // состояние экземпляра на кнопке (подпись, картинка); state null - стёрто
   plugin_runtime: PluginRuntime[];   // процессы плагинов: работают, на паузе - список целиком
+  plugins: PluginInfo[];             // список плагинов изменился не по просьбе окна (deckling dev перечитал папку)
+  dev: DevMode;                      // режим разработчика: включён ли, какие папки подключены
+  plugin_log: PluginLogLine;         // новая строка журнала плагина (только в режиме разработчика)
+  show_plugin: string;               // открыть вкладку «Плагины» на этом плагине (deckling dev подключил папку)
 }
 
 export function listen<K extends keyof Events>(ev: K, cb: (payload: Events[K]) => void) {

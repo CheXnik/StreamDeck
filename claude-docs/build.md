@@ -6,6 +6,7 @@
 |---|---|---|
 | `app/` (Rust или окно `src/`) | `cd app && npm run build` | `app/src-tauri/target/release/bundle/macos/StreamDeck.app` и `bundle/dmg/*.dmg` |
 | `firmware/` | `~/.platformio/penv/bin/pio run -e esp32c3`, **и потом программу** (`npm run build`) | `firmware/.pio/build/esp32c3/` |
+| `sdk/`, `plugins/` | в корне: `npm run sdk` (пакет), `npm test`, `npm run check`; плагины — `npm run plugins` | `sdk/dist/`, `plugins/dist/*.deckling` |
 
 - **Программа несёт прошивку в себе.** `npm run build` сам собирает прошивку (`scripts/firmware.ts`) и вкладывает её.
   Поменял прошивку — пересобери и программу: только так новая прошивка попадёт к человеку, и он прошьёт плату

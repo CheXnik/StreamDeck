@@ -1,7 +1,7 @@
 {
-  // Type check of the SDK, before it has its own package (stage 5):
-  //   app/node_modules/.bin/tsc -p sdk
-  // Same settings as plugin code: only ECMAScript and the runtime globals of src/globals.d.ts, no DOM, no Node.
+  // Type check of the API types (src/): npm run check in sdk/ (it also checks the command line, cli/tsconfig.json).
+  // Same settings as plugin code (tsconfig.plugin.json): only ECMAScript and the runtime globals of src/globals.d.ts,
+  // no DOM, no Node. In the repository src/api.ts takes Action from the app (app/src/gen); the package gets a copy (scripts/build.ts).
   "compilerOptions": {
     "target": "es2022",
     "lib": ["es2023"],

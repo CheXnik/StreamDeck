@@ -1,0 +1,48 @@
+{
+  "name": "@deckling/sdk",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Types and command line for Deckling plugins: new actions for the keys of the StreamDeck app",
+  "keywords": ["deckling", "streamdeck", "plugin", "macro pad"],
+  "type": "module",
+  "bin": {
+    "deckling": "bin/deckling.js"
+  },
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts"
+    },
+    "./tsconfig.plugin.json": "./tsconfig.plugin.json",
+    "./manifest.schema.json": "./manifest.schema.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "templates",
+    "manifest.schema.json",
+    "tsconfig.plugin.json",
+    "PLUGINS.md",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20.12"
+  },
+  "scripts": {
+    "build": "tsx scripts/build.ts",
+    "check": "tsc --noEmit -p . && tsc --noEmit -p cli",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "ajv": "^8.17.1",
+    "esbuild": "^0.28.2",
+    "fflate": "^0.8.4"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vitest": "^3.2.7"
+  }
+}

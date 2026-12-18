@@ -3,8 +3,10 @@
 // Закрыл окно - программа работает дальше, иконка в трее. Выход - через меню этой иконки.
 //
 // Окно говорит с программой командами (get_state, save_config, ...), а программа сообщает окну
-// события: status (связь с платой), key (нажатия - подсветить кнопку), log (журнал), plugin_state и plugin_runtime.
+// события: status (связь с платой), key (нажатия - подсветить кнопку), log (журнал), plugin_state и plugin_runtime;
+// режим разработчика плагинов (dev.rs) - plugins, dev, plugin_log, show_plugin.
 // Тот же файл программы с флагом --plugin-host - процесс плагина (host/): main() отдаёт его туда до Tauri.
+// Второй запуск с --dev-link/--dev-reload <папка> (deckling dev) отдаёт папку разработки первой копии и выходит.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")] // без чёрного окна консоли на Windows
 
 mod actions;
@@ -12,6 +14,7 @@ mod boardlog;
 mod claude;
 mod config;
 mod deck;
+mod dev;
 mod diag;
 mod flash;
 mod host;
@@ -56,6 +59,7 @@ struct App {
     deck: Sender<DeckMsg>,
     jobs: Sender<Job>,
     hosts: Hosts, // процессы плагинов с кодом (plugin_host.rs)
+    dev: Arc<dev::Dev>, // режим разработчика плагинов: папки разработки (dev.json)
     config_path: PathBuf,
     shot_folder: PathBuf, // папка скриншотов, если в настройках не задана
     log_dir: PathBuf,     // папка журналов: технический журнал (diag.rs) и сохранённые журналы платы
@@ -82,6 +86,7 @@ struct Snapshot {
     plugins: Vec<plugins::PluginInfo>, // установленные плагины (plugins.rs)
     plugin_states: Vec<plugin_host::PluginStateNote>, // состояния экземпляров на кнопках (подпись, картинка)
     plugin_runtime: Vec<plugin_host::PluginRuntime>,  // процессы плагинов: работают, на паузе
+    dev: dev::DevMode,                                // режим разработчика плагинов: включён ли, какие папки
 }
 
 fn main_window(app: &AppHandle) -> Option<&tauri::utils::config::WindowConfig> {
@@ -187,6 +192,7 @@ fn get_state(handle: AppHandle, app: State<'_, App>) -> Snapshot {
         plugins: plugins::list(),
         plugin_states: app.hosts.states(),
         plugin_runtime: app.hosts.runtime(),
+        dev: app.dev.get(),
     }
 }
 
@@ -341,6 +347,115 @@ async fn plugin_sign_out(app: State<'_, App>, id: String, key: String) -> Result
 fn restart_plugin(app: State<'_, App>, id: String) {
     diag::info("plugin", format!("{id}: restart from the window"));
     app.hosts.restart(&id);
+}
+
+// ================================================ // РЕЖИМ РАЗРАБОТЧИКА ПЛАГИНОВ (dev.rs)
+// Плагины из папок разработки без установки. Включить, подключить и отключить папку, «Обновить» (перечитать папку
+// и перезапустить код) - из окна; подключить и перечитать - ещё и deckling dev вторым запуском программы (dev_arg).
+// После любой перемены окно получает список плагинов (plugins) и режим (dev): перемена могла прийти не от него
+
+/// Папки разработки в памяти - по dev.json (режим выключен - никаких); процессы затронутых плагинов - перезапустить
+fn dev_apply(app: &App) {
+    let (changed, notes) = plugins::set_dev(&app.dev.active());
+    dev_after(app, changed, notes);
+}
+
+fn dev_after(app: &App, changed: std::collections::BTreeSet<String>, notes: Vec<String>) {
+    for n in notes {
+        if n.contains(" is broken") { diag::warn("plugin", n) } else { diag::info("plugin", n) }
+    }
+    for id in &changed {
+        app.hosts.plugin_changed(id);
+    }
+    app.hub.send(UiEvent::Plugins(plugins::list()));
+    app.hub.send(UiEvent::Dev(app.dev.get()));
+}
+
+/// Перечитать папку разработки (её собрали): ещё не подключена - подключить
+fn dev_reload_folder(app: &App, folder: &std::path::Path) -> Result<(), String> {
+    if !app.dev.linked(folder) {
+        app.dev.link(folder)?;
+        dev_apply(app);
+        return Ok(());
+    }
+    let (changed, note) = plugins::reload_dev(folder);
+    match note {
+        Some(n) => dev_after(app, changed, vec![n]),
+        None => dev_apply(app), // режим выключен или папки ещё нет в памяти
+    }
+    Ok(())
+}
+
+/// id плагина, который читается из папки (для окна: открыть его карточку)
+fn dev_plugin_id(folder: &std::path::Path) -> String {
+    let f = folder.display().to_string();
+    plugins::list().into_iter().find(|p| p.dev.as_deref() == Some(f.as_str())).map_or_else(|| plugins::dev_key(folder), |p| p.id)
+}
+
+/// Второй запуск программы (deckling dev) или первый с такими аргументами: подключить или перечитать папку
+fn dev_arg(handle: &AppHandle, arg: dev::DevArg) {
+    let Some(app) = handle.try_state::<App>() else { return }; // программа ещё запускается
+    match arg {
+        dev::DevArg::Link(folder) => {
+            diag::info("plugin", format!("deckling dev links {}", folder.display()));
+            match app.dev.link(&folder) {
+                Ok(_) => {
+                    dev_apply(&app);
+                    if !app.dev.get().on {
+                        app.hub.log(Level::Warn, format!("Папка плагина {} подключена, но режим разработчика выключен — включи его на вкладке «Плагины»", folder.display()));
+                    }
+                    show_window(handle);
+                    app.hub.send(UiEvent::ShowPlugin(dev_plugin_id(&folder)));
+                }
+                Err(e) => app.hub.log(Level::Error, format!("Папка плагина не подключилась: {e}")),
+            }
+        }
+        dev::DevArg::Reload(folder) => {
+            diag::debug("plugin", format!("deckling dev reloads {}", folder.display()));
+            if let Err(e) = dev_reload_folder(&app, &folder) {
+                app.hub.log(Level::Error, format!("Папка плагина не перечиталась: {e}"));
+            }
+        }
+    }
+}
+
+// Переключатель «Режим разработчика» на вкладке «Плагины»
+#[tauri::command]
+async fn dev_set(app: State<'_, App>, on: bool) -> Result<(), String> {
+    app.dev.set_on(on)?;
+    diag::info("plugin", format!("developer mode {}", if on { "on" } else { "off" }));
+    dev_apply(&app);
+    Ok(())
+}
+
+// «Подключить папку…»: путь из системного окна выбора папки
+#[tauri::command]
+async fn dev_link(app: State<'_, App>, folder: String) -> Result<String, String> {
+    let folder = PathBuf::from(folder);
+    app.dev.link(&folder)?;
+    diag::info("plugin", format!("folder {} linked from the window", folder.display()));
+    dev_apply(&app);
+    Ok(dev_plugin_id(&folder))
+}
+
+// «Отключить папку»: плагин из неё пропадает (установленный с тем же id - снова на месте); кнопки остаются как были
+#[tauri::command]
+async fn dev_unlink(app: State<'_, App>, folder: String) -> Result<(), String> {
+    app.dev.unlink(&folder)?;
+    dev_apply(&app);
+    Ok(())
+}
+
+// «Обновить» на карточке плагина из папки: прочитать папку заново и перезапустить его код
+#[tauri::command]
+async fn dev_reload(app: State<'_, App>, folder: String) -> Result<(), String> {
+    dev_reload_folder(&app, std::path::Path::new(&folder))
+}
+
+// Журнал плагина на его карточке (режим разработчика): последние строки из памяти, новые придут событием plugin_log
+#[tauri::command]
+fn plugin_log(id: String) -> Vec<diag::PluginLogLine> {
+    diag::plugin_lines(&id, 300)
 }
 
 /// Открыть адрес в браузере (вход OAuth)
@@ -657,7 +772,11 @@ fn main() {
     }
     tauri::Builder::default()
         // второй запуск (например, ещё раз из Launchpad) не дерётся за порт, а показывает окно первого
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_window(app)))
+        // deckling dev запускает программу ещё раз с папкой разработки: её - первой копии, окно не показывать
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| match dev::parse_args(&args) {
+            Some(arg) => dev_arg(app, arg),
+            None => show_window(app),
+        }))
         // при входе в систему запускается с --hidden: сразу в трей, без окна
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
         .plugin(tauri_plugin_dialog::init())
@@ -673,6 +792,11 @@ fn main() {
             for n in plugins::init(config_path.with_file_name("plugins")) {
                 if n.contains(" is broken") { diag::warn("plugin", n) } else { diag::info("plugin", n) }
             }
+            // и плагины из папок разработки, если режим разработчика включён (dev.rs)
+            let dev = Arc::new(dev::Dev::load(config_path.with_file_name("dev.json")));
+            for n in plugins::set_dev(&dev.active()).1 {
+                if n.contains(" is broken") { diag::warn("plugin", n) } else { diag::info("plugin", n) }
+            }
 
             let handle = app.handle().clone();
             let ui: Ui = Arc::new(move |ev| {
@@ -682,9 +806,22 @@ fn main() {
                     UiEvent::Log(l) => handle.emit("log", l),
                     UiEvent::PluginState(n) => handle.emit("plugin_state", n),
                     UiEvent::PluginRuntime(r) => handle.emit("plugin_runtime", r),
+                    UiEvent::Plugins(list) => handle.emit("plugins", list),
+                    UiEvent::Dev(m) => handle.emit("dev", m),
+                    UiEvent::PluginLog(l) => handle.emit("plugin_log", l),
+                    UiEvent::ShowPlugin(id) => handle.emit("show_plugin", id),
                 };
             });
             let hub = Hub::new(config, ui);
+            // журнал плагинов - окну, пока включён режим разработчика (карточка плагина показывает его журнал)
+            let (tap_hub, tap_dev) = (hub.clone(), dev.clone());
+            diag::set_tap(move |l| {
+                if tap_dev.is_on() {
+                    if let Some(p) = l.for_plugin() {
+                        tap_hub.send(UiEvent::PluginLog(p));
+                    }
+                }
+            });
             hub.log(Level::Info, format!("StreamDeck {} запущен. Настройки: {}", env!("CARGO_PKG_VERSION"), config_path.display()));
             if let Some(note) = note {
                 hub.log(Level::Warn, note);
@@ -722,13 +859,17 @@ fn main() {
             hosts.set_jobs(jobs.clone());
             let view = hosts.clone();
             deck::spawn(hub.clone(), jobs.clone(), deck_tx.clone(), deck_rx, Box::new(move |page| view.board(page)));
-            app.manage(App { hub, deck: deck_tx, jobs, hosts, config_path, shot_folder, log_dir, capture: AtomicU64::new(0) });
+            app.manage(App { hub, deck: deck_tx, jobs, hosts, dev, config_path, shot_folder, log_dir, capture: AtomicU64::new(0) });
 
             tray(app)?;
             #[cfg(target_os = "macos")]
             glass_setup(app.handle());
             if !std::env::args().any(|a| a == "--hidden") {
                 show_window(app.handle());
+            }
+            // запущена deckling dev (не была запущена - он открыл её с папкой)
+            if let Some(arg) = dev::parse_args(&std::env::args().collect::<Vec<_>>()) {
+                dev_arg(app.handle(), arg);
             }
             Ok(())
         })
@@ -774,7 +915,12 @@ fn main() {
             set_plugin_secret,
             plugin_sign_in,
             plugin_sign_out,
-            restart_plugin
+            restart_plugin,
+            dev_set,
+            dev_link,
+            dev_unlink,
+            dev_reload,
+            plugin_log
         ])
         .build(tauri::generate_context!())
         .expect("не удалось запустить программу")

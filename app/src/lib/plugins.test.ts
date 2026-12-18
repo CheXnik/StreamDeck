@@ -12,7 +12,7 @@ const field = (key: string, type: string, extra: Partial<PluginField> = {}): Plu
 
 const OBS: PluginInfo = {
   id: 'deckling.obsidian', name: 'Obsidian', version: '1.0.0', description: null, author: null, homepage: null, color: null, icon: '', os: ['mac', 'windows'],
-  app: 'Obsidian', permissions: [], problem: null, settings: [], code: false,
+  app: 'Obsidian', permissions: [], problem: null, settings: [], code: false, dev: null, replaces: null, appMissing: false,
   actions: [{ id: 'open', name: 'Открыть заметку', description: null, icon: null, here: true, keyboard: false, indicator: false,
     fields: [field('vault', 'text', { required: true }), field('file', 'text', { default: 'Inbox' })] },
   { id: 'mac', name: 'Только Mac', description: null, icon: null, here: false, keyboard: false, indicator: false, fields: [] }],

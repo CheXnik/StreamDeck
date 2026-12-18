@@ -14,6 +14,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
+use ts_rs::TS;
 
 const RING: usize = 5000; // строк в памяти
 const MAX_FILE: u64 = 2 * 1024 * 1024; // один файл - не больше 2 МБ
@@ -86,14 +87,82 @@ pub fn init(dir: &Path) {
 pub fn log(lvl: Lvl, target: impl Into<Cow<'static, str>>, text: impl Into<String>) {
     let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
     let line = Line { at, lvl, target: target.into(), text: text.into() };
-    let mut d = diag();
-    if let Some(f) = d.file.as_mut() {
-        f.write(&(line.format(Clock::local(), true) + "\n"));
+    let tap = TAP.get().filter(|_| plugin_of(&line).is_some()).map(|_| line.clone());
+    {
+        let mut d = diag();
+        if let Some(f) = d.file.as_mut() {
+            f.write(&(line.format(Clock::local(), true) + "\n"));
+        }
+        if d.ring.len() >= RING {
+            d.ring.pop_front();
+        }
+        d.ring.push_back(line);
     }
-    if d.ring.len() >= RING {
-        d.ring.pop_front();
+    // уже без замка журнала: тот, кто слушает, может и сам что-то записать
+    if let (Some(f), Some(l)) = (TAP.get(), tap) {
+        f(&l);
     }
-    d.ring.push_back(line);
+}
+
+// ================================================ // ЖУРНАЛ ПЛАГИНА В ОКНЕ
+// Режим разработчика показывает на карточке плагина его журнал: строки с целью plugin:<id> (sd.log, console, stderr его
+// процесса) и записи программы о нём (цель plugin: запущен, упал…). Старые - из памяти (plugin_lines), новые - сразу
+// окну: их отдаёт set_tap
+
+type Tap = Box<dyn Fn(&Line) + Send + Sync>;
+static TAP: OnceLock<Tap> = OnceLock::new();
+
+/// Звать f с каждой новой строкой журнала, которая касается плагина (один раз за запуск)
+pub fn set_tap(f: impl Fn(&Line) + Send + Sync + 'static) {
+    let _ = TAP.set(Box::new(f));
+}
+
+/// Строка журнала плагина для окна
+#[derive(TS, serde::Serialize, Clone, Debug, PartialEq)]
+#[ts(export)]
+pub struct PluginLogLine {
+    #[ts(type = "number")] // в JSON - обычное число, не bigint
+    pub at: u64, // мс с 1970
+    pub level: String, // debug, info, warn, error
+    pub plugin: String,
+    pub app: bool, // запись программы о плагине (цель plugin), а не самого плагина
+    pub text: String,
+}
+
+/// Какого плагина строка: цель plugin:<id> - его собственная; цель plugin - о нём, если текст начинается с его id
+/// («com.example.counter: ready», «plugin com.example.counter 0.1.0 loaded…»)
+pub fn plugin_of(l: &Line) -> Option<&str> {
+    if let Some(id) = l.target.strip_prefix("plugin:") {
+        return Some(id);
+    }
+    if l.target != "plugin" {
+        return None;
+    }
+    let t = l.text.strip_prefix("plugin ").unwrap_or(&l.text);
+    let id = t.split([' ', ':']).next()?;
+    let ok = id.contains('.') && id.starts_with(|c: char| c.is_ascii_lowercase()) && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-');
+    ok.then_some(id)
+}
+
+impl Line {
+    pub fn for_plugin(&self) -> Option<PluginLogLine> {
+        let plugin = plugin_of(self)?.to_string();
+        let level = match self.lvl {
+            Lvl::Debug => "debug",
+            Lvl::Info => "info",
+            Lvl::Warn => "warn",
+            Lvl::Error => "error",
+        };
+        Some(PluginLogLine { at: self.at, level: level.into(), app: !self.target.starts_with("plugin:"), plugin, text: self.text.clone() })
+    }
+}
+
+/// Последние строки журнала плагина id из памяти (не больше max)
+pub fn plugin_lines(id: &str, max: usize) -> Vec<PluginLogLine> {
+    let d = diag();
+    let mut out: Vec<PluginLogLine> = d.ring.iter().rev().filter(|l| plugin_of(l) == Some(id)).take(max).filter_map(Line::for_plugin).collect();
+    out.reverse();
+    out
 }
 
 pub fn debug(target: impl Into<Cow<'static, str>>, text: impl Into<String>) {
@@ -232,6 +301,27 @@ mod tests {
         left.sort();
         assert_eq!(left, vec!["board-2.log", "board-3.log", "streamdeck.log"]);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn plugin_lines_by_id() {
+        let line = |target: &'static str, text: &str| Line { at: 1, lvl: Lvl::Info, target: target.into(), text: text.into() };
+        assert_eq!(plugin_of(&line("plugin:com.example.counter", "count 3")), Some("com.example.counter"));
+        assert_eq!(plugin_of(&line("plugin", "com.example.counter 0.1.0: process started")), Some("com.example.counter"));
+        assert_eq!(plugin_of(&line("plugin", "com.example.counter: ready")), Some("com.example.counter"));
+        assert_eq!(plugin_of(&line("plugin", "plugin com.example.counter 0.1.0 loaded from /p (developer mode)")), Some("com.example.counter"));
+        assert_eq!(plugin_of(&line("plugin", "plugin folder /p/x is broken: нет manifest.json")), None);
+        assert_eq!(plugin_of(&line("plugin", "/Users/me/Downloads/x-1.0.0.deckling refused: …")), None);
+        assert_eq!(plugin_of(&line("deck", "com.example.counter: x")), None);
+        let p = line("plugin", "com.example.counter: ready").for_plugin().unwrap();
+        assert!(p.app && p.level == "info" && p.plugin == "com.example.counter");
+        assert!(!line("plugin:com.example.counter", "hi").for_plugin().unwrap().app);
+        // из памяти - только строки этого плагина, по порядку
+        info("plugin:com.example.ringtest", "first");
+        info("plugin:com.example.other", "not mine");
+        info("plugin", "com.example.ringtest: ready");
+        let texts: Vec<String> = plugin_lines("com.example.ringtest", 10).into_iter().map(|l| l.text).collect();
+        assert_eq!(texts, vec!["first", "com.example.ringtest: ready"]);
     }
 
     #[test]

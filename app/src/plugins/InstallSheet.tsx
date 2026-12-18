@@ -27,6 +27,7 @@ export function InstallSheet() {
           </div>
         </header>
         {p.description && <p>{p.description}</p>}
+        {p.appMissing && <p class="hint warn">{p.app} не найден на этом компьютере: плагин поставится, но то, для чего ему нужен {p.app}, не сработает, пока его не поставят.</p>}
         <section>
           <h3>{p.permissions.length ? 'Плагину будет можно' : 'Разрешения'}</h3>
           {p.permissions.length ? (

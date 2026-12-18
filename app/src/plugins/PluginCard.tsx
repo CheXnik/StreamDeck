@@ -1,9 +1,11 @@
 // ================================================ // «ПЛАГИНЫ», СПРАВА: ОТКРЫТЫЙ ПЛАГИН
 // Как раздел «Платы»: заголовок со значком, группы строк (grouped) - включён ли, общие настройки (поля, секреты,
 // вход в аккаунт), действия, разрешения, где стоит, о плагине и «Удалить». Код плагина упал 3 раза за минуту
-// или не загрузился - ошибка и «Перезапустить». Плагинов нет - что это и как поставить.
+// или не загрузился - ошибка и «Перезапустить». Программы плагина (app) нет на компьютере - предупреждение.
+// Плагин из папки разработки (режим разработчика) - папка, «Обновить» и «Отключить папку» вместо «Удалить»; в режиме
+// разработчика у плагина с кодом - его журнал и «Перезапустить». Плагинов нет - что это и как поставить.
 // Рисует содержимое #plugin (секцию рисует App)
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { grouped } from '../board/grouped';
 import type { PluginField } from '../gen/PluginField';
 import type { PluginInfo } from '../gen/PluginInfo';
@@ -13,8 +15,9 @@ import { fieldValue, isOn, missing, osNames, usages } from '../lib/plugins';
 import { C } from '../state/app';
 import { selectKey, selectPage, showTab } from '../state/nav';
 import {
-  curPlugin, installFromFile, loadSecrets, pluginBusy, pluginSettings, removePlugin, restartPlugin, runtimeOf, saveSecret, secrets,
-  setEnabled, setPluginSetting, signIn, signingIn, signOut,
+  clearPluginLog, curPlugin, devMode, folderName, installFromFile, loadPluginLog, loadSecrets, pluginBusy, pluginLogs, pluginSettings,
+  reloadFolder, removePlugin, restartPlugin, runtimeOf, saveSecret, secrets, setEnabled, setPluginSetting, signIn, signingIn, signOut,
+  unlinkFolder,
 } from '../state/plugins';
 import { More, Toggle } from '../ui/controls';
 import { Icon } from '../ui/Icon';
@@ -23,19 +26,25 @@ import { toast } from '../ui/toast';
 export function PluginCard() {
   const p = curPlugin();
   if (!p) return <Intro />;
-  const c = C(), on = isOn(c, p.id), used = usages(c, p.id), run = runtimeOf(p.id);
-  const about: [string, string | null][] = [['Версия', p.version || null], ['Автор', p.author], ['Сайт', p.homepage], ['Работает с', p.app],
+  if (p.dev && p.id.startsWith('dev:')) return <BrokenFolder p={p} folder={p.dev} />;
+  const c = C(), on = isOn(c, p.id), used = usages(c, p.id), run = runtimeOf(p.id), dev = devMode.value.on;
+  const about: [string, string | null][] = [['Версия', p.version || null], ['Автор', p.author], ['Сайт', p.homepage],
+    ['Работает с', p.app && (p.appMissing ? p.app + ' — не найден' : p.app)],
     ['Системы', p.os.length ? osNames(p.os) : null], ['Код', p.code ? (run?.running ? 'работает сейчас' : 'запускается, когда нужен') : null],
-    ['Обозначение', p.id]];
+    ['Папка', p.dev], ['Обозначение', p.id]];
   return (
     <div class="scroll" key={p.id}>
       <div class="sec plgcard">
         <header class="plghead">
           {p.icon ? <img class="plgbig" src={p.icon} alt="" /> : <span class="bdg plgbig"><Icon name="puzzle" /></span>}
-          <div><h1>{p.name}</h1>{p.description && <p class="hint">{p.description}</p>}</div>
+          <div><h1>{p.name}{p.dev && <span class="plgtag">из папки</span>}</h1>{p.description && <p class="hint">{p.description}</p>}</div>
         </header>
         {grouped([
+          p.dev && <DevFolder p={p} folder={p.dev} />,
           p.problem && <div class="note bad"><span>{p.problem}</span></div>,
+          !p.problem && p.appMissing && (
+            <div class="note warn"><span><b>{p.app} не найден на этом компьютере.</b> Действия плагина, которым он нужен, не сработают, пока его не поставят. Плагин можно оставить.</span></div>
+          ),
           !p.problem && run?.paused && (
             <div class="note bad plgrun">
               <span>Код плагина остановлен. {run.paused}</span>
@@ -58,6 +67,8 @@ export function PluginCard() {
           p.problem ? null : p.permissions.length ? p.permissions.map(x => (
             <div class="perm"><span>{x.text}</span>{x.warn && <small class="warn"><Icon name="alert" />{x.warn}</small>}</div>
           )) : <p class="hint">Особых разрешений не просит: его действия безвредны — медиаклавиши, страницы, светодиоды и такое.</p>,
+          dev && p.code && <h2>Журнал плагина</h2>,
+          dev && p.code && <PluginLog id={p.id} restart={p.dev ? null : () => restartPlugin(p.id)} running={!!run?.running} />,
           <h2>Где стоит</h2>,
           used.length ? used.map(u => (
             <button class="plguse" onClick={() => { showTab('keys'); selectPage(u.page); selectKey(u.key); }}>
@@ -66,8 +77,72 @@ export function PluginCard() {
           )) : <p class="hint">Пока ни на одной кнопке: выбери кнопку и добавь действие из группы «{p.name}».</p>,
           <hr />,
           <dl class="kv">{about.filter(([, v]) => v).map(([k, v]) => [<dt>{k}</dt>, <dd>{v}</dd>])}</dl>,
-          <div class="btns"><Remove p={p} /></div>,
+          <div class="btns">{p.dev ? <button class="btn" onClick={() => unlinkFolder(p.dev!)}><Icon name="x" />Отключить папку</button> : <Remove p={p} />}</div>,
         ])}
+      </div>
+    </div>
+  );
+}
+
+/** Плагин из папки разработки: откуда он, «Обновить» (программа сама папку не перечитывает) и «Отключить папку» */
+function DevFolder({ p, folder }: { p: PluginInfo; folder: string }) {
+  return (
+    <div class="note plgdevnote">
+      <span>{p.replaces
+        ? <>Из папки разработки — <b>вместо установленной версии {p.replaces}</b>, пока папка подключена.</>
+        : <>Из папки разработки — без установки.</>}{' '}
+        Программа читает папку, когда её просят: «Обновить» здесь или <code>deckling dev</code> после каждой сборки.</span>
+      <code class="plgpath">{folder}</code>
+      <span class="plgdevb">
+        <button class="btn" onClick={() => reloadFolder(folder)}><Icon name="refresh" />Обновить</button>
+        <button class="btn" onClick={() => unlinkFolder(folder)}>Отключить папку</button>
+      </span>
+    </div>
+  );
+}
+
+/** Папка разработки, из которой плагин не прочитался: что не так, «Обновить» после правки, «Отключить» */
+function BrokenFolder({ p, folder }: { p: PluginInfo; folder: string }) {
+  return (
+    <div class="scroll" key={p.id}>
+      <div class="sec plgcard">
+        <header class="plghead">
+          <span class="bdg plgbig"><Icon name="folder" /></span>
+          <div><h1>{folderName(folder)}<span class="plgtag">из папки</span></h1><p class="hint">Плагин из этой папки не прочитался</p></div>
+        </header>
+        {grouped([
+          <div class="note bad"><span>{p.problem}</span></div>,
+          <DevFolder p={p} folder={folder} />,
+          <p class="hint">Проверить манифест и файлы без программы: <code>deckling validate</code> в папке плагина.</p>,
+        ])}
+      </div>
+    </div>
+  );
+}
+
+/** Журнал плагина (режим разработчика): sd.log, console, ошибки его кода и записи программы о нём (запущен, упал).
+ *  Старые строки - из памяти программы, новые - событиями; прокручен вниз - остаётся внизу */
+function PluginLog({ id, restart, running }: { id: string; restart: (() => void) | null; running: boolean }) {
+  useEffect(() => { loadPluginLog(id); }, [id]);
+  const lines = pluginLogs.value[id] || [];
+  const box = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [lines.length]);
+  const time = (at: number) => new Date(at).toLocaleTimeString('ru-RU', { hour12: false });
+  return (
+    <div class="plglogwrap">
+      <div class="plglog" ref={box} onScroll={e => { const el = e.currentTarget; stick.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 8; }}>
+        {lines.length ? lines.map(l => (
+          <div class={'ln ' + l.level + (l.app ? ' app' : '')}><time>{time(l.at)}</time><span>{l.text}</span></div>
+        )) : <p class="hint">Пусто. Здесь появится то, что пишет код плагина (sd.log, console), его ошибки и когда программа его запускает.</p>}
+      </div>
+      <div class="plglogbar">
+        <span class="hint">{running ? 'Код работает' : 'Код не запущен'}</span>
+        {restart && <button class="btn" onClick={restart}><Icon name="refresh" />Перезапустить</button>}
+        <button class="btn" disabled={!lines.length} onClick={() => clearPluginLog(id)}>Очистить</button>
       </div>
     </div>
   );
@@ -178,7 +253,8 @@ function Intro() {
             <button class="btn acc" onClick={installFromFile}>Установить из файла…</button>
           </div>,
           <More title="Где взять плагины" texts={[
-            'Плагины Obsidian и Spotify лежат в папке plugins проекта StreamDeck: команда npm run plugins (в папке app) упакует их в plugins/dist.',
+            'Плагины Obsidian и Spotify лежат в папке plugins проекта StreamDeck: команда npm run plugins (в корне проекта или в папке app) упакует их в plugins/dist.',
+            'Свой плагин — SDK в папке sdk проекта: deckling create делает заготовку на TypeScript, deckling dev запускает её прямо из папки. Для этого включи «Режим разработчика» внизу слева.',
             'Скоро — двойной щелчок по файлу .deckling и каталог плагинов прямо здесь.',
           ]} />,
         ])}

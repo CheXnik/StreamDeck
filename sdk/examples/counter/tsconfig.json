@@ -1,0 +1,5 @@
+{
+  "extends": "@deckling/sdk/tsconfig.plugin.json",
+  "compilerOptions": { "noUnusedLocals": true },
+  "include": ["src"]
+}

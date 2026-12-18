@@ -1,0 +1,19 @@
+{
+  // Base settings for a plugin's own tsconfig.json:
+  //   { "extends": "@deckling/sdk/tsconfig.plugin.json", "include": ["src"] }
+  // Plugin code runs in QuickJS (see "Runtime" in PLUGINS.md): ECMAScript 2023 plus the globals that '@deckling/sdk'
+  // brings along (console, timers, TextEncoder…). No DOM and no Node typings: they would promise globals that do not exist.
+  // Types only: `deckling build` bundles with esbuild.
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["es2023"],
+    "types": [],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "noEmit": true
+  }
+}

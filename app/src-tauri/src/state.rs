@@ -1,6 +1,7 @@
 // ================================================ // ОБЩЕЕ СОСТОЯНИЕ
 // Настройки, состояние связи с платой и журнал. Их читают и меняют поток платы, поток действий и окно.
-// Всё, что меняется, сразу уходит в окно событиями: status, key, log; от плагинов - plugin_state, plugin_runtime.
+// Всё, что меняется, сразу уходит в окно событиями: status, key, log; от плагинов - plugin_state, plugin_runtime;
+// режим разработчика плагинов - plugins, dev, plugin_log, show_plugin.
 use crate::config::Config;
 use crate::protocol::KeyEvent;
 use crate::session::{Fill, Look};
@@ -85,6 +86,10 @@ pub enum UiEvent {
     Log(LogLine),
     PluginState(crate::plugin_host::PluginStateNote),      // состояние экземпляра на кнопке (подпись, картинка)
     PluginRuntime(Vec<crate::plugin_host::PluginRuntime>), // процессы плагинов: работают, на паузе
+    Plugins(Vec<crate::plugins::PluginInfo>),              // список плагинов изменился не по просьбе окна (deckling dev)
+    Dev(crate::dev::DevMode),                              // режим разработчика: включён ли, какие папки
+    PluginLog(crate::diag::PluginLogLine),                 // новая строка журнала плагина (только в режиме разработчика)
+    ShowPlugin(String),                                    // открыть вкладку «Плагины» на этом плагине (deckling dev подключил папку)
 }
 
 /// Куда отдавать события для окна (в программе - в Tauri, в тестах - никуда)
@@ -170,5 +175,10 @@ impl Hub {
 
     pub fn plugin_runtime(&self, list: Vec<crate::plugin_host::PluginRuntime>) {
         (self.ui)(UiEvent::PluginRuntime(list));
+    }
+
+    /// Любое другое событие окну
+    pub fn send(&self, ev: UiEvent) {
+        (self.ui)(ev);
     }
 }
