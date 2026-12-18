@@ -4,7 +4,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { zipSync } from 'fflate';
 import { describe, expect, test } from 'vitest';
+import * as rc from '../../plugins/raycast/src/link';
+import { answered, older, startedVersion } from '../cli/app';
+import { entryOf, merge, semverCmp } from '../cli/catalog';
 import { LogFilter } from '../cli/log';
 import { packageFiles } from '../cli/pack';
 import { diskFiles, isPackagePath } from '../cli/project';
@@ -25,7 +29,7 @@ const withAction = (a: object): Loose => ({ ...base(), actions: [{ id: 'a', name
 const problems = (m: object) => checkManifest(m, files());
 
 describe('plugins of this repository', () => {
-  const dirs = ['plugins/obsidian', 'plugins/spotify', 'sdk/examples/hello', 'sdk/examples/counter'];
+  const dirs = ['plugins/obsidian', 'plugins/spotify', 'plugins/claude-code', 'plugins/raycast', 'sdk/examples/hello', 'sdk/examples/counter'];
   test.each(dirs)('%s passes', dir => {
     const abs = path.join(repo, dir);
     const m = JSON.parse(fs.readFileSync(path.join(abs, 'manifest.json'), 'utf8'));
@@ -135,6 +139,73 @@ describe('the log of dev', () => {
     expect(f.line('2026-12-18 14:02:08.000 ERROR [plugin] com.example.counter: process crashed: boom')).toMatchObject({ level: 'error', app: true });
     expect(f.line('2026-12-18 14:02:08.000 INFO  [plugin] com.example.counterfeit: ready')).toBeUndefined();
     expect(f.line('2026-12-18 14:02:08.000 INFO  [plugin:com.example.other] hi')).toBeUndefined();
+  });
+});
+
+describe('the app answers dev', () => {
+  const log = [
+    '2026-12-18 21:48:49.604 INFO  [app   ] StreamDeck 0.15.0 started (pid 3768), config /x/config.json',
+    '2026-12-18 22:10:00.000 INFO  [app   ] StreamDeck 0.16.0 started (pid 4100), config /x/config.json',
+    '2026-12-18 22:10:01.000 INFO  [plugin] deckling dev links /Users/me/counter',
+    '2026-12-18 22:10:05.000 DEBUG [plugin] deckling dev reloads /Users/me/counter',
+  ].join('\n');
+  test('its line about the folder', () => {
+    expect(answered(log, 'link', '/Users/me/counter')).toBe(true);
+    expect(answered(log, 'reload', '/Users/me/counter')).toBe(true);
+    expect(answered(log, 'link', '/Users/me/count')).toBe(false);   // another folder, a prefix of this one
+    expect(answered('', 'link', '/Users/me/counter')).toBe(false);
+  });
+  test('the version that started last', () => {
+    expect(startedVersion(log)).toBe('0.16.0');
+    expect(startedVersion('nothing here')).toBeUndefined();
+    expect(older('0.15.0', '0.16.0')).toBe(true);
+    expect(older('0.16.0', '0.16.0')).toBe(false);
+    expect(older('0.17.1', '0.16.0')).toBe(false);
+    expect(older('0.9.5', '0.16.0')).toBe(true);
+  });
+});
+
+describe('catalog', () => {
+  const zip = (manifest: object, extra: Record<string, Uint8Array> = {}) =>
+    zipSync({ 'manifest.json': new TextEncoder().encode(JSON.stringify(manifest)), 'icon.svg': svg, ...extra });
+  test('an entry from a package: what the app needs, checked like an install', () => {
+    const m = { ...base(), version: '1.2.0', permissions: ['keyboard'], app: { name: 'X', scheme: 'x' } };
+    const bytes = zip(m);
+    const e = entryOf('test-1.2.0.deckling', bytes, 'https://example.com/test-1.2.0.deckling');
+    expect(e).toMatchObject({ id: 'com.example.test', version: '1.2.0', api: 1, minApp: '0.16.0', size: bytes.length, permissions: ['keyboard'] });
+    expect(e.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(e.icon?.startsWith('data:image/svg+xml;base64,')).toBe(true);
+    expect(entryOf('x', zip({ ...base(), api: 2 }), 'x').minApp).toBe('0.17.0');
+    expect(() => entryOf('bad.deckling', zip({ ...base(), id: 'Bad' }), 'x')).toThrow(/a problem/);
+    expect(() => entryOf('nozip.deckling', new Uint8Array([1, 2, 3]), 'x')).toThrow(/not a \.deckling/);
+  });
+  test('updating keeps other plugins and the newest version for each app', () => {
+    const e = (id: string, version: string, minApp: string) => ({ id, name: id, version, api: 1 as const, os: ['mac' as const], minApp, url: '', sha256: '', size: 1 });
+    const old = [e('a', '1.0.0', '0.16.0'), e('a', '1.1.0', '0.16.0'), e('b', '1.0.0', '0.16.0')];
+    const out = merge(old, [e('a', '2.0.0', '0.17.0'), e('b', '1.0.0', '0.16.0')]);
+    expect(out.map(x => x.id + ' ' + x.version)).toEqual(['a 2.0.0', 'a 1.1.0', 'b 1.0.0']);
+    expect(semverCmp('1.10.0', '1.9.0')).toBeGreaterThan(0);
+    expect(semverCmp('1.0.0', '1.0.0-beta.2')).toBeGreaterThan(0);
+    expect(semverCmp('1.0.0-beta.2', '1.0.0-beta.10')).toBeLessThan(0);
+  });
+});
+
+describe('the Raycast plugin: links', () => {
+  test('a link to fields and back', () => {
+    const vol = 'raycast://extensions/raycast/system-actions/set-volume';
+    expect(rc.parse(vol + '?arguments=%7B%22volume%22%3A%2240%22%7D&launchType=background')).toEqual({ base: vol, args: { volume: '40' }, background: true });
+    expect(rc.build(vol, { volume: '40' }, false)).toBe(vol + '?arguments=%7B%22volume%22%3A%2240%22%7D');
+    expect(rc.build(vol, { volume: '' }, true)).toBe(vol + '?launchType=background');
+    // other parameters stay, the link's own arguments are overridden by the fields
+    expect(rc.build('raycast://script-commands/x?fallbackText=a%20b&arguments=%7B%22q%22%3A%221%22%7D', { q: '2' }, false))
+      .toBe('raycast://script-commands/x?fallbackText=a%20b&arguments=%7B%22q%22%3A%222%22%7D');
+    expect(rc.parse('raycast://x/y?arguments=%7B').base).toBe('raycast://x/y?arguments=%7B');
+    expect(rc.titleOf('raycast://extensions/mattisssa/spotify-player/togglePlayPause')).toBe('Toggle Play Pause');
+    expect(rc.titleOf(vol + '?arguments=%7B%7D')).toBe('Set Volume');
+    expect(rc.argKey('query')).toBe('arg_query');
+    expect(rc.argKey('a-b')).toBeUndefined();
+    expect(rc.isRaycast(' RAYCAST://confetti')).toBe(true);
+    expect(rc.isRaycast('https://raycast.com')).toBe(false);
   });
 });
 

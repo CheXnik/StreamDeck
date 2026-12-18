@@ -82,6 +82,78 @@ export function findApp(): AppLocation | undefined {
 /** The app is running: on macOS its single-instance socket exists (it is removed when the app quits) */
 const macRunning = (): boolean => fs.existsSync(`/tmp/${APP_ID.replace(/[.-]/g, '_')}_si.sock`);
 
+// ---------- did the app hear it ----------
+// A second start of the app that hands over its arguments exits the same way whether the running copy understood them
+// or not: StreamDeck before 0.16.0 knows nothing of --dev-link and quietly ignores it. So `dev` waits for the app's own
+// line about the folder in its log: "deckling dev links <folder>" or "deckling dev reloads <folder>".
+
+/** The first app version with developer mode */
+export const DEV_SINCE = '0.16.0';
+
+/** Where the app's log ends now: what it writes after this is its answer */
+export function logMark(): number {
+  try {
+    return fs.statSync(appPaths().log).size;
+  } catch {
+    return 0;
+  }
+}
+
+/** The log from `from` on (from the start if the file was renamed and begun again meanwhile) */
+function logSince(from: number): string {
+  const file = appPaths().log;
+  try {
+    const size = fs.statSync(file).size;
+    const start = size < from ? 0 : from;
+    const buf = Buffer.alloc(size - start);
+    const fd = fs.openSync(file, 'r');
+    try {
+      fs.readSync(fd, buf, 0, buf.length, start);
+    } finally {
+      fs.closeSync(fd);
+    }
+    return buf.toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
+/** The app's line about this folder in a piece of its log */
+export function answered(text: string, what: 'link' | 'reload', folder: string): boolean {
+  return text.split('\n').some(l => l.includes('[plugin') && l.trimEnd().endsWith(`deckling dev ${what === 'link' ? 'links' : 'reloads'} ${folder}`));
+}
+
+/** Wait until the app writes that it took the folder: true, or false after `ms` */
+export async function waitAnswer(what: 'link' | 'reload', folder: string, mark: number, ms: number): Promise<boolean> {
+  const until = Date.now() + ms;
+  for (;;) {
+    if (answered(logSince(mark), what, folder)) return true;
+    if (Date.now() >= until) return false;
+    await new Promise(r => setTimeout(r, 150));
+  }
+}
+
+/** The version of the app that started last, by its log ("StreamDeck 0.15.0 started"); undefined - no such line */
+export function startedVersion(text?: string): string | undefined {
+  const logs = text !== undefined ? [text] : [appPaths().log, appPaths().log.replace(/\.log$/, '.1.log')].map(f => {
+    try { return fs.readFileSync(f, 'utf8'); } catch { return ''; }
+  });
+  for (const t of logs) {
+    const all = [...t.matchAll(/\[app\s*\] StreamDeck (\d+\.\d+\.\d+\S*) started/g)];
+    const last = all.at(-1)?.[1];
+    if (last) return last;
+  }
+  return undefined;
+}
+
+/** a < b by the numbers of x.y.z */
+export function older(a: string, b: string): boolean {
+  const n = (v: string) => v.split(/[.-]/).slice(0, 3).map(x => Number.parseInt(x, 10) || 0);
+  const [x, y] = [n(a), n(b)];
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0);
+  return false;
+}
+
 /**
  * Tell the app to link a plugin folder (`link`: also shows its window) or to read it again (`reload`).
  * Answer: `sent` - the running app got it; `started` - the app was not running and starts with it.

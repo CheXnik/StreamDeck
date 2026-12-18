@@ -41,6 +41,7 @@ export default definePlugin({
 | `deckling build [folder]` | check the types, bundle `src/plugin.ts` into the manifest's `main` |
 | `deckling validate [folder]` | check `manifest.json` and the files it names |
 | `deckling pack [folder]` | build and pack into `dist/<name>-<version>.deckling`, to install from a file |
+| `deckling catalog <packages>` | make or update a catalog of plugins the app offers: `--out catalog.json --url <where the files are>` |
 
 Plugin code runs in QuickJS inside the app, not in Node or a browser: only ECMAScript 2023, the globals of this
 package (`console`, timers, `TextEncoder`…) and `sd`. Your `tsconfig.json` extends

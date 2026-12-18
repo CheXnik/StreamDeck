@@ -2,11 +2,12 @@
 // Программа (Rust) держит связь с платой и выполняет бинды. Окно только правит настройки: после каждой правки они
 // целиком уходят программе (save_config), а программа присылает события: status - связь с платой, key - нажатия
 // (подсветить кнопку), log - журнал, plugin_state и plugin_runtime - плагины с кодом, plugins, dev, plugin_log и show_plugin -
-// режим разработчика плагинов. Типы - из Rust (src/gen, ts-rs: cargo test)
+// режим разработчика плагинов, catalog - каталог плагинов, opened - открыли файл .deckling. Типы - из Rust (src/gen, ts-rs: cargo test)
 // Новая команда окна: функция в main.rs + generate_handler! + строка в Commands здесь
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen as tauriListen } from '@tauri-apps/api/event';
 import type { Action } from '../gen/Action';
+import type { CatalogState } from '../gen/CatalogState';
 import type { Config } from '../gen/Config';
 import type { DevMode } from '../gen/DevMode';
 import type { Fill } from '../gen/Fill';
@@ -23,7 +24,6 @@ import type { PluginSecrets } from '../gen/PluginSecrets';
 import type { PluginStateNote } from '../gen/PluginStateNote';
 import type { JsonValue } from '../gen/serde_json/JsonValue';
 import type { PortInfo } from '../gen/PortInfo';
-import type { RaycastCatalog } from '../gen/RaycastCatalog';
 import type { Snapshot } from '../gen/Snapshot';
 import type { Status } from '../gen/Status';
 
@@ -41,7 +41,6 @@ export interface Commands {
   list_ports: [undefined, PortInfo[]];
   list_input_sources: [undefined, InputSource[]];
   list_monitors: [undefined, Monitor[]];
-  list_raycast: [undefined, RaycastCatalog | null];   // null - в демо такой команды нет
   get_autostart: [undefined, boolean];
   set_autostart: [{ on: boolean }, void];
   pick_folder: [{ title?: string } | undefined, string | null];
@@ -71,6 +70,10 @@ export interface Commands {
   dev_unlink: [{ folder: string }, void];
   dev_reload: [{ folder: string }, void];       // «Обновить»: прочитать папку заново и перезапустить код
   plugin_log: [{ id: string }, PluginLogLine[]]; // последние строки журнала плагина
+  // каталог плагинов (0.17.0, catalog.rs): получить сейчас; скачать плагин (ответ - путь к .deckling для read_plugin)
+  catalog_check: [undefined, CatalogState];
+  catalog_download: [{ id: string }, string];
+  opened_files: [undefined, string[]];          // файлы .deckling, открытые двойным щелчком: забрать (дальше их нет)
 }
 
 type Args<K extends keyof Commands> = undefined extends Commands[K][0] ? [args?: Commands[K][0]] : [args: Commands[K][0]];
@@ -90,6 +93,8 @@ export interface Events {
   dev: DevMode;                      // режим разработчика: включён ли, какие папки подключены
   plugin_log: PluginLogLine;         // новая строка журнала плагина (только в режиме разработчика)
   show_plugin: string;               // открыть вкладку «Плагины» на этом плагине (deckling dev подключил папку)
+  catalog: CatalogState;             // каталог плагинов: получен, проверяется, поставили или удалили плагин
+  opened: null;                      // открыли .deckling двойным щелчком: забрать opened_files
 }
 
 export function listen<K extends keyof Events>(ev: K, cb: (payload: Events[K]) => void) {

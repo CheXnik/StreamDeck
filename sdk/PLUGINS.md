@@ -9,11 +9,12 @@ The exact types are in [src/api.ts](src/api.ts) (with the runtime globals in [sr
 [manifest.schema.json](manifest.schema.json) checks a manifest in the editor. If they disagree with this text,
 one of them is a bug.
 
-> **Status: API 1.** Since 0.14.0 the app installs plugins from a file and runs templates; since 0.15.0 it runs
+> **Status: API 2.** Since 0.14.0 the app installs plugins from a file and runs templates; since 0.15.0 it runs
 > plugin code (`main`) in its own process, shows state on the keys and the LED strip, builds lists and signs in.
 > Since 0.16.0 there is the SDK — the package `@deckling/sdk` with the types and the `deckling` command line — and the
-> app's developer mode, which runs a plugin straight from its folder (see "SDK"). From now on API 1 only grows
-> (see "Versions").
+> app's developer mode, which runs a plugin straight from its folder (see "SDK"). Since 0.17.0 (API 2) a `.deckling`
+> opens with a double-click, the app has a catalog of plugins with updates, and list choices have groups, search words
+> and fields of their own (see "Lists for fields", "Distribution"). API versions only grow (see "Versions").
 
 "Stream Deck" is a trademark of Elgato. Deckling has nothing to do with Elgato's `.sdPlugin` format or their SDK.
 
@@ -360,8 +361,30 @@ test fill cover it. For an LED that stays lit on every page, use the built-in LE
 ### Lists for fields
 
 A `select` field with `"options": { "list": "vaults" }` asks `lists.vaults(ctx)` when the form opens. `ctx.settings`
-holds the form's values as they are now (possibly incomplete), so a list can depend on another field. Return
-`{ value, label, hint?, icon? }`; settle within **10 s**. A thrown error is shown under the field.
+holds the form's values as they are now (possibly incomplete) — the values of the manifest's fields, not those of
+choices' fields — so a list can depend on another field. Return `Option`s (`{ value, label, hint?, icon? }`); settle
+within **10 s**. A thrown error is shown under the field.
+
+With API 2 (StreamDeck 0.17.0) a choice can say more:
+
+| property | what it is |
+|---|---|
+| `icon` | a `data:` URL or a path in the package, as before — and also the absolute path of an image file the plugin may read (PNG, JPEG, SVG; see "Files"). PNGs are scaled down to 64 px: the list shows them small |
+| `group` | heading of the group the choice is under. A list with groups, or one of more than 12 choices, is shown as a list with a search field instead of a drop-down |
+| `keywords` | more words the search finds the choice by (another language, synonyms); not shown |
+| `fields` | fields of this choice, shown under the list while it is chosen: the arguments of a command. Their values are saved in the instance's settings by their keys, like those of the manifest's fields (keep the keys apart from them); when another choice is picked, the window drops the values of the old one's fields. Only the simple types: `text`, `number`, `toggle`, `select` with fixed `options`, `color`, `hotkey`, `led`; at most 12 |
+
+```ts
+lists: {
+  async commands() {
+    return [{ value: 'raycast://extensions/raycast/system-actions/set-volume', label: 'Set Volume', group: 'System Actions',
+      icon: 'images/power.svg', keywords: 'громкость', fields: [{ key: 'arg_volume', type: 'text', label: 'Volume (0-100)', required: true }] }];
+  },
+},
+```
+
+A choice's fields are for code: templates cannot name them (a `{{key}}` must name a field of the manifest). The window
+marks a required one, but the action still runs without it: check in `run`.
 
 ### The `sd` object
 
@@ -436,6 +459,7 @@ npm run dev                          # deckling dev
 | `deckling build [folder]` | checks the manifest and the types, bundles the code (see "Code: building"). `--no-check` skips the types |
 | `deckling validate [folder]` | `manifest.json` against the schema and the rules beyond it (see "Inside the app: checks beyond the schema"), and the files it names. Lists every problem with its place: `actions[2].run[0].key: …` |
 | `deckling pack [folder]` | builds, validates and packs into `dist/<last part of the id>-<version>.deckling` (`--out <dir>`), printing its SHA-256. Hidden files, `node_modules`, the sources and the tooling (`src/`, `test/`, `dist/`, `package.json`, lock files, `tsconfig*.json`, `*.ts`, `*.map`, `*.md`) stay out; everything else in the folder goes in |
+| `deckling catalog <packages or folders>` | makes or updates a catalog (see "Catalog") from `.deckling` files, checking each as an install would: `--out catalog.json`, `--url <where the files will be>` (the file name is added; without it, the URL is the file name, next to the catalog). Entries of other plugins stay; of the same plugin, the newest entry for each `minApp` |
 
 A plugin folder made by `create`:
 
@@ -470,7 +494,8 @@ straight from linked folders, without packing and installing them:
 
 How `deckling dev` reaches the app: it starts the app's executable once more with `--dev-link <folder>` or
 `--dev-reload <folder>`. The app runs only once, so that second start hands its arguments to the running copy and
-quits at once. When the app is not running, it starts with the folder linked (on macOS through `open`, so that macOS
+quits at once. Then `dev` waits for the app to write in its log that it took the folder: an app older than 0.16.0
+ignores the arguments, and `dev` says so instead of reporting a link that did not happen. When the app is not running, it starts with the folder linked (on macOS through `open`, so that macOS
 sees the app itself, not a child of the terminal). `deckling dev` looks for the app in `/Applications` and
 `~/Applications` on macOS (then by its bundle id), in `%LOCALAPPDATA%\StreamDeck` and `%ProgramFiles%\StreamDeck` on
 Windows; `DECKLING_APP` points to it elsewhere. The plugin's log comes from the app's log file, `streamdeck.log`.
@@ -541,9 +566,12 @@ asks again; one that asks for fewer updates quietly. Templates use the same perm
 - After the SDK ships, API versions only grow: a new version adds (functions, field types, permissions) and never
   breaks a plugin written for an older one. Until then, API 1 may still change.
 
-  | API | first app version |
-  |---|---|
-  | 1 | 0.16.0 (templates since 0.14.0, code since 0.15.0) |
+  | API | first app version | what it adds |
+  |---|---|---|
+  | 1 | 0.16.0 (templates since 0.14.0, code since 0.15.0) | |
+  | 2 | 0.17.0 | list choices: `group`, `keywords`, `fields`, `icon` from a readable file (see "Lists for fields") |
+
+  Use the lowest API that has what the plugin needs: a plugin with `"api": 2` does not install in 0.16.0.
 
 - A plugin's `version` decides updates: only a greater version replaces an installed one.
 - A plugin that is turned off or removed takes nothing with it: keys keep its actions and their settings, the window
@@ -553,14 +581,53 @@ asks again; one that asks for fewer updates quietly. Templates use the same perm
 
 - **From a file** (from 0.14.0): "Install from file…" in the Plugins tab. The install dialog lists the permissions;
   an update marks the new ones.
-- **Double-click** on a `.deckling` (planned for 0.17.0).
-- **Catalog** (planned for 0.17.0): a JSON list on GitHub. At first it lists only the official plugins (`deckling.*`);
-  opening it to others will not change the format. Each entry: `id`, `name`, `version`, `api`, `os`, `url` of the
-  `.deckling`, its `sha256` and `size`. The app checks the SHA-256 before installing. Signing plugins — if it
-  becomes necessary.
-- **The SDK** (0.16.0): see "SDK". The official plugins (Spotify, Obsidian) live in `plugins/` of this repository and
-  are built with the same SDK: `npm run plugins` (in the root or in `app/`) runs `deckling pack` for each into
-  `plugins/dist/<name>-<version>.deckling`; the app's own tests check their manifests and run their code.
+- **Double-click** on a `.deckling` (from 0.17.0), or "Open With → StreamDeck": the app opens (or comes forward) with
+  the same install dialog. The app registers the type `local.streamdeck.host.deckling` on macOS and the extension on
+  Windows.
+- **Catalog** (from 0.17.0): the Plugins tab lists the plugins of the catalog that are not installed yet, and marks
+  the installed ones that have a newer version (the tab shows how many). See "Catalog".
+- **The SDK** (0.16.0): see "SDK". The official plugins (Obsidian, Spotify, Claude Code, Raycast) live in `plugins/` of
+  this repository and are built with the same SDK: `npm run plugins` (in the root or in `app/`) runs `deckling pack`
+  for each into `plugins/dist/<name>-<version>.deckling`; the app's own tests check their manifests and run their code.
+- **Shipped with the app** (0.17.0): Claude Code and Raycast were built-in actions; now they are the plugins
+  `deckling.claude-code` and `deckling.raycast`, packed into the app itself. On start the app installs one (without a
+  dialog: it is part of the app) if its program is on the computer or a key still has the old built-in action, and
+  moves those keys to the plugin with the same settings. A plugin the person removed does not come back by itself.
+
+### Catalog
+
+A JSON file the app reads over https. The official one is `plugins/catalog.json` in the repository of the app, and
+the packages are assets of its release `plugins`; `npm run catalog` in the root packs the official plugins and writes
+it. At first it lists only them (`deckling.*`); opening it to others will not change the format. Types: `CatalogFile`
+and `CatalogEntry` in [api.ts](src/api.ts).
+
+```json
+{
+  "catalog": 1,
+  "plugins": [
+    { "id": "deckling.obsidian", "name": "Obsidian", "version": "1.1.0", "api": 1, "os": ["mac", "windows"],
+      "minApp": "0.16.0", "url": "https://github.com/…/releases/download/plugins/obsidian-1.1.0.deckling",
+      "sha256": "cb182ded…", "size": 7448, "description": { "en": "…", "ru": "…" }, "author": "Deckling",
+      "color": "#7c3aed", "icon": "data:image/svg+xml;base64,…", "app": { "name": "Obsidian", "bundleId": "md.obsidian" },
+      "permissions": ["open:obsidian", "fs.read:{appData}/obsidian/obsidian.json"] }
+  ]
+}
+```
+
+- `catalog` is the format: `1`. An app that knows an older format says it needs a newer StreamDeck.
+- One entry is one package. `minApp` is the lowest app version that runs it (the first one with its API, or later),
+  `url` an https URL or a path relative to the catalog, `sha256` and `size` those of the file. `name`, `description`,
+  `icon` (a `data:` URL up to 64 KB: the window never goes online), `app` and `permissions` are for the list and the
+  card before the download; the package's own manifest is what counts at install.
+- A plugin may have several entries: for each, the app takes the newest one it can run (its OS, its API, `minApp`), and
+  shows the newest one it cannot with the reason ("Needs StreamDeck 0.18.0 or newer").
+- An entry with a mistake is skipped; the rest of the catalog works.
+
+The app reads the catalog a minute after it starts, then once a day, and on "Check" in the Plugins tab; the last one
+it got stays next to its settings, so the list is there offline. "Install" downloads the file (no more than `size`),
+checks its size and SHA-256 against the entry — a file that does not match is refused — and shows the install dialog,
+as for a file. An update that asks for no new permissions installs at once; one that does shows the dialog with the
+new ones marked. `DECKLING_CATALOG` (a URL or a file) points the app to another catalog, to try one.
 
 ## Examples
 
@@ -898,6 +965,27 @@ for the thread that waits for it. Hold: `Hold::End` sends `end`.
   line is `cli/*.ts`, bundled into `dist/cli.js`. In this repository `sdk/`, `sdk/examples/*` and `plugins/*` are npm
   workspaces of the root `package.json`: one `npm install` in the root links them and builds the SDK.
 
+### Distribution in the app (0.17.0)
+
+- `src-tauri/src/catalog.rs`: the catalog — its format (an entry with a mistake is skipped), which entry of a plugin
+  fits this app and OS (`choose`, `unfit`), the state for the window (`CatalogState`: installed, update, problem),
+  reading it on a schedule (a thread: a minute after start, then daily, an hour after a failure), the last one in
+  `catalog.json` next to `config.json`, and the download: no more than `size`, then the size and SHA-256 are checked
+  and the file goes to a temporary folder. Window commands `catalog_check`, `catalog_download` (answers the path for
+  `read_plugin` and `install_plugin`); event `catalog`. The window never goes online.
+- Double-click: `bundle.fileAssociations` in `tauri.conf.json` (an exported type on macOS). macOS hands the file to the
+  app as `RunEvent::Opened` (running or started by it), Windows as an argument (a second start goes through
+  `single-instance`). The files wait in the app until the window takes them (`opened_files`, event `opened`): a window
+  that is still loading would miss an event.
+- `src-tauri/src/shipped.rs`: plugins packed into the app (`build.rs` embeds `src-tauri/shipped/*.deckling`, which
+  `app/scripts/shipped.ts` packs before each build), installed or updated on start; `shipped.json` next to `config.json`
+  remembers what was installed, so a plugin the person removed stays removed. `migrate` turns the old built-in `claude`
+  and `raycast` actions on keys into actions of those plugins (a Raycast link into `command`, `arg_<name>` and
+  `background`) and keeps the Raycast title as the key's label when it had none.
+- Choices of lists (API 2): the host checks them (`list_items` in `host/mod.rs`): a choice's fields go through the same
+  shape check as the manifest's (`item_field` in `plugins.rs`), icons from files only where the plugin may read, and
+  PNGs are scaled down (`thumb.rs`).
+
 ### Checks beyond the schema
 
 The schema checks shapes. The app (when installing) and `validate` (SDK) also check:
@@ -926,6 +1014,9 @@ The schema checks shapes. The app (when installing) and `validate` (SDK) also ch
   (`npm test` in the root) run the repository's plugins and broken manifests through it.
 - The types from `app/src/gen` go into the package when it is built (`sdk/scripts/build.ts`): the package cannot import
   from the app.
+- **The catalog: `CatalogFile`/`CatalogEntry` in `api.ts` ↔ `Entry` in `catalog.rs` ↔ `deckling catalog` (`cli/catalog.ts`).**
+  The first app version of each API: `API_SINCE` in `cli/catalog.ts` ↔ `api_since` in `plugins.rs` ↔ the table in "Versions".
+- **Item fields: `ItemField` in `api.ts` ↔ `ITEM_FIELDS` in `plugins.rs`.**
 
 Check the types: `npm run check` in the root (the SDK, its command line, the examples and the official plugins);
 `npm run check` in `app/` checks `sdk/src` against the app's generated types too.

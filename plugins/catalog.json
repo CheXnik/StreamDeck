@@ -1,0 +1,120 @@
+{
+  "catalog": 1,
+  "plugins": [
+    {
+      "id": "deckling.claude-code",
+      "name": "Claude Code",
+      "version": "1.0.0",
+      "api": 1,
+      "os": [
+        "mac",
+        "windows"
+      ],
+      "minApp": "0.16.0",
+      "url": "https://github.com/CheXnik/StreamDeck/releases/download/plugins/claude-code-1.0.0.deckling",
+      "sha256": "7c417a214b77da7dc34b073e1b96fbbbe1fc29898c6efdc500a479abd473e227",
+      "size": 1668,
+      "description": {
+        "en": "Claude Code in a new terminal window, in a project folder; held — voice input while the key is held",
+        "ru": "Claude Code в новом окне терминала, в папке проекта; в удержании — голосовой ввод, пока держишь кнопку"
+      },
+      "author": "Deckling",
+      "color": "#d97757",
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggY2xpcC1ydWxlPSJldmVub2RkIiBkPSJNMjAuOTk4IDEwLjk0OUgyNHYzLjEwMmgtM3YzLjAyOGgtMS40ODdWMjBIMTh2LTIuOTIxaC0xLjQ4N1YyMEgxNXYtMi45MjFIOVYyMEg3LjQ4OHYtMi45MjFINlYyMEg0LjQ4N3YtMi45MjFIM1YxNC4wNUgwVjEwLjk1aDNWNWgxNy45OTh2NS45NDl6TTYgMTAuOTQ5aDEuNDg4VjguMTAySDZ2Mi44NDd6bTEwLjUxIDBIMThWOC4xMDJoLTEuNDl2Mi44NDd6IiBmaWxsPSIjRDk3NzU3IiBmaWxsLXJ1bGU9ImV2ZW5vZGQiIC8+PC9zdmc+Cg==",
+      "permissions": [
+        "shell"
+      ]
+    },
+    {
+      "id": "deckling.obsidian",
+      "name": "Obsidian",
+      "version": "1.1.1",
+      "api": 1,
+      "os": [
+        "mac",
+        "windows"
+      ],
+      "minApp": "0.16.0",
+      "url": "https://github.com/CheXnik/StreamDeck/releases/download/plugins/obsidian-1.1.1.deckling",
+      "sha256": "072ece898770c1a863d4fed9851e1ce80da5f523dd47d062b144412c8e7a69ab",
+      "size": 8768,
+      "description": {
+        "en": "Open, create, search and add to notes, add to today's daily note",
+        "ru": "Открыть, создать, найти и дописать заметку, дописать в ежедневную заметку"
+      },
+      "author": "Deckling",
+      "color": "#7c3aed",
+      "icon": "data:image/svg+xml;base64,PCEtLSBPYnNpZGlhbiBsb2dvLCBvZmZpY2lhbCBmaWxlIChvYnNpZGlhbi5tZC9icmFuZDogb2JzaWRpYW4tbG9nby1ncmFkaWVudC5zdmcpLiBVbmNoYW5nZWQgYnV0IGZvciBubyAxMDAlIHNpemUgLS0+CjxzdmcgZmlsbD0ibm9uZSIgdmlld0JveD0iMCAwIDUxMiA1MTIiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+Cgk8cmFkaWFsR3JhZGllbnQgaWQ9ImxvZ28tYm90dG9tLWxlZnQiIGN4PSIwIiBjeT0iMCIgZ3JhZGllbnRUcmFuc2Zvcm09Im1hdHJpeCgtNTkgLTIyNSAxNTAgLTM5IDE2MS40IDQ3MCkiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIiByPSIxIj4KCQk8c3RvcCBvZmZzZXQ9IjAiIHN0b3AtY29sb3I9IiNmZmYiIHN0b3Atb3BhY2l0eT0iLjQiLz4KCQk8c3RvcCBvZmZzZXQ9IjEiIHN0b3Atb3BhY2l0eT0iLjEiLz4KCTwvcmFkaWFsR3JhZGllbnQ+Cgk8cmFkaWFsR3JhZGllbnQgaWQ9ImxvZ28tdG9wLXJpZ2h0IiBjeD0iMCIgY3k9IjAiIGdyYWRpZW50VHJhbnNmb3JtPSJtYXRyaXgoNTAgLTM3OSAyODAgMzcgMzYwIDM3NC4yKSIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiIHI9IjEiPgoJCTxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iI2ZmZiIgc3RvcC1vcGFjaXR5PSIuNiIvPgoJCTxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iI2ZmZiIgc3RvcC1vcGFjaXR5PSIuMSIvPgoJPC9yYWRpYWxHcmFkaWVudD4KCTxyYWRpYWxHcmFkaWVudCBpZD0ibG9nby10b3AtbGVmdCIgY3g9IjAiIGN5PSIwIiBncmFkaWVudFRyYW5zZm9ybT0ibWF0cml4KDY5IC0zMTkgMjE4IDQ3IDE3NS40IDMwNykiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIiByPSIxIj4KCQk8c3RvcCBvZmZzZXQ9IjAiIHN0b3AtY29sb3I9IiNmZmYiIHN0b3Atb3BhY2l0eT0iLjgiLz4KCQk8c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiNmZmYiIHN0b3Atb3BhY2l0eT0iLjQiLz4KCTwvcmFkaWFsR3JhZGllbnQ+Cgk8cmFkaWFsR3JhZGllbnQgaWQ9ImxvZ28tYm90dG9tLXJpZ2h0IiBjeD0iMCIgY3k9IjAiIGdyYWRpZW50VHJhbnNmb3JtPSJtYXRyaXgoLTk2IC0xNjMgMTg3IC0xMTEgMzM1LjMgNTEyLjIpIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSIgcj0iMSI+CgkJPHN0b3Agb2Zmc2V0PSIwIiBzdG9wLWNvbG9yPSIjZmZmIiBzdG9wLW9wYWNpdHk9Ii4zIi8+CgkJPHN0b3Agb2Zmc2V0PSIxIiBzdG9wLW9wYWNpdHk9Ii4zIi8+Cgk8L3JhZGlhbEdyYWRpZW50PgoJPHJhZGlhbEdyYWRpZW50IGlkPSJsb2dvLXRvcC1lZGdlIiBjeD0iMCIgY3k9IjAiIGdyYWRpZW50VHJhbnNmb3JtPSJtYXRyaXgoLTM2IDE2NiAtMTEyIC0yNCAzMTAgMTI4LjIpIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSIgcj0iMSI+CgkJPHN0b3Agb2Zmc2V0PSIwIiBzdG9wLWNvbG9yPSIjZmZmIiBzdG9wLW9wYWNpdHk9IjAiLz4KCQk8c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiNmZmYiIHN0b3Atb3BhY2l0eT0iLjIiLz4KCTwvcmFkaWFsR3JhZGllbnQ+Cgk8cmFkaWFsR3JhZGllbnQgaWQ9ImxvZ28tbGVmdC1lZGdlIiBjeD0iMCIgY3k9IjAiIGdyYWRpZW50VHJhbnNmb3JtPSJtYXRyaXgoODggODkgLTE5MCAxODcgMTExIDIyMC4yKSIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiIHI9IjEiPgoJCTxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iI2ZmZiIgc3RvcC1vcGFjaXR5PSIuMiIvPgoJCTxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iI2ZmZiIgc3RvcC1vcGFjaXR5PSIuNCIvPgoJPC9yYWRpYWxHcmFkaWVudD4KCTxyYWRpYWxHcmFkaWVudCBpZD0ibG9nby1ib3R0b20tZWRnZSIgY3g9IjAiIGN5PSIwIiBncmFkaWVudFRyYW5zZm9ybT0ibWF0cml4KDkgMTMwIC0yNzYgMjAgMjE1IDI4NCkiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIiByPSIxIj4KCQk8c3RvcCBvZmZzZXQ9IjAiIHN0b3AtY29sb3I9IiNmZmYiIHN0b3Atb3BhY2l0eT0iLjIiLz4KCQk8c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiNmZmYiIHN0b3Atb3BhY2l0eT0iLjMiLz4KCTwvcmFkaWFsR3JhZGllbnQ+Cgk8cmFkaWFsR3JhZGllbnQgaWQ9ImxvZ28tbWlkZGxlLWVkZ2UiIGN4PSIwIiBjeT0iMCIgZ3JhZGllbnRUcmFuc2Zvcm09Im1hdHJpeCgtMTk4IC0xMDQgMzI3IC02MjMgNDAwIDM5OS4yKSIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiIHI9IjEiPgoJCTxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iI2ZmZiIgc3RvcC1vcGFjaXR5PSIuMiIvPgoJCTxzdG9wIG9mZnNldD0iLjUiIHN0b3AtY29sb3I9IiNmZmYiIHN0b3Atb3BhY2l0eT0iLjIiLz4KCQk8c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiNmZmYiIHN0b3Atb3BhY2l0eT0iLjMiLz4KCTwvcmFkaWFsR3JhZGllbnQ+Cgk8Y2xpcFBhdGggaWQ9ImNsaXAiPgoJCTxwYXRoIGQ9Ik0uMi4yaDUxMnY1MTJILjJ6Ii8+Cgk8L2NsaXBQYXRoPgoJPGcgY2xpcC1wYXRoPSJ1cmwoI2NsaXApIj4KCQk8cGF0aCBkPSJNMzgyLjMgNDc1LjZjLTMuMSAyMy40LTI2IDQxLjYtNDguNyAzNS4zLTMyLjQtOC45LTY5LjktMjIuOC0xMDMuNi0yNS40bC01MS43LTRhMzQgMzQgMCAwIDEtMjItMTAuMmwtODktOTEuN2EzNCAzNCAwIDAgMS02LjctMzcuN3M1NS0xMjEgNTcuMS0xMjcuM2MyLTYuMyA5LjYtNjEuMiAxNC05MC42IDEuMi03LjkgNS0xNSAxMS0yMC4zTDI0OCA4LjlhMzQuMSAzNC4xIDAgMCAxIDQ5LjYgNC4zTDM4NiAxMjUuNmEzNyAzNyAwIDAgMSA3LjYgMjIuNGMwIDIxLjMgMS44IDY1IDEzLjYgOTMuMiAxMS41IDI3LjMgMzIuNSA1NyA0My41IDcxLjVhMTcuMyAxNy4zIDAgMCAxIDEuMyAxOS4yIDE0OTQgMTQ5NCAwIDAgMS00NC44IDcwLjZjLTE1IDIyLjMtMjEuOSA0OS45LTI1IDczLjF6IiBmaWxsPSIjNmMzMWUzIi8+CgkJPHBhdGggZD0iTTE2NS45IDQ3OC4zYzQxLjQtODQgNDAuMi0xNDQuMiAyMi42LTE4Ny0xNi4yLTM5LjYtNDYuMy02NC41LTcwLTgwLS42IDIuMy0xLjMgNC40LTIuMiA2LjVMNjAuNiAzNDJhMzQgMzQgMCAwIDAgNi42IDM3LjdsODkuMSA5MS43YTM0IDM0IDAgMCAwIDkuNiA3eiIgZmlsbD0idXJsKCNsb2dvLWJvdHRvbS1sZWZ0KSIvPgoJCTxwYXRoIGQ9Ik0yNzguNCAzMDcuOGMxMS4yIDEuMiAyMi4yIDMuNiAzMi44IDcuNiAzNCAxMi43IDY1IDQxLjIgOTAuNSA5Ni4zIDEuOC0zLjEgMy42LTYuMiA1LjYtOS4yYTE1MzYgMTUzNiAwIDAgMCA0NC44LTcwLjYgMTcgMTcgMCAwIDAtMS4zLTE5LjJjLTExLTE0LjYtMzItNDQuMi00My41LTcxLjUtMTEuOC0yOC4yLTEzLjUtNzItMTMuNi05My4yIDAtOC4xLTIuNi0xNi03LjYtMjIuNEwyOTcuNiAxMy4yYTM0IDM0IDAgMCAwLTEuNS0xLjcgOTYgOTYgMCAwIDEgMiA1NCAxOTguMyAxOTguMyAwIDAgMS0xNy42IDQxLjNsLTcuMiAxNC4yYTE3MSAxNzEgMCAwIDAtMTkuNCA3MWMtMS4yIDI5LjQgNC44IDY2LjQgMjQuNSAxMTUuOHoiIGZpbGw9InVybCgjbG9nby10b3AtcmlnaHQpIi8+CgkJPHBhdGggZD0iTTI3OC40IDMwNy44Yy0xOS43LTQ5LjQtMjUuOC04Ni40LTI0LjUtMTE1LjlhMTcxIDE3MSAwIDAgMSAxOS40LTcxYzIuMy00LjggNC44LTkuNSA3LjItMTQuMSA3LjEtMTMuOSAxNC0yNyAxNy42LTQxLjRhOTYgOTYgMCAwIDAtMi01NEEzNC4xIDM0LjEgMCAwIDAgMjQ4IDlsLTEwNS40IDk0LjhhMzQuMSAzNC4xIDAgMCAwLTEwLjkgMjAuM2wtMTIuOCA4NS0uNSAyLjNjMjMuOCAxNS41IDU0IDQwLjQgNzAuMSA4MGExNDcgMTQ3IDAgMCAxIDcuOCAyNC44YzI4LTYuOCA1NS43LTExIDgyLjEtOC4zeiIgZmlsbD0idXJsKCNsb2dvLXRvcC1sZWZ0KSIvPgoJCTxwYXRoIGQ9Ik0zMzMuNiA1MTFjMjIuNyA2LjIgNDUuNi0xMiA0OC43LTM1LjRhMTg3IDE4NyAwIDAgMSAxOS40LTYzLjljLTI1LjYtNTUtNTYuNS04My42LTkwLjQtOTYuMy0zNi0xMy40LTc1LjItOS0xMTUgLjcgOC45IDQwLjQgMy42IDkzLjMtMzAuNCAxNjIuMiA0IDEuOCA4LjEgMyAxMi41IDMuMyAwIDAgMjQuNCAyIDUzLjYgNC4xIDI5IDIgNzIuNCAxNy4xIDEwMS42IDI1LjJ6IiBmaWxsPSJ1cmwoI2xvZ28tYm90dG9tLXJpZ2h0KSIvPgoJCTxnIGNsaXAtcnVsZT0iZXZlbm9kZCIgZmlsbC1ydWxlPSJldmVub2RkIj4KCQkJPHBhdGggZD0iTTI1NC4xIDE5MGMtMS4zIDI5LjIgMi40IDYyLjggMjIuMSAxMTIuMWwtNi4yLS41Yy0xNy43LTUxLjUtMjEuNS03OC0yMC4yLTEwNy42YTE3NC43IDE3NC43IDAgMCAxIDIwLjQtNzJjMi40LTQuOSA4LTE0LjEgMTAuNS0xOC44IDcuMS0xMy43IDExLjktMjEgMTYtMzMuNiA1LjctMTcuNSA0LjUtMjUuOSAzLjgtMzQuMSA0LjYgMjkuOS0xMi43IDU2LTI1LjcgODIuNGExNzcuMSAxNzcuMSAwIDAgMC0yMC43IDcyeiIgZmlsbD0idXJsKCNsb2dvLXRvcC1lZGdlKSIvPgoJCQk8cGF0aCBkPSJNMTk0LjMgMjkzLjRjMi40IDUuNCA0LjYgOS44IDYgMTYuNUwxOTUgMzExYy0yLjEtNy44LTMuOC0xMy40LTYuOC0yMC0xNy44LTQyLTQ2LjMtNjMuNi02OS43LTc5LjUgMjguMiAxNS4yIDU3LjIgMzkgNzUuNyA4MS45eiIgZmlsbD0idXJsKCNsb2dvLWxlZnQtZWRnZSkiLz4KCQkJPHBhdGggZD0iTTIwMC42IDMxNS4xYzkuOCA0Ni0xLjIgMTA0LjItMzMuNiAxNjAuOSAyNy4xLTU2LjIgNDAuMi0xMTAuMSAyOS4zLTE2MHoiIGZpbGw9InVybCgjbG9nby1ib3R0b20tZWRnZSkiLz4KCQkJPHBhdGggZD0iTTMxMi41IDMxMWM1My4xIDE5LjkgNzMuNiA2My42IDg4LjkgMTAwLTE5LTM4LjEtNDUuMi04MC4zLTkwLjgtOTYtMzQuOC0xMS44LTY0LjEtMTAuNC0xMTQuMyAxbC0xLjEtNWM1My4yLTEyLjEgODEtMTMuNSAxMTcuMyAweiIgZmlsbD0idXJsKCNsb2dvLW1pZGRsZS1lZGdlKSIvPgoJCTwvZz4KCTwvZz4KPC9zdmc+Cg==",
+      "app": {
+        "name": "Obsidian",
+        "bundleId": "md.obsidian",
+        "scheme": "obsidian"
+      },
+      "permissions": [
+        "open:obsidian",
+        "fs.read:{appData}/obsidian/obsidian.json"
+      ]
+    },
+    {
+      "id": "deckling.raycast",
+      "name": "Raycast",
+      "version": "1.0.0",
+      "api": 2,
+      "os": [
+        "mac"
+      ],
+      "minApp": "0.17.0",
+      "url": "https://github.com/CheXnik/StreamDeck/releases/download/plugins/raycast-1.0.0.deckling",
+      "sha256": "6c724eb07ddde55b6f680a713328d7710aeb4b95f57d86a2002fd95a381ac917",
+      "size": 15491,
+      "description": {
+        "en": "Any Raycast command: built-in, from the Store, your scripts and quicklinks",
+        "ru": "Любая команда Raycast: встроенная, из магазина, свои скрипты и квиклинки"
+      },
+      "author": "Deckling",
+      "color": "#ff6363",
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyOCAyOCI+PHBhdGggZmlsbC1ydWxlPSJldmVub2RkIiBjbGlwLXJ1bGU9ImV2ZW5vZGQiIGQ9Ik03IDE4LjA3OVYyMUwwIDE0TDEuNDYgMTIuNTRMNyAxOC4wODFWMTguMDc5Wk05LjkyMSAyMUg3TDE0IDI4TDE1LjQ2IDI2LjU0TDkuOTIxIDIxWk0yNi41MzUgMTUuNDYyTDI3Ljk5NiAxNEwxMy45OTYgMEwxMi41MzggMS40NjZMMTguMDc3IDcuMDA0SDE0LjczTDEwLjg2NCAzLjE0Nkw5LjQwNCA0LjYwNkwxMS44MDkgNy4wMUgxMC4xMjlWMTcuODc2SDIwLjk5NFYxNi4xOTZMMjMuMzk5IDE4LjZMMjQuODU5IDE3LjE0TDIwLjk5NCAxMy4yNzRWOS45MjdMMjYuNTM1IDE1LjQ2MlpNNy43MyA2LjI3Nkw2LjI2NSA3LjczOEw3LjgzMyA5LjMwNEw5LjI5NCA3Ljg0NEw3LjczIDYuMjc2Wk0yMC4xNjIgMTguNzA4TDE4LjcwMiAyMC4xN0wyMC4yNjggMjEuNzM4TDIxLjczIDIwLjI3NkwyMC4xNjIgMTguNzA4Wk00LjU5NiA5LjQxTDMuMTM0IDEwLjg3Mkw3IDE0LjczOFYxMS44MTVMNC41OTYgOS40MVpNMTYuMTkyIDIxLjAwNkgxMy4yNjhMMTcuMTM0IDI0Ljg3MkwxOC41OTYgMjMuNDFMMTYuMTkyIDIxLjAwNloiIGZpbGw9IiNGRjYzNjMiLz48L3N2Zz4K",
+      "app": {
+        "name": "Raycast",
+        "bundleId": "com.raycast.macos",
+        "scheme": "raycast"
+      },
+      "permissions": [
+        "open:raycast",
+        "fs.read:{home}/.config/raycast/extensions"
+      ]
+    },
+    {
+      "id": "deckling.spotify",
+      "name": "Spotify",
+      "version": "1.1.1",
+      "api": 1,
+      "os": [
+        "mac",
+        "windows"
+      ],
+      "minApp": "0.16.0",
+      "url": "https://github.com/CheXnik/StreamDeck/releases/download/plugins/spotify-1.1.1.deckling",
+      "sha256": "5a7c2d52cc6d6ae868b1eca5bb07ec7acfd0a974afcefdf73ab4b6313e163f59",
+      "size": 7063,
+      "description": {
+        "en": "Playback, now playing and playlists. On macOS through Spotify itself, without a sign-in; on Windows with the media keys and the Spotify Web API",
+        "ru": "Музыка, «Сейчас играет» и плейлисты. На macOS — через сам Spotify, без входа; на Windows — медиаклавишами и Web API Spotify"
+      },
+      "author": "Deckling",
+      "color": "#1db954",
+      "icon": "data:image/svg+xml;base64,PCEtLSBTcG90aWZ5IGljb24sIG9mZmljaWFsIGZpbGUgKGRldmVsb3Blci5zcG90aWZ5LmNvbS9kb2N1bWVudGF0aW9uL2Rlc2lnbjogMjAyNCBQcmltYXJ5IExvZ28sIEdyZWVuIFJHQikuIFVuY2hhbmdlZCBidXQgZm9yIGEgc3F1YXJlIGNhbnZhcyAtLT4KPHN2ZyBpZD0iTGF5ZXJfMSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIiB2aWV3Qm94PSIwIC01LjQgMjM2LjA1IDIzNi4wNSI+PGRlZnM+PHN0eWxlPi5jbHMtMXtmaWxsOiMxZWQ3NjA7c3Ryb2tlLXdpZHRoOjBweDt9PC9zdHlsZT48L2RlZnM+PHBhdGggY2xhc3M9ImNscy0xIiBkPSJtMTIyLjM3LDMuMzFDNjEuOTkuOTEsMTEuMSw0Ny45MSw4LjcxLDEwOC4yOWMtMi40LDYwLjM4LDQ0LjYxLDExMS4yNiwxMDQuOTgsMTEzLjY2LDYwLjM4LDIuNCwxMTEuMjYtNDQuNiwxMTMuNjYtMTA0Ljk4QzIyOS43NCw1Ni41OSwxODIuNzQsNS43LDEyMi4zNywzLjMxWm00Ni4xOCwxNjAuMjhjLTEuMzYsMi40LTQuMDEsMy42LTYuNTksMy4yNC0uNzktLjExLTEuNTgtLjM3LTIuMzItLjc5LTE0LjQ2LTguMjMtMzAuMjItMTMuNTktNDYuODQtMTUuOTMtMTYuNjItMi4zNC0zMy4yNS0xLjUzLTQ5LjQyLDIuNC0zLjUxLjg1LTcuMDQtMS4zLTcuODktNC44MS0uODUtMy41MSwxLjMtNy4wNCw0LjgxLTcuODksMTcuNzgtNC4zMiwzNi4wNi01LjIxLDU0LjMyLTIuNjQsMTguMjYsMi41NywzNS41OCw4LjQ2LDUxLjQ5LDE3LjUxLDMuMTMsMS43OSw0LjIzLDUuNzcsMi40NSw4LjkxWm0xNC4zOC0yOC43MmMtMi4yMyw0LjEyLTcuMzksNS42Ni0xMS41MSwzLjQzLTE2LjkyLTkuMTUtMzUuMjQtMTUuMTYtNTQuNDUtMTcuODYtMTkuMjEtMi43LTM4LjQ3LTEuOTctNTcuMjYsMi4xNi0xLjAyLjIyLTIuMDMuMjYtMy4wMS4xMi0zLjQxLS40OC02LjMzLTMuMDItNy4xMS02LjU5LTEuMDEtNC41OCwxLjg5LTkuMTEsNi40Ny0xMC4xMiwyMC43Ny00LjU3LDQyLjA2LTUuMzgsNjMuMjgtMi40LDIxLjIxLDIuOTgsNDEuNDYsOS42Miw2MC4xNiwxOS43NCw0LjEzLDIuMjMsNS42Niw3LjM4LDMuNDMsMTEuNTFabTE1Ljk0LTMyLjM4Yy0yLjEsNC4wNC02LjQ3LDYuMTMtMTAuNzMsNS41My0xLjE1LS4xNi0yLjI4LS41Mi0zLjM3LTEuMDgtMTkuNy0xMC4yNS00MC45Mi0xNy4wMi02My4wNy0yMC4xMy0yMi4xNS0zLjExLTQ0LjQyLTIuNDUtNjYuMTgsMS45Ny01LjY2LDEuMTUtMTEuMTctMi41MS0xMi4zMi04LjE2LTEuMTUtNS42NiwyLjUxLTExLjE3LDguMTYtMTIuMzIsMjQuMS00Ljg5LDQ4Ljc0LTUuNjIsNzMuMjUtMi4xOCwyNC41MSwzLjQ0LDQ3Ljk5LDEwLjk0LDY5LjgxLDIyLjI5LDUuMTIsMi42Niw3LjExLDguOTcsNC40NSwxNC4wOVoiLz48L3N2Zz4K",
+      "app": {
+        "name": "Spotify",
+        "bundleId": "com.spotify.client",
+        "scheme": "spotify"
+      },
+      "permissions": [
+        "applescript:com.spotify.client",
+        "net:api.spotify.com",
+        "net:accounts.spotify.com",
+        "net:i.scdn.co"
+      ]
+    }
+  ]
+}

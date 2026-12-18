@@ -4,6 +4,7 @@
 // или не загрузился - ошибка и «Перезапустить». Программы плагина (app) нет на компьютере - предупреждение.
 // Плагин из папки разработки (режим разработчика) - папка, «Обновить» и «Отключить папку» вместо «Удалить»; в режиме
 // разработчика у плагина с кодом - его журнал и «Перезапустить». Плагинов нет - что это и как поставить.
+// В каталоге есть версия новее (0.17.0) - «Обновить»; выбран плагин каталога, которого ещё нет, - CatalogCard.
 // Рисует содержимое #plugin (секцию рисует App)
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { grouped } from '../board/grouped';
@@ -15,16 +16,21 @@ import { fieldValue, isOn, missing, osNames, usages } from '../lib/plugins';
 import { C } from '../state/app';
 import { selectKey, selectPage, showTab } from '../state/nav';
 import {
-  clearPluginLog, curPlugin, devMode, folderName, installFromFile, loadPluginLog, loadSecrets, pluginBusy, pluginLogs, pluginSettings,
-  reloadFolder, removePlugin, restartPlugin, runtimeOf, saveSecret, secrets, setEnabled, setPluginSetting, signIn, signingIn, signOut,
-  unlinkFolder,
+  CAT, catalogEntry, clearPluginLog, curPlugin, devMode, downloading, folderName, installFromFile, loadPluginLog, loadSecrets, pluginBusy,
+  pluginLogs, pluginSettings, reloadFolder, removePlugin, restartPlugin, runtimeOf, saveSecret, secrets, setEnabled, setPluginSetting,
+  signIn, signingIn, signOut, unlinkFolder, updatePlugin,
 } from '../state/plugins';
+import { plugSel } from '../state/ui';
+import { CatalogCard } from './CatalogCard';
 import { More, Toggle } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import { toast } from '../ui/toast';
 
 export function PluginCard() {
-  const p = curPlugin();
+  const sel = plugSel.value;
+  const offered = sel.startsWith(CAT) ? catalogEntry(sel.slice(CAT.length)) : undefined;
+  if (offered && !offered.installed) return <CatalogCard c={offered} />;
+  const p = sel.startsWith(CAT) ? curPlugin(sel.slice(CAT.length)) : curPlugin();
   if (!p) return <Intro />;
   if (p.dev && p.id.startsWith('dev:')) return <BrokenFolder p={p} folder={p.dev} />;
   const c = C(), on = isOn(c, p.id), used = usages(c, p.id), run = runtimeOf(p.id), dev = devMode.value.on;
@@ -42,6 +48,7 @@ export function PluginCard() {
         {grouped([
           p.dev && <DevFolder p={p} folder={p.dev} />,
           p.problem && <div class="note bad"><span>{p.problem}</span></div>,
+          !p.dev && <Update id={p.id} />,
           !p.problem && p.appMissing && (
             <div class="note warn"><span><b>{p.app} не найден на этом компьютере.</b> Действия плагина, которым он нужен, не сработают, пока его не поставят. Плагин можно оставить.</span></div>
           ),
@@ -159,7 +166,7 @@ function Settings({ p }: { p: PluginInfo }) {
         if (f.type === 'secret') return <Secret key={p.id + f.key} p={p} f={f} />;
         if (f.type === 'oauth') return <Account key={p.id + f.key} p={p} f={f} />;
         return <PluginInput key={p.id + f.key} f={f} value={fieldValue(f, values)} set={v => setPluginSetting(p.id, f.key, v)} empty={empty.has(f.key)}
-          list={{ plugin: p.id, action: null, values }} />;
+          list={{ plugin: p.id, action: null, values, deps: p.settings.map(x => x.key), setKey: (k, v) => setPluginSetting(p.id, k, v) }} />;
       })}
     </>
   );
@@ -238,6 +245,19 @@ function Remove({ p }: { p: PluginInfo }) {
   );
 }
 
+/** В каталоге версия новее установленной: «Обновить». Новых разрешений нет - ставится сразу, есть - окно установки */
+function Update({ id }: { id: string }) {
+  const c = catalogEntry(id);
+  if (!c?.update) return null;
+  const busy = downloading.value === id;
+  return (
+    <div class="note plgget">
+      <span><b>В каталоге — версия {c.version}</b> (стоит {c.installed}). Если она просит новые разрешения, программа сначала их покажет.</span>
+      <button class="btn acc" disabled={!!downloading.value || pluginBusy.value} onClick={() => updatePlugin(id)}>{busy ? 'Скачиваю…' : 'Обновить'}</button>
+    </div>
+  );
+}
+
 /** Плагинов нет: что это и как поставить */
 function Intro() {
   return (
@@ -255,7 +275,7 @@ function Intro() {
           <More title="Где взять плагины" texts={[
             'Плагины Obsidian и Spotify лежат в папке plugins проекта StreamDeck: команда npm run plugins (в корне проекта или в папке app) упакует их в plugins/dist.',
             'Свой плагин — SDK в папке sdk проекта: deckling create делает заготовку на TypeScript, deckling dev запускает её прямо из папки. Для этого включи «Режим разработчика» внизу слева.',
-            'Скоро — двойной щелчок по файлу .deckling и каталог плагинов прямо здесь.',
+            'Плагины из каталога — слева, под «Каталогом»: выбери и нажми «Установить». Файл .deckling ставится и двойным щелчком.',
           ]} />,
         ])}
       </div>

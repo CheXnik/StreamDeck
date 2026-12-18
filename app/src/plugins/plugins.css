@@ -6,6 +6,16 @@
 .plgadd .btn{min-height:28px}
 img.plgico{display:block;width:22px;height:22px;border-radius:5.5px;object-fit:contain}
 .nav button .val.bad{color:var(--bad)}
+.nav button .val.up{color:var(--acc);font-weight:550}
+.nav button .val.dim{color:var(--faint)}
+/* «Каталог» (0.17.0): заголовок с «Проверить», под списком - когда проверен или что не вышло */
+.nav h3.plgcathead{display:flex;align-items:center;justify-content:space-between;padding-right:2px}
+.plgcathead .ib{width:22px;height:22px;margin:-4px 0}
+.plgcathead .ib svg.i{width:13px;height:13px}
+.ib.spin svg.i{animation:plgspin 1s linear infinite}
+@keyframes plgspin{to{transform:rotate(360deg)}}
+.plgcatnote{margin:2px 8px 6px;font-size:11.5px;line-height:1.4}
+.plgcatnote.warn{color:var(--warn)}
 
 /* справа: заголовок со значком */
 .plghead{flex-direction:row!important;align-items:center;gap:14px!important}
@@ -28,6 +38,9 @@ button.plguse:hover{background:var(--hover)}
 .plgaskb{display:flex;gap:8px;justify-content:flex-end}
 .btn.danger{background:rgba(255,90,70,.85);color:#fff}.btn.danger:hover:not(:disabled){background:#ff5a46}
 .plgintro .btn{margin-top:2px}
+/* «Установить» из каталога и «Обновить»: пояснение и кнопка. В заметке кнопка с акцентом - акцентом (.note .btn её глушил) */
+.note .btn.acc{background:var(--accg);color:var(--ink)}.note .btn.acc:hover:not(:disabled){background:linear-gradient(180deg,#ff9258,#f96a28)}
+.note.plgget .btn.acc{margin-top:2px}
 
 /* выбор действия: кнопка на вкладку «Плагины» под группами */
 .pkmore{display:block;width:calc(100% - 12px);margin:6px 6px 2px;padding:7px 8px;border-radius:7px;color:var(--muted);font-size:12.5px;text-align:left}

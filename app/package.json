@@ -1,7 +1,7 @@
 {
   "name": "streamdeck-app",
   "private": true,
-  "version": "0.16.0",
+  "version": "0.17.0",
   "type": "module",
   "scripts": {
     "tauri": "tauri",
@@ -14,6 +14,7 @@
     "check": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p ../sdk",
     "test": "vitest run",
     "firmware": "tsx scripts/firmware.ts",
+    "shipped": "tsx scripts/shipped.ts",
     "plugins": "npm --prefix .. run plugins",
     "bench": "tsx scripts/bench.ts",
     "snap": "tsx scripts/snap.ts",
@@ -36,6 +37,6 @@
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vite": "^6.4.6",
-    "vitest": "^3.2.7"
+    "vitest": "^4.1.12"
   }
 }

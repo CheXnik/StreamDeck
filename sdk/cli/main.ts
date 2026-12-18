@@ -1,10 +1,12 @@
 // ================================================ // deckling: THE COMMAND LINE OF THE SDK
 // create, dev, build, validate, pack (PLUGINS.md, "SDK"). Each takes the plugin folder (the current one by default).
+// catalog takes packages: the catalog of plugins the app offers (PLUGINS.md, "Catalog").
 import fs from 'node:fs';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { build } from './build';
+import { catalog } from './catalog';
 import { create } from './create';
 import { dev } from './dev';
 import { CliError, bold, dim, problems } from './out';
@@ -18,6 +20,7 @@ const HELP = `${bold('deckling')} — plugins for the StreamDeck app
   deckling build [folder]    check the types, bundle src/plugin.ts into the manifest's "main"
   deckling validate [folder] check manifest.json and the files it names
   deckling pack [folder]     build and pack into <name>-<version>.deckling       --out <dir> (dist/)
+  deckling catalog <.deckling files or folders>   make or update a catalog        --out <catalog.json> --url <where the files are>
 
   --no-check   build without checking the types (build, dev, pack)
   --no-build   pack the code as it is (pack)
@@ -38,6 +41,7 @@ async function main(argv: string[]): Promise<void> {
       'no-check': { type: 'boolean' },
       'no-build': { type: 'boolean' },
       out: { type: 'string' },
+      url: { type: 'string' },
       id: { type: 'string' },
       name: { type: 'string' },
       yes: { type: 'boolean', short: 'y' },
@@ -46,6 +50,7 @@ async function main(argv: string[]): Promise<void> {
   const [cmd, folder, ...extra] = positionals;
   if (values.version) return console.log(version());
   if (values.help || !cmd || cmd === 'help') return console.log(HELP);
+  if (cmd === 'catalog') return catalog(positionals.slice(1), { out: values.out, url: values.url });
   if (extra.length) throw new CliError(`Too many arguments: ${extra.join(' ')}. One folder at a time.`);
   const check = !values['no-check'];
   switch (cmd) {

@@ -1,0 +1,55 @@
+{
+  "$schema": "../../sdk/manifest.schema.json",
+  "id": "deckling.claude-code",
+  "name": "Claude Code",
+  "version": "1.0.0",
+  "api": 1,
+  "os": ["mac", "windows"],
+  "icon": "icon.svg",
+  "color": "#d97757",
+  "description": {
+    "en": "Claude Code in a new terminal window, in a project folder; held — voice input while the key is held",
+    "ru": "Claude Code в новом окне терминала, в папке проекта; в удержании — голосовой ввод, пока держишь кнопку"
+  },
+  "author": "Deckling",
+  "permissions": ["shell"],
+  "actions": [
+    {
+      "id": "open",
+      "name": "Claude Code",
+      "description": {
+        "en": "Put it in Hold for voice input: a new terminal opens at once, recording starts in 2–3 s and goes on while the key is held",
+        "ru": "Поставь в «Удержание» — будет голосовой ввод: терминал откроется сразу, запись начнётся через 2–3 секунды и идёт, пока держишь кнопку"
+      },
+      "fields": [
+        { "key": "folder", "type": "folder", "required": true, "label": { "en": "Folder", "ru": "Папка" } },
+        {
+          "key": "terminal", "type": "select", "os": ["mac"], "default": "auto", "label": { "en": "Terminal", "ru": "Терминал" },
+          "options": [
+            { "value": "auto", "label": { "en": "Automatic", "ru": "Сам" }, "hint": { "en": "Ghostty if installed, else Terminal", "ru": "Ghostty, если он установлен, иначе Терминал" } },
+            { "value": "ghostty", "label": "Ghostty" },
+            { "value": "terminal", "label": { "en": "Terminal", "ru": "Терминал" } }
+          ]
+        },
+        {
+          "key": "voice", "type": "toggle", "default": true, "label": { "en": "Voice input at once", "ru": "Сразу голосовой ввод" },
+          "hint": {
+            "en": "In Hold: recording goes on while the key is held. Voice input must be on in Claude Code itself, in hold mode: /voice hold",
+            "ru": "В «Удержании»: запись идёт, пока держишь кнопку. Голосовой ввод должен быть включён в самом Claude Code в режиме hold: команда /voice hold"
+          }
+        },
+        {
+          "key": "key", "type": "text", "default": "space", "placeholder": "space", "label": { "en": "Dictation key", "ru": "Клавиша диктовки" },
+          "hint": {
+            "en": "As in Claude Code: Space by default. If you rebound voice:pushToTalk in ~/.claude/keybindings.json, enter the same",
+            "ru": "Как в Claude Code: по умолчанию Space. Если переназначал voice:pushToTalk в ~/.claude/keybindings.json, впиши ту же"
+          }
+        }
+      ],
+      "run": {
+        "mac": [{ "type": "claude", "folder": "{{folder}}", "terminal": "{{terminal}}", "voice": "{{voice}}", "key": "{{key}}" }],
+        "windows": [{ "type": "claude", "folder": "{{folder}}", "voice": "{{voice}}", "key": "{{key}}" }]
+      }
+    }
+  ]
+}

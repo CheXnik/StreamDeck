@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import * as esbuild from 'esbuild';
-import { appPaths, devMode, findApp, tellApp } from './app';
+import { DEV_SINCE, appPaths, devMode, findApp, logMark, older, startedVersion, tellApp, waitAnswer } from './app';
 import { buildErrors, checkOutput, esbuildOptions, findTsc, typecheck } from './build';
 import { follow, stamp } from './log';
 import { CliError, bold, dim, green, info, kb, red, yellow } from './out';
@@ -20,6 +20,17 @@ import { checkManifest } from './validate';
 export interface DevOptions {
   /** check the types after each build (default) */
   check?: boolean;
+}
+
+/** The app did not write that it took the folder: an old StreamDeck, or none running */
+function noAnswer(): string {
+  const v = startedVersion();
+  if (v && older(v, DEV_SINCE)) {
+    return red(`— StreamDeck ${v} did not take it: developer mode needs StreamDeck ${DEV_SINCE} or newer. `
+      + 'Install the new one, quit the old one (tray → Quit) and run deckling dev again');
+  }
+  return yellow(`— StreamDeck did not answer (nothing about this folder in its log ${appPaths().log}). `
+    + 'Is it running? The folder can also be linked by hand: Plugins → Link a folder…');
 }
 
 export async function dev(dir: string | undefined, opt: DevOptions): Promise<void> {
@@ -42,10 +53,17 @@ export async function dev(dir: string | undefined, opt: DevOptions): Promise<voi
       return;
     }
     if (!app) return info(stamp(green(why)));
+    const what = linked ? 'reload' : 'link';
     try {
-      const r = await tellApp(app, linked ? 'reload' : 'link', p.dir);
-      info(stamp(green(why) + dim(linked ? ' — reloaded in StreamDeck' : r === 'started' ? ' — StreamDeck starts with it' : ' — linked to StreamDeck')));
-      linked = true;
+      const mark = logMark();
+      const r = await tellApp(app, what, p.dir);
+      // the app answers in its log; a start takes longer than a running app does
+      if (await waitAnswer(what, p.dir, mark, r === 'started' ? 20000 : 4000)) {
+        info(stamp(green(why) + dim(linked ? ' — reloaded in StreamDeck' : r === 'started' ? ' — StreamDeck started with it' : ' — linked to StreamDeck')));
+        linked = true;
+      } else {
+        info(stamp(green(why) + ' ' + noAnswer()));
+      }
     } catch (e) {
       info(stamp(red((e as Error).message)));
     }

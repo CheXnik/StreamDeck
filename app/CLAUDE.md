@@ -12,8 +12,8 @@
 |---|---|
 | `app/` (здесь) | программа: Rust (`src-tauri/`) + окно `src/` (TypeScript, Preact, Vite; 3D-вид — three.js) |
 | `../firmware/` | прошивка платы, PlatformIO + Arduino; см. `../firmware/CLAUDE.md` |
-| `../sdk/` | плагины Deckling и npm-пакет `@deckling/sdk` (0.16.0): `PLUGINS.md` (главный источник правды, по-английски), типы API `src/api.ts`, `manifest.schema.json`, командная строка `deckling` (`cli/*.ts`: create, dev, build, validate, pack), заготовка `templates/plugin`, примеры `examples/hello` и `examples/counter`. Программа ставит плагины и выполняет их шаблоны с 0.14.0 (`src-tauri/src/plugins.rs`), их код — с 0.15.0 (`plugin_host.rs`, `host/`), из папок разработки — с 0.16.0 (`dev.rs`); раздел «Плагины» ниже, план — `../claude-docs/plans/plugins.md` |
-| `../plugins/` | свои плагины Deckling: `obsidian/`, `spotify/` (манифест, значок, код `src/*.ts`, `package.json` со скриптами SDK); `npm run plugins` собирает их SDK (`deckling pack`) в `plugins/dist/*.deckling` (того и другого, как и `plugin.js`, в git нет) |
+| `../sdk/` | плагины Deckling и npm-пакет `@deckling/sdk` (0.16.0): `PLUGINS.md` (главный источник правды, по-английски), типы API `src/api.ts`, `manifest.schema.json`, командная строка `deckling` (`cli/*.ts`: create, dev, build, validate, pack), заготовка `templates/plugin`, примеры `examples/hello` и `examples/counter`; с 0.17.0 — `deckling catalog` (каталог плагинов) и API 2. Программа ставит плагины и выполняет их шаблоны с 0.14.0 (`src-tauri/src/plugins.rs`), их код — с 0.15.0 (`plugin_host.rs`, `host/`), из папок разработки — с 0.16.0 (`dev.rs`), из каталога и двойным щелчком — с 0.17.0 (`catalog.rs`); раздел «Плагины» ниже, план — `../claude-docs/plans/plugins.md` |
+| `../plugins/` | свои плагины Deckling: `obsidian/`, `spotify/`, с 0.17.0 `claude-code/` и `raycast/` — бывшие встроенные действия, вшиты в программу (`shipped.rs`); манифест, значок, код `src/*.ts`, `package.json` со скриптами SDK. `npm run plugins` собирает их SDK (`deckling pack`) в `plugins/dist/*.deckling` (того и другого, как и `plugin.js`, в git нет); `catalog.json` — каталог плагинов (лежит в git, его читает программа: `npm run catalog` в корне) |
 | `../package.json` | npm workspaces: `sdk`, `sdk/examples/*`, `plugins/*` — одна `npm install` в корне ставит зависимости SDK, связывает его с примерами и плагинами и собирает его (`prepare`). Программа (`app/`) — отдельно, со своими `node_modules` |
 | `../3d models/` | корпус, колпачки, форма под светодиоды (`.sc` — SolidCraft, `.3mf`, `.stl`); `StreamDeck-ui.sc` — сборка для окна |
 
@@ -36,14 +36,15 @@ npm run bench                # стенд замеров окна в WKWebView (
 npm run snap -- <папка>      # снимки окна: разметка и стили панелей во всех состояниях (сравнить - npm run snap:diff)
 npm run firmware             # только собрать прошивку и положить её образы в src-tauri/firmware/ (сам запускается перед tauri build)
 npm run plugins              # свои плагины SDK-ом (npm run plugins в корне → deckling pack): ../plugins/<имя>/ → ../plugins/dist/<имя>-<версия>.deckling
+npm run shipped              # только Claude Code и Raycast - в src-tauri/shipped/, их вшивает build.rs (сам запускается перед tauri build)
+cd .. && npm run catalog     # каталог плагинов: пакует свои плагины и пишет plugins/catalog.json (адреса - релиз plugins на GitHub)
 cd .. && npm install         # SDK, примеры и свои плагины (workspaces в корне); npm test / npm run check в корне - тесты и типы SDK, примеров, плагинов
 npx tsx scripts/check-dmg.ts # macOS: значки в окне .dmg на своих местах? нет - перепаковать (сам запускается после tauri build)
 cd src-tauri && cargo test   # тесты логики: сочетания, протокол, настройки, бинды, связь с ненастоящей платой (псевдотерминал); и типы для окна (ts-rs → src/gen/)
 cargo test real_capture -- --ignored --nocapture   # настоящий снимок всех мониторов этого компьютера (PNG в SHOT_DIR)
-cargo test real_raycast -- --ignored --nocapture   # расширения Raycast этого компьютера: ссылки команд и JSON, который получит окно
 cargo test packed_plugins -- --ignored --nocapture # файлы из npm run plugins открываются и проходят установку, как от человека
-cargo test official_plugins_run -- --ignored       # код своих плагинов (после npm run plugins) в настоящем QuickJS: ежедневная заметка Obsidian, Spotify без входа
-python3 -I ../claude-docs/raycast-builtins.py      # встроенные команды Raycast из его кода -> константа RAYCAST в src/lib/raycast.ts
+cargo test official_plugins_run -- --ignored --nocapture   # код своих плагинов (после npm run plugins) в настоящем QuickJS: ежедневная заметка Obsidian, Spotify без входа, команды Raycast этого компьютера
+python3 -I ../claude-docs/raycast-builtins.py      # встроенные команды Raycast из его кода -> константа RAYCAST в ../plugins/raycast/src/builtins.ts
 # с Windows: проверить, что код для Mac компилируется (запустить нельзя). Нужно: rustup target add aarch64-apple-darwin.
 # --config подменяет сборку кусочка на Objective-C (для неё нужен SDK Apple) - при проверке типов он не нужен
 cargo check --target aarch64-apple-darwin --all-targets --config 'target.aarch64-apple-darwin.objc2_exception_helper_0_1.rustc-link-search=[]'
@@ -74,8 +75,11 @@ swift scripts/dmg-background.swift [предпросмотр.png]   # фон о�
 | `actions.rs` | поток действий: клавиши (плата-клавиатура или enigo), текст, открыть, команда оболочки, медиа, язык, светодиод, пауза; удержание |
 | `boardlog.rs` | журнал платы: забрать кусками (`Dump`), расшифровать события (по-английски, с уровнями), сводка, лента вместе с `diag`, местное время без крейтов (`Clock`) |
 | `diag.rs` | технический журнал: по-английски, уровни DEBUG/INFO/WARN/ERROR, файл `streamdeck.log` с переходом на следующий (`Rolling`), последние строки в памяти, строки обмена с платой (`wire`) |
-| `raycast.rs` | действие «Raycast»: ссылка `raycast://…` через `open -g`, ошибки — из журнала Raycast (`watch`), список установленных расширений со значками 64 px (`catalog`) |
-| `claude.rs` | действие «Claude Code»: новое окно Ghostty или Терминала в папке (AppleScript, на Windows — `start`), готовность Claude по файлу его сессии (`Waiter`) |
+| `raycast.rs` | шаг «Raycast» (с 0.17.0 им пользуется плагин `deckling.raycast`): ссылка `raycast://…` через `open -g`, ошибки — из журнала Raycast (`watch`). Список команд строит код плагина |
+| `claude.rs` | шаг «Claude Code» (с 0.17.0 его зовёт шаблон плагина `deckling.claude-code`): новое окно Ghostty или Терминала в папке (AppleScript, на Windows — `start`), готовность Claude по файлу его сессии (`Waiter`) |
+| `catalog.rs` | каталог плагинов (0.17.0): формат и проверка записей, какая запись подходит этой программе и ОС (`choose`), состояние для окна (`CatalogState`), получение по расписанию (поток `catalog`), последний каталог в `catalog.json`, скачивание с проверкой размера и SHA-256 |
+| `shipped.rs` | плагины, вшитые в программу (0.17.0): Claude Code и Raycast — поставить и обновить при запуске (`shipped.json` помнит, что ставили), перенести встроенные `claude`/`raycast` с кнопок в их действия (`migrate`) |
+| `thumb.rs` | уменьшить PNG до 64 px: значки пунктов списков из кода плагинов (раньше — значки расширений Raycast) |
 | `hotkey.rs` | разбор `cmd+shift+4` → модификаторы + клавиша, коды клавиш macOS, Windows и HID (не зависят от раскладки) |
 | `lang.rs` | языки ввода macOS (Carbon TIS): список включённых, переключение |
 | `shot.rs` | скриншот: общее и проверяемое тестами (номера мониторов, имя файла, пиксели, поворот, PNG), местное время |
@@ -110,14 +114,14 @@ CSS у каждого компонента свой, собирает Vite. Ра
 | `src/early.ts` | встраивается в `<head>` при сборке (`vite.config.ts`: `inlineEarly`): классы стекла до первой отрисовки, иначе панели мигнут |
 | `src/gen/` | **типы из Rust** (ts-rs, `#[derive(TS)]` в `config.rs`, `state.rs`, …): `Config`, `Action`, `Status`, `Snapshot`… Пишет их `cargo test`; руками не править, лежат в git |
 | `src/api/tauri.ts` | команды программы (`Commands`: аргументы и ответ каждой) и события (`Events`) — `invoke`/`listen` поверх `@tauri-apps/api` |
-| `src/lib/` | чистая логика без DOM и состояния, с тестами (`*.test.ts`): действия (`describe`, `summary`, `newAction`…), плагины (`plugins.ts`: uid, форма, «не установлен», где стоит), сочетания, Raycast (`RAYCAST`, ссылки), имена скриншотов, строки журналов, значки (`ICON`, `LOGOS`), `MAC`, `store` (localStorage) |
-| `src/state/` | состояние на сигналах `@preact/signals`: `app.ts` (настройки, связь, журнал), `config.ts` (`save`, отмена правок), `ui.ts` (что открыто), `nav.ts` (вкладки, выбор кнопки и страницы), `status.ts` (события программы, `start`), `catalogs.ts` (языки, мониторы, Raycast; `describeA`/`titleA`/`troubleA`), `plugins.ts` (установленные плагины, их значки, установка и удаление; состояния экземпляров и их картинки, процессы, секреты и вход, списки для полей), `board.ts` (сон, прошивка, порты), `boardlog.ts`, `glass.ts`, `keyops.ts` (кнопка целиком, «Проверить»), `logos.ts`, `recorder.ts` |
+| `src/lib/` | чистая логика без DOM и состояния, с тестами (`*.test.ts`): действия (`describe`, `summary`, `newAction`…), плагины (`plugins.ts`: uid, форма, «не установлен», где стоит, подпись под каталогом), сочетания, имена скриншотов, строки журналов, значки (`ICON`, `LOGOS`), `MAC`, `store` (localStorage) |
+| `src/state/` | состояние на сигналах `@preact/signals`: `app.ts` (настройки, связь, журнал), `config.ts` (`save`, отмена правок), `ui.ts` (что открыто), `nav.ts` (вкладки, выбор кнопки и страницы), `status.ts` (события программы, `start`), `catalogs.ts` (языки, мониторы; `describeA`/`titleA`/`troubleA`), `plugins.ts` (установленные плагины, их значки, установка и удаление; каталог, установка и обновление из него, файлы двойного щелчка; состояния экземпляров и их картинки, процессы, секреты и вход, списки для полей и названия выбранных пунктов между запусками — `optLabels`), `board.ts` (сон, прошивка, порты), `boardlog.ts`, `glass.ts`, `keyops.ts` (кнопка целиком, «Проверить»), `logos.ts`, `recorder.ts` |
 | `src/ui/` | общие элементы: `controls.tsx` (поле, ползунок, переключатель, сегменты, цвет, список, «Что ещё знать», плитки), `Icon.tsx`, `Pad.tsx` (раскладка 3×2), `menu.tsx` (`popMenu`), `toast.tsx`, `sortable.ts` (перестановка мышью) |
 | `src/app/` | каркас: `App.tsx` (сетка, панели всех вкладок), `Header.tsx`, `Problems.tsx` (плашки над моделью), `shortcuts.ts` (⌘1–3, ⌘Z, ⌘C/⌘V, Esc, правая кнопка) |
-| `src/keys/` | вкладка «Кнопки». Слева: `PagesPanel` (страницы, перестановка, меню), `PageCard` (название, цвет, своя подсветка — `LedLook`), `pageOps.ts`. Справа `EditorPanel`: «Цвет пластика», список шести кнопок (`KeyList`) или `KeyEditor` → `TrigEditor` (график `Wave`, события) → `ActionRow` → `ActionBody` (простые действия) и `bodies/` (сочетание, светодиод, скриншот, Claude Code, Raycast со списком команд); `Picker` — что добавить; `Recorder` — запись сочетания; `CodeInput` — поле без автозамены |
+| `src/keys/` | вкладка «Кнопки». Слева: `PagesPanel` (страницы, перестановка, меню), `PageCard` (название, цвет, своя подсветка — `LedLook`), `pageOps.ts`. Справа `EditorPanel`: «Цвет пластика», список шести кнопок (`KeyList`) или `KeyEditor` → `TrigEditor` (график `Wave`, события) → `ActionRow` → `ActionBody` (простые действия; встроенные Claude Code и Raycast — только заметка «теперь плагин») и `bodies/` (сочетание, светодиод, скриншот, действие плагина); `Picker` — что добавить; `Recorder` — запись сочетания; `CodeInput` — поле без автозамены |
 | `src/board/` | вкладка «Плата»: `sections.ts` (список разделов, ракурс камеры у каждого), `BoardNav` (поиск и список, значения — `values.ts`), `BoardSection` + `grouped.tsx` (группы строк), `sections/` — раздел на файл |
 | `src/log/` | вкладка «Журнал»: `LogPanel` (журнал программы и платы, фильтр, поиск, скопировать, сохранить), `lines.tsx` (строки) |
-| `src/plugins/` | вкладка «Плагины»: `PluginsNav` (слева: «Установить из файла…», установленные, в режиме разработчика — «Разработка» и «Подключить папку…», внизу — переключатель «Режим разработчика»), `PluginCard` (справа: папка разработки с «Обновить» и «Отключить папку», «… не найден на этом компьютере», включён, общие настройки — поля, секреты, «Войти» с адресом возврата, — пауза и «Перезапустить», действия, разрешения, журнал плагина в режиме разработчика, где стоит, «Удалить»), `InstallSheet` (окно установки с разрешениями); форма действия плагина — `keys/bodies/PluginBody.tsx` (списки из кода, «Светодиод» индикатора; `PluginInput` — поле формы, его же рисует карточка) |
+| `src/plugins/` | вкладка «Плагины»: `PluginsNav` (слева: «Установить из файла…», установленные — с «обновить до …», «Каталог» с «Проверить» и временем проверки, в режиме разработчика — «Разработка» и «Подключить папку…», внизу — переключатель «Режим разработчика»), `CatalogCard` (плагин каталога: разрешения словами, «Установить»), `PluginCard` (справа: папка разработки с «Обновить» и «Отключить папку», «… не найден на этом компьютере», включён, общие настройки — поля, секреты, «Войти» с адресом возврата, — пауза и «Перезапустить», действия, разрешения, журнал плагина в режиме разработчика, где стоит, «Удалить»), `InstallSheet` (окно установки с разрешениями); форма действия плагина — `keys/bodies/PluginBody.tsx` (списки из кода: длинный или с группами — `ListPicker` с поиском, поля выбранного пункта под ним; «Светодиод» индикатора; `PluginInput` — поле формы, его же рисует карточка) |
 | `src/deck/` | 3D-вид: `deck3d.ts` (three.js), `types.ts` (что окно может сказать виду), `view.ts` (загрузка, камера, эффекты), `keyInfo.ts`, `Stage.tsx`, `Tools.tsx`, `LookPanel.tsx` |
 | `src/demo/` | ненастоящая плата (`board.ts`, подмена `@tauri-apps/api/mocks`), её настройки, вход для стенда замеров (`bench.ts`) — только в `--mode demo` |
 | `src/styles/` | шрифт, цвета и размеры (`tokens.css`), основа, размеры окна (`responsive.css` — последним) |
@@ -154,7 +158,7 @@ CSS у каждого компонента свой, собирает Vite. Ра
 - Команды окна: `get_state`, `save_config` (настройки **целиком** после каждой правки → `normalized()` → файл → `DeckMsg::ConfigChanged`),
   `test_actions` (кнопка «Проверить», с `hold` — проверка удержания на 1.5 с), `set_page`, `set_fill`, `preview_press_fx`,
   `capture_hotkeys`, `check_keyboard`, `open_keyboard_settings`, `list_ports`, `list_input_sources`, `get_autostart`, `set_autostart`,
-  `list_monitors`, `list_raycast` (async: расширения Raycast для списка команд), `pick_folder` (`title` — заголовок окна), `pick_sound` (системные окна выбора — плагин `dialog`, async), `play_sound`,
+  `list_monitors`, `pick_folder` (`title` — заголовок окна), `pick_sound` (системные окна выбора — плагин `dialog`, async), `play_sound`,
   `flash_firmware` (async: отвечает, когда прошивка закончилась), `sleep_board` (async: «Усыпить плату» — команда ушла или отказ), `save_board_log` (async: журнал платы → файл, ответ — путь),
   `read_board_log` (async: журнал платы строками для окна), `save_program_log` (`text` — журнал окна → файл, ответ — путь),
   `set_blur` (`radius` — размытие за окном, px; macOS, см. «Стекло»), `pick_file` (`title`, `extensions` без точки, `kind` — название фильтра),
@@ -162,12 +166,14 @@ CSS у каждого компонента свой, собирает Vite. Ра
   `remove_plugin` (`id`) — все async, см. «Плагины»; код плагинов (0.15.0): `plugin_list` (список для поля), `plugin_secrets`
   (какие секреты заполнены и в какие входы вошли — без значений), `set_plugin_secret`, `plugin_sign_in` (ответ — когда вошли в браузере),
   `plugin_sign_out`, `restart_plugin`; режим разработчика (0.16.0): `dev_set` (переключатель), `dev_link` (папка → id плагина из неё),
-  `dev_unlink`, `dev_reload` («Обновить»), `plugin_log` (последние строки журнала плагина). `get_state` отдаёт и `plugins` — установленные и из папок разработки, `pluginStates` и `pluginRuntime` — состояния экземпляров и процессы плагинов, `dev` — режим разработчика, и `firmware` — вложенную прошивку,
+  `dev_unlink`, `dev_reload` («Обновить»), `plugin_log` (последние строки журнала плагина); каталог (0.17.0): `catalog_check` («Проверить»),
+  `catalog_download` (`id` → путь к скачанному и проверенному `.deckling`), `opened_files` (файлы двойного щелчка — забрать). `get_state` отдаёт и `plugins` — установленные и из папок разработки, `pluginStates` и `pluginRuntime` — состояния экземпляров и процессы плагинов, `dev` — режим разработчика, `catalog` — каталог плагинов, и `firmware` — вложенную прошивку,
   `glass` (`native` — окно прозрачное, см. «Стекло») и `titlebar` (`overlay` — кнопки окна macOS поверх страницы).
 - События окну: `status` (связь, страница, лента для модели — `leds` с узорами и `dots` (точки страниц), разрешение клавиатуры, ход прошивки — только если правда изменилось), `key` (подсветить кнопку), `log`,
   `plugin_state` (состояние экземпляра действия плагина: подпись и картинка на колпачке), `plugin_runtime` (процессы плагинов: работают, на паузе);
   режим разработчика (0.16.0): `plugins` (список плагинов изменился не по просьбе окна — `deckling dev`), `dev` (включён ли, папки),
-  `plugin_log` (новая строка журнала плагина, только в режиме разработчика), `show_plugin` (открыть вкладку «Плагины» на плагине).
+  `plugin_log` (новая строка журнала плагина, только в режиме разработчика), `show_plugin` (открыть вкладку «Плагины» на плагине);
+  `catalog` (каталог получен, проверяется, поставили или удалили плагин), `opened` (открыли `.deckling` двойным щелчком: забрать `opened_files`).
 - **Окно (0.9.0, дизайн сделан в артифакте и перенесён).** Шапка: значок, отменить/вернуть правку (⌘Z / ⇧⌘Z: снимок настроек
   перед каждой отправкой программе, до 80 шагов), вкладки, связь с платой (щелчок — раздел «Подключение»), луна сна.
   Под всем окном — 3D-модель на ковре и столе (`#stage`), панели — по бокам (`.dock.left`, `.dock.right`), посередине — плашки
@@ -279,7 +285,10 @@ CSS у каждого компонента свой, собирает Vite. Ра
   В недоверенной папке Claude сначала спрашивает о доверии и файл не пишет — пробел в этот вопрос не уйдёт. Формат файла не документирован:
   сменится в новой версии Claude Code — запись просто не включится (предупреждение в журнале), смотреть сюда.
 
-### Raycast (`raycast.rs`, в окне — `src/lib/raycast.ts` и редактор действия в `src/keys/`)
+### Raycast (`raycast.rs`; с 0.17.0 действие — плагин `../plugins/raycast`)
+С 0.17.0 Raycast — плагин `deckling.raycast` (этап 7 плана): список команд (встроенные — `src/builtins.ts`, из магазина —
+`~/.config/raycast/extensions`), поля аргументов и «В фоне» — его код; запуск — встроенный шаг `raycast` (ниже, без изменений).
+Окно знает о Raycast только как о плагине. Ниже — как устроен сам Raycast (верно и для плагина).
 - **Вход в Raycast — только ссылки** (проверено на Raycast 2.18, macOS 27): порта нет, словаря AppleScript нет, App Intents —
   только фильтр фокуса, все базы в `~/Library/Application Support/com.raycast.macos/` зашифрованы. Ссылка команды — как
   «Copy Deeplink» (⇧⌘C): `raycast://extensions/<owner||author>/<name>/<команда>?arguments={json}&launchType=background&fallbackText=…`.
@@ -295,13 +304,16 @@ CSS у каждого компонента свой, собирает Vite. Ра
   (новый файл на каждый запуск Raycast). `Mark::now()` до запуска, потом `watch` 8 с читает прибавившееся: `Failed to handle
   deeplink request` + `URL: <путь>` + `Description: …` (путь сверяется с нашей ссылкой) или `[error …] [handler::system] …deeplink…`.
   Нашлось — ошибка в окне (`explain` переводит известные). Формат журнала не документирован: сменится — ошибки просто не видны.
-- **Список команд в окне:** расширения из магазина — `catalog()` читает `~/.config/raycast/extensions/<uuid>/package.json`
-  (команды, `mode`, `arguments`) и значок `assets/<icon>`, уменьшенный до 64 px (`thumb`, крейт `png`; оригиналы 512 px по 100+ КБ).
-  Встроенные (macOS) — константа `RAYCAST` в `src/lib/raycast.ts`, снята с кода Raycast скриптом `../claude-docs/raycast-builtins.py`:
-  команды только для Windows (`availability: Uf`), служебные и настройки убраны. Вышел новый Raycast — прогнать скрипт и заменить константу.
-  Своё (квиклинки, сниппеты, AI-команды, скрипты) не прочитать — их берут ссылкой из Raycast.
-- Значок на колпачке — группы встроенной команды (`actIcon`: окна, система…), у остальных — ракета. «Проверить» с командой окон
-  ждёт 2 с, как сочетания: иначе Left Half подвинул бы само окно программы.
+- **Список команд (код плагина):** расширения из магазина — `~/.config/raycast/extensions/<uuid>/package.json`
+  (команды, `mode`, `arguments`; разрешение `fs.read:{home}/.config/raycast/extensions`) и значок `assets/<icon>` — путём, хост
+  уменьшает его до 64 px (`thumb.rs`; оригиналы 512 px по 100+ КБ). Встроенные (macOS) — константа `RAYCAST` в
+  `../plugins/raycast/src/builtins.ts`, снята с кода Raycast скриптом `../claude-docs/raycast-builtins.py`: команды только для
+  Windows (`availability: Uf`), служебные и настройки убраны. Вышел новый Raycast — прогнать скрипт и заменить константу.
+  Своё (квиклинки, сниппеты, AI-команды, скрипты) не прочитать — их берут ссылкой из Raycast («Своё значение…»).
+  Ссылка в форме разложена на поля: `command`, `arg_<имя>`, `background` (`../plugins/raycast/src/link.ts`; перенос старых
+  кнопок — `shipped::raycast_settings`). Проверено на этом Mac: 210 команд (62 из магазина), список за ~0.3 с.
+- Значок на колпачке — значок плагина (логотип Raycast; у всех своих плагинов — настоящие логотипы их программ, с 0.17.0 и у Spotify и Obsidian: официальные файлы без изменений рисунка, холст — квадратный, колпачок рисует значок в квадрат). «Проверить» с командой Raycast ждёт 2 с, как сочетания
+  (`PluginActionInfo.keyboard`: разрешение `open:raycast`): иначе Left Half подвинул бы само окно программы.
 
 ### 3D-вид в окне (`src/deck/deck3d.ts`)
 - **Что показывает.** Модель StreamDeck под всем окном, на всех вкладках. На верху колпачков — значок первого действия
@@ -497,7 +509,8 @@ CSS у каждого компонента свой, собирает Vite. Ра
   `page {to: next|prev|first|N с 1}`, `led {led: 0 — все | 1..5, mode: toggle|on|off, color, color2, pattern, ms}`,
   `ledsAuto`, `lang {to: last | next | id раскладки}`, `delay {ms ≤ 10000}`, `screenshot {monitor: id | "" — под курсором,
   to: file|clipboard|both}`, `claude {folder, terminal: auto|ghostty|terminal, voice (по умолчанию true), key (по умолчанию space)}`,
-  `raycast {link, title}` (ссылка `raycast://…` с аргументами и `launchType` в ней же; title — название для окна и журнала),
+  `raycast {link, title}` (ссылка `raycast://…` с аргументами и `launchType` в ней же; title — название для окна и журнала) —
+  с 0.17.0 на кнопках их нет (программа переносит их в плагины), остались шагами для шаблонов и кода плагинов,
   `plugin {plugin, action, uid, settings, led}` — действие плагина (см. «Плагины»): `settings` — JSON формы как есть
   (`normalized()` не трогает), `led` (индикатор, этап 4) в файл не пишется, если 0.
 - `plugins {<id>: {enabled, settings}}` — включён ли плагин и его общие настройки (нет записи — включён; секретов здесь нет).
@@ -608,7 +621,29 @@ CSS у каждого компонента свой, собирает Vite. Ра
   `list()` (поставили программу — карточка узнает без перезапуска) и в окне установки: «… не найден на этом компьютере».
 - **Карта исходников (0.16.0, `host/sourcemap.rs`):** `deckling build` кладёт в `plugin.js` карту без самих исходников; хост
   переводит `plugin.js:строка:столбец` в журнале и ошибках загрузки в места `src/*.ts`.
-- **Пока нет** (дальше): двойной щелчок по `.deckling`, каталог, предложение поставить плагин по найденной программе.
+- **Каталог (0.17.0, `catalog.rs`; для авторов — `../sdk/PLUGINS.md`, «Catalog»):** `../plugins/catalog.json` в git (решение
+  человека: в этом репозитории, файлы — в его релизе `plugins`; программа читает `raw.githubusercontent.com/…/main/plugins/catalog.json`,
+  поэтому репозиторий должен быть публичным), собирает `npm run catalog` в корне (`deckling catalog`). Программа берёт его через
+  минуту после запуска, потом раз в сутки и по «Проверить» (решение человека), окно в сеть не ходит. «Установить» и «Обновить» —
+  `catalog_download` (скачать не больше `size`, сверить размер и SHA-256, во временную папку `streamdeck-catalog`), дальше как файл;
+  обновление без новых разрешений окно ставит без окна установки. Число обновлений — на вкладке «Плагины». `DECKLING_CATALOG` —
+  другой каталог (адрес или файл) для проверки. Тест `repo_catalog_is_current` следит, чтобы каталог не отстал от версий в `../plugins`.
+- **Двойной щелчок по `.deckling` (0.17.0):** `bundle.fileAssociations` в `tauri.conf.json` (на macOS — свой тип
+  `local.streamdeck.host.deckling`). macOS присылает файл событием `RunEvent::Opened` (и когда программа запущена, и когда ею её
+  запустили), Windows — аргументом запуска (второй запуск — через single-instance). Файлы ждут окно в `OPENED` (`main.rs`), окно
+  забирает их при старте и по событию `opened` и показывает окна установки по одному.
+- **Claude Code и Raycast — плагины (0.17.0, этап 7, `shipped.rs`):** их `.deckling` вшиты в программу (`npm run shipped` →
+  `src-tauri/shipped/`, `build.rs`). При запуске плагин ставится без окна разрешений, если на кнопках есть его встроенное действие
+  или его программа есть (Raycast — по bundle id, Claude Code — папка `~/.claude`), и обновляется, если вшитый новее; удалённый
+  человеком сам не возвращается (`shipped.json`). Встроенные `claude`/`raycast` на кнопках переносятся в действия плагинов
+  (`migrate`, с сохранением `config.json`); название команды Raycast становится подписью кнопки, если своей не было. Сами шаги
+  `claude` и `raycast` остались встроенными (API 1), в «Что добавить» их больше нет. «Проверить» в удержании держит 6 с и для
+  плагина (`PluginActionInfo.voice`: шаблон с шагом `claude`).
+- **Списки из кода, API 2 (0.17.0):** у пункта — `group`, `keywords`, `fields` (свои поля: аргументы команды Raycast), значок —
+  и файлом, который плагину можно читать; хост проверяет поля той же проверкой формы (`plugins::item_field`) и уменьшает PNG.
+  В окне длинный список или с группами — `ListPicker` с поиском; поля выбранного пункта — под ним, при выборе другого пункта
+  их значения убираются. Подпись колпачка — название выбранного пункта (`pickedLabel`), окно помнит их между запусками.
+- **Пока нет** (дальше): предложение поставить плагин по найденной программе (кроме вшитых).
   Индикаторы, зажжённые шагом `led` шаблона, не гаснут сами при правке действия (`led_actions_signature` видит только встроенный «Светодиод»).
 
 ## macOS: подводные камни (не ломать)

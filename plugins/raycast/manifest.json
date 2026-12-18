@@ -1,0 +1,38 @@
+{
+  "$schema": "../../sdk/manifest.schema.json",
+  "id": "deckling.raycast",
+  "name": "Raycast",
+  "version": "1.0.0",
+  "api": 2,
+  "os": ["mac"],
+  "icon": "icon.svg",
+  "color": "#ff6363",
+  "description": {
+    "en": "Any Raycast command: built-in, from the Store, your scripts and quicklinks",
+    "ru": "Любая команда Raycast: встроенная, из магазина, свои скрипты и квиклинки"
+  },
+  "author": "Deckling",
+  "app": { "name": "Raycast", "bundleId": "com.raycast.macos", "scheme": "raycast" },
+  "permissions": ["open:raycast", "fs.read:{home}/.config/raycast/extensions"],
+  "main": "plugin.js",
+  "actions": [
+    {
+      "id": "command",
+      "name": { "en": "Raycast command", "ru": "Команда Raycast" },
+      "description": {
+        "en": "Runs it without bringing Raycast to the front. The first time Raycast asks whether to run it from outside: answer Always Run Command",
+        "ru": "Запускает, не выводя Raycast вперёд. В первый раз Raycast спросит, можно ли запускать команду извне, — нажми «Always Run Command»"
+      },
+      "fields": [
+        {
+          "key": "command", "type": "select", "options": { "list": "commands" }, "custom": true, "required": true,
+          "label": { "en": "Command", "ru": "Команда" }, "placeholder": "raycast://extensions/…",
+          "hint": {
+            "en": "Any other command too — a script, a quicklink, an AI command: select it in Raycast, press ⇧⌘C (Copy Deeplink) and paste it as your own value",
+            "ru": "Любую другую — свой скрипт, квиклинк, AI-команду — тоже можно: выдели её в Raycast, нажми ⇧⌘C (Copy Deeplink) и вставь как своё значение"
+          }
+        }
+      ]
+    }
+  ]
+}

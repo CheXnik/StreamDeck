@@ -5,7 +5,7 @@
 import { useEffect, useRef } from 'preact/hooks';
 import { MAC } from '../lib/platform';
 import { osNames } from '../lib/plugins';
-import { confirmInstall, installing, pluginBusy } from '../state/plugins';
+import { closeInstall, confirmInstall, installing, pluginBusy } from '../state/plugins';
 import { Icon } from '../ui/Icon';
 
 export function InstallSheet() {
@@ -15,7 +15,7 @@ export function InstallSheet() {
   if (!it) return null;
   const { plugin: p, installed, added } = it.preview, update = !!installed;
   const fresh = new Set(added), shown = p.actions.filter(a => a.here);
-  const close = () => { installing.value = null; };
+  const close = closeInstall;
   return (
     <div class="sheetbg" onClick={close}>
       <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" onClick={e => e.stopPropagation()}>

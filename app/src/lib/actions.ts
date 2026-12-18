@@ -12,23 +12,24 @@ import { short } from './format';
 import { prettyKeys } from './hotkeys';
 import { MAC } from './platform';
 import { imgKey, missing, pluginSummary, trouble, type PluginStep } from './plugins';
-import { rcGroup } from './raycast';
 
 export type ActionType = Action['type'];
 export type ActionOf<T extends ActionType> = Extract<Action, { type: T }>;
 export type Trig = 'press' | 'tap' | 'hold' | 'release';
 
-/** Действия в порядке меню; «Язык ввода» - только macOS */
+/** Действия в порядке меню; «Язык ввода» - только macOS. Claude Code и Raycast с 0.17.0 - плагины (их группы в «Что
+ *  добавить» - от плагинов); встроенные остались для старых кнопок, которые программа ещё не перенесла, - только название */
 export const ACTIONS: [ActionType, string][] = [
   ['hotkey', 'Сочетание клавиш'], ['text', 'Напечатать текст'], ['media', 'Музыка и звук'], ['open', 'Открыть'], ['run', 'Команда'], ['screenshot', 'Скриншот'],
-  ['claude', 'Claude Code'], ['raycast', 'Raycast'], ...(MAC ? [['lang', 'Язык ввода'] as [ActionType, string]] : []), ['page', 'Страница'], ['led', 'Светодиод'],
+  ...(MAC ? [['lang', 'Язык ввода'] as [ActionType, string]] : []), ['page', 'Страница'], ['led', 'Светодиод'],
   ['ledsAuto', 'Погасить индикаторы'], ['delay', 'Пауза'],
 ];
-export const actName = (t: string): string => (ACTIONS.find(a => a[0] === t) || [0, t === 'lang' ? 'Язык ввода' : t])[1];
+const LEGACY: Record<string, string> = { lang: 'Язык ввода', claude: 'Claude Code', raycast: 'Raycast' };
+export const actName = (t: string): string => (ACTIONS.find(a => a[0] === t) || [0, LEGACY[t] || t])[1];
 
 /** Группы в списке «что добавить» */
 export const ACT_GROUPS: [string, ActionType[]][] = [['Клавиатура', ['hotkey', 'text']], ['Компьютер', ['media', 'open', 'run', 'screenshot', 'lang']],
-  ['Программы', ['claude', 'raycast']], ['Плата', ['page', 'led', 'ledsAuto', 'delay']]];
+  ['Плата', ['page', 'led', 'ledsAuto', 'delay']]];
 
 /** Цвет плитки [сверху, снизу] и пояснение, что действие делает */
 export const ACT_INFO: Record<string, [string, string, string]> = {
@@ -147,13 +148,25 @@ export function summary(b: Binding, ctx: DescribeCtx): string {
   const all = allActs(b);
   if (!all.length) return '';
   const a = all[0]!;
-  return (a.type === 'hotkey' || a.type === 'media' || a.type === 'text' || (a.type === 'raycast' && a.title) ? describe(a, ctx) : actTitle(a, ctx)) + (all.length > 1 ? ' +' + (all.length - 1) : '');
+  const head = a.type === 'hotkey' || a.type === 'media' || a.type === 'text' || (a.type === 'raycast' && a.title) ? describe(a, ctx)
+    : (a.type === 'plugin' && pickedLabel(a, ctx)) || actTitle(a, ctx);
+  return head + (all.length > 1 ? ' +' + (all.length - 1) : '');
 }
 
-/** Значок действия: медиа - своей клавишей, Raycast - группой встроенной команды (окна, система…) */
+/** Действие плагина: название выбранного пункта списка из кода (команда Raycast, плейлист), если окно его знает */
+export function pickedLabel(a: PluginStep, ctx: DescribeCtx): string | undefined {
+  if (pluginTrouble(a, ctx)) return undefined;
+  const act = ctx.plugin?.(a.plugin)?.actions.find(x => x.id === a.action);
+  for (const f of act?.fields || []) {
+    const v = a.settings[f.key];
+    if (f.type === 'select' && f.list && typeof v === 'string' && v) return ctx.optionLabel?.(a.plugin, f.list, v);
+  }
+  return undefined;
+}
+
+/** Значок действия: медиа - своей клавишей */
 export function actIcon(a: Action): string {
   if (a.type === 'media') return a.key;
-  if (a.type === 'raycast') { const g = rcGroup(a.link); return g ? g[2] : 'raycast'; }
   if (a.type === 'plugin') return 'puzzle';
   return a.type;
 }
@@ -171,6 +184,5 @@ export function faceOf(b: Binding, mac = MAC): { glyph?: string; icon?: string; 
 /** Перед «Проверить»: клавиши и текст уйдут в окно, где фокус, - ждать 2 с, чтобы успеть переключиться.
  *  keys - жмёт ли клавиши действие плагина (его шаблон знает программа) */
 export function needsDelay(list: Action[], keys: (a: PluginStep) => boolean = () => false): boolean {
-  return list.some(a => a.type === 'hotkey' || a.type === 'text' || (a.type === 'raycast' && (rcGroup(a.link) || [])[0] === 'window-management')
-    || (a.type === 'plugin' && keys(a)));
+  return list.some(a => a.type === 'hotkey' || a.type === 'text' || a.type === 'raycast' || (a.type === 'plugin' && keys(a)));
 }

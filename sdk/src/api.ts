@@ -20,8 +20,11 @@ export type { Action, Media, Pattern };
 
 // ================================================ // VERSIONS AND BASICS
 
-/** The API version this file describes. A manifest names the version it was written for in `api`. */
-export type ApiVersion = 1;
+/**
+ * API versions this file describes. A manifest names the version it was written for in `api`:
+ * `1` — StreamDeck 0.16.0; `2` — 0.17.0 (list choices with groups and their own fields, list icons from files).
+ */
+export type ApiVersion = 1 | 2;
 
 /** Operating systems a plugin can run on. */
 export type OS = 'mac' | 'windows';
@@ -368,9 +371,32 @@ export interface Option {
   value: string;
   label: string;
   hint?: string;
-  /** `data:` URL or a path inside the package. */
+  /**
+   * `data:` URL or a path inside the package; with API 2 also the absolute path of an image file the plugin may read
+   * (PNG, JPEG, SVG). PNG icons are scaled down to 64 px: the window shows them small.
+   */
   icon?: string;
+  /** API 2: heading of the group this choice is under. A list with groups, or a long one, is shown with a search field. */
+  group?: string;
+  /** API 2: more words the search finds this choice by (other languages, synonyms); not shown. */
+  keywords?: string;
+  /**
+   * API 2: fields of this choice, shown under the list while it is chosen (the arguments of a command). Their values
+   * are saved in the action's settings by their keys, like those of the manifest's fields; keep the keys apart from them.
+   * The window drops the values of a choice's fields when another choice is picked.
+   */
+  fields?: ItemField[];
 }
+
+/** Fields a list choice may bring (API 2): the simple ones, without access to files; `select` only with fixed options. */
+export type ItemField =
+  | TextField
+  | NumberField
+  | ToggleField
+  | (Omit<SelectField, 'options'> & { options: ManifestOption[] })
+  | ColorField
+  | HotkeyField
+  | LedField;
 
 /**
  * State of an action on its key. Key caps exist only in the window's 3D view; the board itself has no screens,
@@ -578,3 +604,38 @@ export declare function definePlugin(plugin: PluginDefinition): PluginDefinition
 
 /** Types one action's handlers with its settings: `action<{ uri: string }>({ run(ctx) { ctx.settings.uri } })`. */
 export declare function action<S extends Settings = Settings>(handlers: ActionHandlers<S>): ActionHandlers<S>;
+
+// ================================================ // DISTRIBUTION: THE CATALOG
+
+/** The catalog of plugins the app offers in its Plugins tab (PLUGINS.md, "Catalog"). `deckling catalog` writes it. */
+export interface CatalogFile {
+  /** Format of the catalog: `1`. The app refuses a newer one with a clear message. */
+  catalog: 1;
+  plugins: CatalogEntry[];
+}
+
+/** One package of a plugin. A plugin may have several entries: the app takes the newest one it can run. */
+export interface CatalogEntry {
+  id: string;
+  name: LocalizedString;
+  description?: LocalizedString;
+  author?: string;
+  homepage?: string;
+  color?: Color;
+  /** The plugin's icon as a `data:` URL, up to 64 KB: the window never goes online. */
+  icon?: string;
+  version: string;
+  api: ApiVersion;
+  os: OS[];
+  /** The lowest app version that runs it: the first one with its API, or later. */
+  minApp: string;
+  /** Where the `.deckling` is: an https URL, or a path relative to the catalog. */
+  url: string;
+  /** SHA-256 of the file, in hex: the app refuses a download that does not match. */
+  sha256: string;
+  /** Size of the file in bytes: the app downloads no more than that. */
+  size: number;
+  app?: AppRef;
+  /** As in the manifest: the window shows them before the download; the package's own are what counts. */
+  permissions?: Permission[];
+}

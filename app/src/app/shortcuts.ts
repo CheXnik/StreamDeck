@@ -6,7 +6,7 @@ import { invoke } from '../api/tauri';
 import { config } from '../state/app';
 import { redo, undo } from '../state/config';
 import { keyCopy, keyPaste } from '../state/keyops';
-import { installing } from '../state/plugins';
+import { closeInstall, installing } from '../state/plugins';
 import { pickKey, showTab, typing } from '../state/nav';
 import { recording, stopRecording } from '../state/recorder';
 import { key, lookOpen, pickOpen, tab } from '../state/ui';
@@ -23,7 +23,7 @@ export function windowBehaviour(): void {
     }
     else if (e.key === 'Escape') {
       if (lookOpen.peek()) toggleLook(false);
-      else if (installing.peek()) installing.value = null;
+      else if (installing.peek()) closeInstall();
       else if (pickOpen.peek()) pickOpen.value = false;
       else if (tab.peek() === 'keys' && key.peek() && !typing()) pickKey(key.peek());
     }

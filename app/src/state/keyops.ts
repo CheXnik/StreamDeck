@@ -49,13 +49,15 @@ export const keyMenu = (): MenuItem[] => [
 ];
 
 /** Выполнить из окна («Проверить»). Клавиши и текст уйдут в окно, где фокус, поэтому - через 2 с, чтобы успеть
- *  переключиться. hold - удержание: программа «подержит кнопку» полторы секунды (с голосом Claude - шесть) и отпустит */
+ *  переключиться. hold - удержание: программа «подержит кнопку» полторы секунды (с голосом Claude Code - встроенным
+ *  или плагином - шесть) и отпустит */
 export function testActions(list: Action[], what: string, hold?: boolean): void {
   let actions = clone(list);
   if (needsDelay(actions, a => !!pluginById(a.plugin)?.actions.find(x => x.id === a.action)?.keyboard)) {
     actions = [{ type: 'delay', ms: 2000 }, ...actions];
     toast('Выполню через 2 секунды — переключись в нужное окно');
-  } else if (hold && actions.some(a => a.type === 'claude' && a.voice !== false)) {
+  } else if (hold && actions.some(a => (a.type === 'claude' && a.voice !== false)
+    || (a.type === 'plugin' && a.settings.voice !== false && !!pluginById(a.plugin)?.actions.find(x => x.id === a.action)?.voice))) {
     toast('Подержу кнопку 6 секунд: когда Claude Code запустится, скажи что-нибудь');
   }
   invoke('test_actions', { actions, what: 'Проверка: ' + what, hold: !!hold });

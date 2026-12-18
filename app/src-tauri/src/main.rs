@@ -7,10 +7,13 @@
 // режим разработчика плагинов (dev.rs) - plugins, dev, plugin_log, show_plugin.
 // Тот же файл программы с флагом --plugin-host - процесс плагина (host/): main() отдаёт его туда до Tauri.
 // Второй запуск с --dev-link/--dev-reload <папка> (deckling dev) отдаёт папку разработки первой копии и выходит.
+// Двойной щелчок по файлу .deckling (0.17.0) открывает окно установки: macOS присылает файл событием Opened, Windows -
+// аргументом запуска (второй запуск - через single-instance); файлы ждут окна в OPENED (opened_files).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")] // без чёрного окна консоли на Windows
 
 mod actions;
 mod boardlog;
+mod catalog;
 mod claude;
 mod config;
 mod deck;
@@ -28,9 +31,11 @@ mod protocol;
 mod raycast;
 mod secrets;
 mod session;
+mod shipped;
 mod shot;
 mod sound;
 mod state;
+mod thumb;
 
 use actions::{At, Hold, Job, MainThread, Reply, Trigger};
 use config::{Action, Config};
@@ -60,6 +65,7 @@ struct App {
     jobs: Sender<Job>,
     hosts: Hosts, // процессы плагинов с кодом (plugin_host.rs)
     dev: Arc<dev::Dev>, // режим разработчика плагинов: папки разработки (dev.json)
+    catalog: Arc<catalog::Catalog>, // каталог плагинов (catalog.rs)
     config_path: PathBuf,
     shot_folder: PathBuf, // папка скриншотов, если в настройках не задана
     log_dir: PathBuf,     // папка журналов: технический журнал (diag.rs) и сохранённые журналы платы
@@ -87,6 +93,7 @@ struct Snapshot {
     plugin_states: Vec<plugin_host::PluginStateNote>, // состояния экземпляров на кнопках (подпись, картинка)
     plugin_runtime: Vec<plugin_host::PluginRuntime>,  // процессы плагинов: работают, на паузе
     dev: dev::DevMode,                                // режим разработчика плагинов: включён ли, какие папки
+    catalog: catalog::CatalogState,                   // каталог плагинов: что можно поставить и обновить
 }
 
 fn main_window(app: &AppHandle) -> Option<&tauri::utils::config::WindowConfig> {
@@ -193,6 +200,7 @@ fn get_state(handle: AppHandle, app: State<'_, App>) -> Snapshot {
         plugin_states: app.hosts.states(),
         plugin_runtime: app.hosts.runtime(),
         dev: app.dev.get(),
+        catalog: app.catalog.state(),
     }
 }
 
@@ -251,6 +259,7 @@ async fn install_plugin(app: State<'_, App>, path: String) -> Result<plugins::Pl
                 None => format!("{} установлен", p.version),
             };
             app.hub.log(Level::Info, format!("Плагин {} {what}", p.name));
+            app.catalog.changed(); // в каталоге он теперь «установлен» (или обновлять больше нечего)
             Ok(p)
         }
         Err(e) => {
@@ -265,6 +274,7 @@ async fn install_plugin(app: State<'_, App>, path: String) -> Result<plugins::Pl
 async fn remove_plugin(app: State<'_, App>, id: String) -> Result<(), String> {
     let name = plugins::remove(&id).inspect_err(|e| app.hub.log(Level::Error, e.clone()))?;
     app.hosts.plugin_changed(&id);
+    app.catalog.changed();
     diag::info("plugin", format!("{id} removed"));
     app.hub.log(Level::Info, format!("Плагин {name} удалён. Кнопки с его действиями остались: они заработают, если поставить его снова"));
     Ok(())
@@ -347,6 +357,56 @@ async fn plugin_sign_out(app: State<'_, App>, id: String, key: String) -> Result
 fn restart_plugin(app: State<'_, App>, id: String) {
     diag::info("plugin", format!("{id}: restart from the window"));
     app.hosts.restart(&id);
+}
+
+// ================================================ // КАТАЛОГ ПЛАГИНОВ (catalog.rs)
+// Сам каталог программа берёт по расписанию; окно - «Проверить» и «Установить»/«Обновить»: скачать файл (с проверкой
+// размера и SHA-256), дальше - как из файла (read_plugin → окно установки → install_plugin)
+
+#[tauri::command]
+async fn catalog_check(app: State<'_, App>) -> Result<catalog::CatalogState, String> {
+    let c = app.catalog.clone();
+    tauri::async_runtime::spawn_blocking(move || c.check()).await.map_err(|e| e.to_string())??;
+    Ok(app.catalog.state())
+}
+
+/// Скачать плагин из каталога: ответ - путь к файлу .deckling для read_plugin и install_plugin
+#[tauri::command]
+async fn catalog_download(app: State<'_, App>, id: String) -> Result<String, String> {
+    let c = app.catalog.clone();
+    let r = tauri::async_runtime::spawn_blocking(move || c.download(&id)).await.map_err(|e| e.to_string())?;
+    r.map(|p| p.display().to_string()).inspect_err(|e| app.hub.log(Level::Error, e.clone()))
+}
+
+// ================================================ // ДВОЙНОЙ ЩЕЛЧОК ПО .deckling
+// Файлы ждут здесь, пока окно их не заберёт (opened_files): при запуске двойным щелчком окно ещё не загрузилось,
+// а событие opened, посланное раньше, оно бы пропустило. Окно забирает их при старте и по событию
+static OPENED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Открыли файлы программой (двойной щелчок, «Открыть с помощью»): плагины - окну, остальное - мимо
+fn open_files(handle: &AppHandle, files: Vec<PathBuf>) {
+    let plugins: Vec<String> = files
+        .into_iter()
+        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("deckling")) && p.is_file())
+        .map(|p| p.display().to_string())
+        .collect();
+    if plugins.is_empty() {
+        return;
+    }
+    diag::info("plugin", format!("opened from the system: {}", plugins.join(", ")));
+    OPENED.lock().unwrap_or_else(|e| e.into_inner()).extend(plugins);
+    show_window(handle);
+    let _ = handle.emit("opened", ());
+}
+
+/// Файлы .deckling среди аргументов запуска (Windows: двойной щелчок запускает программу с путём)
+fn deckling_args(args: &[String]) -> Vec<PathBuf> {
+    args.iter().skip(1).filter(|a| a.to_ascii_lowercase().ends_with(".deckling")).map(PathBuf::from).collect()
+}
+
+#[tauri::command]
+fn opened_files() -> Vec<String> {
+    std::mem::take(&mut *OPENED.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
 // ================================================ // РЕЖИМ РАЗРАБОТЧИКА ПЛАГИНОВ (dev.rs)
@@ -502,7 +562,16 @@ fn test_actions(app: State<'_, App>, actions: Vec<Action>, what: String, hold: O
         let _ = app.jobs.send(job(actions, Hold::No, Trigger::Tap));
         return;
     }
-    let dictation = actions.iter().any(|a| matches!(a, Action::Claude { voice: true, .. }));
+    // голосовой ввод Claude Code - встроенный или плагином (его шаблон с шагом claude, 0.17.0): держать дольше
+    let plugin_voice = |plugin: &str, action: &str, settings: &Map<String, Value>| {
+        settings.get("voice") != Some(&Value::Bool(false))
+            && plugins::get(plugin).is_some_and(|p| p.info.actions.iter().any(|a| a.id == action && a.voice))
+    };
+    let dictation = actions.iter().any(|a| match a {
+        Action::Claude { voice, .. } => *voice,
+        Action::Plugin { plugin, action, settings, .. } => plugin_voice(plugin, action, settings),
+        _ => false,
+    });
     let wait = vec![Action::Delay { ms: if dictation { 6000 } else { 1500 } }];
     let _ = app.jobs.send(job(actions, Hold::Start(TEST_KEY), Trigger::Hold));
     let _ = app.jobs.send(job(wait, Hold::No, Trigger::Hold));
@@ -679,10 +748,6 @@ async fn list_ports() -> Vec<PortInfo> {
 }
 
 // Команды Raycast для окна: установленные расширения (их package.json) со значками. async: файлы и уменьшение значков
-#[tauri::command]
-async fn list_raycast() -> raycast::Catalog {
-    raycast::catalog()
-}
 
 #[tauri::command]
 fn get_autostart(app: AppHandle) -> bool {
@@ -773,8 +838,10 @@ fn main() {
     tauri::Builder::default()
         // второй запуск (например, ещё раз из Launchpad) не дерётся за порт, а показывает окно первого
         // deckling dev запускает программу ещё раз с папкой разработки: её - первой копии, окно не показывать
+        // Windows: двойной щелчок по .deckling при запущенной программе - второй запуск с путём к файлу
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| match dev::parse_args(&args) {
             Some(arg) => dev_arg(app, arg),
+            None if !deckling_args(&args).is_empty() => open_files(app, deckling_args(&args)),
             None => show_window(app),
         }))
         // при входе в систему запускается с --hidden: сразу в трей, без окна
@@ -787,7 +854,7 @@ fn main() {
             diag::init(&log_dir);
             let config_path = app.path().app_config_dir()?.join("config.json");
             diag::info("app", format!("StreamDeck {} started (pid {}), config {}", env!("CARGO_PKG_VERSION"), std::process::id(), config_path.display()));
-            let (config, note) = config::load(&config_path);
+            let (mut config, note) = config::load(&config_path);
             // плагины - до потока действий: он берёт их шаблоны (папка plugins рядом с config.json)
             for n in plugins::init(config_path.with_file_name("plugins")) {
                 if n.contains(" is broken") { diag::warn("plugin", n) } else { diag::info("plugin", n) }
@@ -796,6 +863,17 @@ fn main() {
             let dev = Arc::new(dev::Dev::load(config_path.with_file_name("dev.json")));
             for n in plugins::set_dev(&dev.active()).1 {
                 if n.contains(" is broken") { diag::warn("plugin", n) } else { diag::info("plugin", n) }
+            }
+            // Claude Code и Raycast - вшитые плагины (0.17.0): поставить или обновить, кнопки со встроенными - перенести
+            for (warn, n) in shipped::install(&config_path.with_file_name("shipped.json"), &config) {
+                if warn { diag::warn("plugin", n) } else { diag::info("plugin", n) }
+            }
+            let moved = shipped::migrate(&mut config);
+            if moved > 0 {
+                diag::info("plugin", format!("{moved} built-in Claude Code / Raycast actions moved to their plugins"));
+                if let Err(e) = config::save(&config_path, &config) {
+                    diag::warn("plugin", format!("config with moved actions not saved: {e}"));
+                }
             }
 
             let handle = app.handle().clone();
@@ -810,6 +888,7 @@ fn main() {
                     UiEvent::Dev(m) => handle.emit("dev", m),
                     UiEvent::PluginLog(l) => handle.emit("plugin_log", l),
                     UiEvent::ShowPlugin(id) => handle.emit("show_plugin", id),
+                    UiEvent::Catalog(c) => handle.emit("catalog", c),
                 };
             });
             let hub = Hub::new(config, ui);
@@ -826,6 +905,17 @@ fn main() {
             if let Some(note) = note {
                 hub.log(Level::Warn, note);
             }
+            if moved > 0 {
+                hub.log(Level::Info, format!("Claude Code и Raycast теперь плагины: действия на кнопках ({moved}) перенесены в них с теми же настройками"));
+            }
+            // каталог плагинов: прошлый - сразу окну, свежий - через минуту и дальше раз в сутки
+            let cat_hub = hub.clone();
+            let catalog = catalog::Catalog::new(
+                catalog::Source::configured(),
+                config_path.with_file_name("catalog.json"),
+                Box::new(move |c| cat_hub.send(UiEvent::Catalog(c))),
+            );
+            catalog.spawn();
             let keyboard = actions::keyboard_allowed(); // без системного запроса: он будет при первом нажатии
             hub.update_status(|s| s.keyboard = keyboard);
             if !keyboard {
@@ -859,7 +949,7 @@ fn main() {
             hosts.set_jobs(jobs.clone());
             let view = hosts.clone();
             deck::spawn(hub.clone(), jobs.clone(), deck_tx.clone(), deck_rx, Box::new(move |page| view.board(page)));
-            app.manage(App { hub, deck: deck_tx, jobs, hosts, dev, config_path, shot_folder, log_dir, capture: AtomicU64::new(0) });
+            app.manage(App { hub, deck: deck_tx, jobs, hosts, dev, catalog, config_path, shot_folder, log_dir, capture: AtomicU64::new(0) });
 
             tray(app)?;
             #[cfg(target_os = "macos")]
@@ -871,6 +961,8 @@ fn main() {
             if let Some(arg) = dev::parse_args(&std::env::args().collect::<Vec<_>>()) {
                 dev_arg(app.handle(), arg);
             }
+            // Windows: запущена двойным щелчком по .deckling
+            open_files(app.handle(), deckling_args(&std::env::args().collect::<Vec<_>>()));
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -901,7 +993,6 @@ fn main() {
             get_autostart,
             set_autostart,
             list_monitors,
-            list_raycast,
             pick_folder,
             pick_sound,
             pick_file,
@@ -920,15 +1011,21 @@ fn main() {
             dev_link,
             dev_unlink,
             dev_reload,
-            plugin_log
+            plugin_log,
+            catalog_check,
+            catalog_download,
+            opened_files
         ])
         .build(tauri::generate_context!())
         .expect("не удалось запустить программу")
         .run(|app, event| {
             // macOS: щелчок по иконке в Dock, когда окно спрятано
             #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen { .. } = event {
-                show_window(app);
+            match event {
+                tauri::RunEvent::Reopen { .. } => show_window(app),
+                // двойной щелчок по .deckling и «Открыть с помощью»: и когда программа запущена, и когда этим её запустили
+                tauri::RunEvent::Opened { urls } => open_files(app, urls.iter().filter_map(|u| u.to_file_path().ok()).collect()),
+                _ => {}
             }
             #[cfg(not(target_os = "macos"))]
             let _ = (app, event);

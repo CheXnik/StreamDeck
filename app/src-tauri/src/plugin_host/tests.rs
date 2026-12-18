@@ -171,7 +171,16 @@ export default definePlugin({
       },
     },
   },
-  lists: { items: ctx => [{ value: 'a', label: (ctx.settings.prefix || '') + 'A', hint: 'h' }] },
+  lists: {
+    items: ctx => [{ value: 'a', label: (ctx.settings.prefix || '') + 'A', hint: 'h' }],
+    // API 2: группы, свои поля пункта, значок из пакета; файл без разрешения - без значка
+    rich: () => [
+      { value: 'w', label: 'Left', group: 'Windows', icon: 'icon.svg',
+        fields: [{ key: 'arg_w', type: 'text', label: 'W', required: true }, { key: 'win', type: 'toggle', label: 'Win', os: ['windows'] }] },
+      { value: 'x', label: 'X', group: '  ', icon: '/etc/hosts' },
+    ],
+    broken: () => [{ value: 'a', label: 'A', fields: [{ key: 'f', type: 'folder', label: 'F' }] }],
+  },
 });
 "#;
 
@@ -231,6 +240,13 @@ fn real_host_runs_plugin_code() {
     let items = hosts.list(id, "items", Some("pick"), json!({"prefix": "> "}).as_object().unwrap()).unwrap();
     assert_eq!((items[0].value.as_str(), items[0].label.as_str(), items[0].hint.as_deref()), ("a", "> A", Some("h")));
     assert_eq!(hosts.list(id, "gone", None, &none).unwrap_err(), "в коде плагина нет списка «gone»");
+    let rich = hosts.list(id, "rich", None, &none).unwrap();
+    assert_eq!((rich[0].group.as_deref(), rich[1].group.as_deref()), (Some("Windows"), None));
+    assert_eq!(rich[0].fields.iter().map(|f| f.key.as_str()).collect::<Vec<_>>(), if cfg!(windows) { vec!["arg_w", "win"] } else { vec!["arg_w"] });
+    assert!(rich[0].fields[0].required && rich[0].icon.as_deref().is_some_and(|i| i.starts_with("data:image/svg+xml;base64,")));
+    assert_eq!(rich[1].icon, None);
+    let e = hosts.list(id, "broken", None, &none).unwrap_err();
+    assert!(e.contains("у пункта списка такого поля быть не может"), "{e}");
     // бесконечный цикл прерывается, плагин работает дальше
     let e = hosts.run(id, "loop", "t7", &none, at(1, 1, Trigger::Tap), &mut |_| Ok(())).unwrap_err();
     assert!(e.contains("прерван"), "{e}");
@@ -382,6 +398,35 @@ fn official_plugins_run() {
     // папку не выбирали - писать нельзя
     let e = run(&settings(json!({"folder": tmpd.join("Other").display().to_string(), "text": "x"}))).unwrap_err();
     assert!(e.contains("не разрешено"), "{e}");
+
+    // Raycast (0.17.0): команды этого компьютера - встроенные всегда, из магазина - что установлено; у команды
+    // с аргументами - свои поля; запуск - встроенный шаг raycast со ссылкой, собранной из полей
+    let hosts = Hosts::new(hub.clone(), deck_tx.clone(), tmpd.join("data"), thread_host(), find(load("raycast")));
+    let t = Instant::now();
+    let items = hosts.list("deckling.raycast", "commands", Some("command"), &Map::new()).unwrap();
+    let store = items.iter().filter(|i| !i.value.starts_with("raycast://extensions/raycast/")).count();
+    let json = serde_json::to_string(&items).unwrap().len();
+    println!("Raycast: {} команд ({store} из магазина), {} КБ JSON, {} мс", items.len(), json >> 10, t.elapsed().as_millis());
+    let vol = items.iter().find(|i| i.value == "raycast://extensions/raycast/system-actions/set-volume").expect("Set Volume");
+    assert_eq!((vol.label.as_str(), vol.group.as_deref()), ("Set Volume", Some("System Actions")));
+    assert_eq!((vol.fields[0].key.as_str(), vol.fields[0].required), ("arg_volume", true));
+    assert!(vol.icon.as_deref().is_some_and(|i| i.starts_with("data:image/svg+xml")) && vol.keywords.as_deref().is_some_and(|k| k.contains("громкость")));
+    // значки расширений уменьшены: 64 px - это единицы КБ, а не сотни
+    assert!(items.iter().filter_map(|i| i.icon.as_ref()).all(|i| i.len() < 48 << 10));
+    let mut got = vec![];
+    let s = settings(json!({"command": "raycast://extensions/raycast/system-actions/set-volume", "arg_volume": "40", "arg_old": "x"}));
+    assert_eq!(hosts.run("deckling.raycast", "command", "r1", &s, At::default(), &mut |a| { got.extend(a); Ok(()) }), Ok(None));
+    assert_eq!(got, vec![Action::Raycast {
+        link: "raycast://extensions/raycast/system-actions/set-volume?arguments=%7B%22volume%22%3A%2240%22%7D".into(), title: "Set Volume".into() }]);
+    // перенесённая кнопка: своя ссылка из магазина - как есть, название - из ссылки
+    let mut got = vec![];
+    let s = settings(json!({"command": "raycast://extensions/mattisssa/spotify-player/togglePlayPause"}));
+    let t = Instant::now();
+    assert_eq!(hosts.run("deckling.raycast", "command", "r2", &s, At::default(), &mut |a| { got.extend(a); Ok(()) }), Ok(None));
+    println!("Raycast: запуск {} мс", t.elapsed().as_millis());
+    assert_eq!(got, vec![Action::Raycast { link: "raycast://extensions/mattisssa/spotify-player/togglePlayPause".into(), title: "Toggle Play Pause".into() }]);
+    let e = hosts.run("deckling.raycast", "command", "r3", &settings(json!({"command": "https://x"})), At::default(), &mut |_| Ok(())).unwrap_err();
+    assert!(e.contains("не ссылка Raycast"), "{e}");
 
     // Spotify без входа: список плейлистов - понятная ошибка, без сети
     let hosts = Hosts::new(hub, deck_tx, tmpd.join("data"), thread_host(), find(load("spotify")));

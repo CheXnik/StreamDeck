@@ -73,7 +73,8 @@ pub struct KeyState {
     pub pattern: Option<Pattern>,
 }
 
-/// Пункт списка для поля select { list }
+/// Пункт списка для поля select { list }. group и fields - с API 2 (0.17.0): заголовок группы в списке и свои поля пункта,
+/// которые окно рисует под списком, пока выбран этот пункт (поля - уже проверенные и на языке окна, plugins::item_field)
 #[derive(TS, Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[ts(export, rename = "PluginOption")]
 pub struct ListItem {
@@ -82,7 +83,13 @@ pub struct ListItem {
     #[serde(default)]
     pub hint: Option<String>,
     #[serde(default)]
-    pub icon: Option<String>, // data: URL
+    pub icon: Option<String>, // data: URL; PNG - не больше thumb::ICON_PX
+    #[serde(default)]
+    pub group: Option<String>,
+    #[serde(default)]
+    pub keywords: Option<String>, // слова для поиска, их не показывают
+    #[serde(default)]
+    pub fields: Vec<crate::plugins::PluginField>,
 }
 
 /// Программа -> процесс плагина

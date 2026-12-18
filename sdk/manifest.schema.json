@@ -19,7 +19,7 @@
       "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$",
       "description": "Semantic version: 1.2.3 or 1.2.3-beta.1. An update must have a greater version."
     },
-    "api": { "const": 1, "description": "Plugin API version this manifest is written for. The app refuses a plugin with a newer API than its own." },
+    "api": { "enum": [1, 2], "description": "Plugin API version this manifest is written for: 1 (StreamDeck 0.16.0), 2 (0.17.0: groups and fields of list items, list icons from files). The app refuses a plugin with a newer API than its own." },
     "os": { "$ref": "#/definitions/osList", "description": "Where the plugin works. The app refuses to install it elsewhere." },
     "icon": { "$ref": "#/definitions/image", "description": "Path inside the package: SVG, or square PNG at least 128 px." },
     "description": { "$ref": "#/definitions/text" },

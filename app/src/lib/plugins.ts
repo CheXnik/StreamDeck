@@ -117,3 +117,21 @@ export function stateOf(b: Binding, states: Record<string, PluginKeyState>): Plu
   }
   return undefined;
 }
+
+// ---------- каталог (0.17.0) ----------
+/** Под каталогом: когда проверен, что не вышло, всё ли уже стоит */
+export function catalogNote(checked: number | null, checking: boolean, error: string | null, total: number, offered: number): string {
+  if (checking) return 'Проверяю…';
+  if (error) return error + (checked ? '. Показан каталог от ' + when(checked) : '');
+  if (!checked) return 'Каталог ещё не загружен: программа проверит его через минуту после запуска, или нажми ↻';
+  const all = total && !offered ? 'Всё из каталога уже установлено. ' : '';
+  return all + 'Проверен ' + when(checked) + ', дальше — раз в сутки';
+}
+
+/** «сегодня в 14:02», «вчера в 09:15», «18.12 в 23:40» */
+export function when(ms: number, now = new Date()): string {
+  const d = new Date(ms), t = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', hour12: false });
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(now) - day(d)) / 864e5);
+  return (diff === 0 ? 'сегодня' : diff === 1 ? 'вчера' : String(d.getDate()).padStart(2, '0') + '.' + String(d.getMonth() + 1).padStart(2, '0')) + ' в ' + t;
+}

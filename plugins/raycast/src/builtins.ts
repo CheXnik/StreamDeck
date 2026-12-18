@@ -1,16 +1,13 @@
-// ================================================ // RAYCAST: КОМАНДЫ И ССЫЛКИ
-// Команда Raycast - его ссылкой, как «Copy Deeplink» (⇧⌘C): raycast://extensions/<автор>/<расширение>/<команда>,
-// аргументы - ?arguments={json}, «в фоне» - &launchType=background (только командам без своего окна: no-view, menu-bar).
-// Расширения из магазина присылает программа (list_raycast: их package.json и значки). Встроенные - здесь, для macOS:
-// сняты с кода Raycast 2.18 скриптом claude-docs/raycast-builtins.py (расширение в ссылке - его заголовок через дефис,
-// команда - deeplinkName или заголовок через дефис); команды только для Windows, служебные, импорт и настройки убраны.
-// Вышел новый Raycast - прогнать скрипт и заменить RAYCAST
-import type { RaycastCatalog } from '../gen/RaycastCatalog';
-import type { RaycastArg } from '../gen/RaycastArg';
+// ================================================ // RAYCAST: ВСТРОЕННЫЕ КОМАНДЫ
+// Своего списка команд Raycast наружу не отдаёт (его базы зашифрованы), поэтому список снят с кода самого Raycast
+// скриптом claude-docs/raycast-builtins.py (Raycast 2.18, macOS): ссылка встроенной команды -
+// raycast://extensions/raycast/<расширение>/<команда>, расширение - его заголовок через дефис, команда - deeplinkName
+// или заголовок через дефис. Команды только для Windows, служебные, импорт и настройки убраны.
+// Вышел новый Raycast - прогнать скрипт и заменить RAYCAST (до 0.17.0 этот список жил в окне программы).
 
 /** [команда в ссылке, название, [[аргумент, подсказка, 1 - обязательный]]] */
 export type RaycastBuiltin = [string, string, [string, string, number?][]?];
-/** [расширение в ссылке, название, значок, слова для поиска, команды] */
+/** [расширение в ссылке, название, значок (images/<значок>.svg), слова для поиска, команды] */
 export type RaycastGroup = [string, string, string, string, RaycastBuiltin[]];
 
 export const RAYCAST: RaycastGroup[] = [
@@ -109,75 +106,3 @@ export const RAYCAST: RaycastGroup[] = [
     ['open-camera', 'Open Camera'],
   ]],
 ];
-
-/** Строка списка команд: расширение из магазина или встроенная */
-export interface RaycastItem {
-  link: string;          // ссылка без параметров
-  title: string;
-  group: string;         // заголовок расширения
-  img?: string | null;   // значок расширения (data:), у встроенных - нет
-  icon: string;          // свой значок (ICON), если нет картинки
-  sub?: string;
-  words?: string;        // слова для поиска (по-русски)
-  args: RaycastArg[];
-  mode?: string;         // view, no-view, menu-bar
-  store?: boolean;       // из магазина
-}
-
-/** Все команды для списка: расширения (по названию), потом встроенные (только macOS) */
-export function rcItems(cat: RaycastCatalog, mac: boolean): RaycastItem[] {
-  const items: RaycastItem[] = [];
-  for (const e of cat.extensions) for (const c of e.commands) {
-    items.push({ link: 'raycast://extensions/' + e.owner + '/' + e.name + '/' + c.name, title: c.title, group: e.title, img: e.icon, icon: 'raycast',
-      sub: c.subtitle !== e.title ? c.subtitle : '', args: c.args, mode: c.mode, store: true });   // подзаголовок часто = название расширения
-  }
-  if (mac) for (const [ext, group, icon, words, list] of RAYCAST) for (const [name, title, args] of list) {
-    items.push({ link: 'raycast://extensions/raycast/' + ext + '/' + name, title, group, icon, words,
-      args: (args || []).map(([n, placeholder, req]) => ({ name: n, placeholder, required: !!req, type: 'text', options: [] })) });
-  }
-  return items;
-}
-
-export interface RcLink { base: string; params: URLSearchParams; args: Record<string, unknown>; background: boolean }
-
-/** Ссылка -> основа без параметров, параметры, аргументы ({имя: значение}) и «в фоне» */
-export function rcParse(link: string | undefined): RcLink {
-  const s = (link || '').trim(), q = s.indexOf('?');
-  const params = new URLSearchParams(q < 0 ? '' : s.slice(q + 1));
-  let args: unknown = {};
-  try { args = JSON.parse(params.get('arguments') || '{}'); } catch { /* не JSON - как без аргументов */ }
-  return { base: q < 0 ? s : s.slice(0, q), params, args: args && typeof args === 'object' && !Array.isArray(args) ? args as Record<string, unknown> : {},
-    background: params.get('launchType') === 'background' };
-}
-
-export const rcFind = (link: string, items: RaycastItem[]): RaycastItem | null => {
-  const b = rcParse(link).base.toLowerCase();
-  return b ? items.find(i => i.link.toLowerCase() === b) || null : null;
-};
-
-/** Собрать ссылку заново: аргументы (пустые не пишем) и «в фоне»; остальные параметры ссылки - как были */
-export function rcLink(link: string, args: Record<string, unknown>, background: boolean): string {
-  const { base, params } = rcParse(link);
-  const vals = Object.fromEntries(Object.entries(args).filter(([, v]) => v !== '' && v != null));
-  params.delete('arguments');
-  params.delete('launchType');
-  if (Object.keys(vals).length) params.set('arguments', JSON.stringify(vals));
-  if (background) params.set('launchType', 'background');
-  const q = params.toString();
-  return base + (q ? '?' + q : '');
-}
-
-/** Название по ссылке: из списка, иначе из последней части пути (left-half -> Left Half) */
-export function rcTitle(link: string, items: RaycastItem[]): string {
-  const it = rcFind(link, items);
-  if (it) return it.title;
-  let last = rcParse(link).base.replace(/^[a-z.-]+:\/\//i, '').split('/').filter(Boolean).pop() || '';
-  try { last = decodeURIComponent(last); } catch { /* битая %-последовательность - как есть */ }
-  return last.split(/[-_]+/).filter(Boolean).map(w => w[0]!.toUpperCase() + w.slice(1)).join(' ');
-}
-
-/** Встроенная команда: группа (её расширение в ссылке) - для значка на кнопке и для «Проверить» */
-export function rcGroup(link: string | undefined): RaycastGroup | null {
-  const m = /^raycast:\/\/extensions\/raycast\/([^/?#]+)\//i.exec((link || '').trim());
-  return (m && RAYCAST.find(g => g[0] === m[1]!.toLowerCase())) || null;
-}

@@ -12,6 +12,8 @@
     "sdk": "npm run build -w @deckling/sdk",
     "check": "npm run check --workspaces --if-present",
     "test": "npm test -w @deckling/sdk",
-    "plugins": "npm run pack -w plugins/obsidian -w plugins/spotify"
+    "plugins": "npm run pack -w plugins/obsidian -w plugins/spotify -w plugins/claude-code -w plugins/raycast",
+    "shipped": "npm run pack -w plugins/claude-code -w plugins/raycast",
+    "catalog": "npm run plugins && deckling catalog plugins/dist --out plugins/catalog.json --url https://github.com/CheXnik/StreamDeck/releases/download/plugins/"
   }
 }

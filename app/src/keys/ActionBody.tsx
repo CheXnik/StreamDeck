@@ -5,13 +5,13 @@ import type { Action } from '../gen/Action';
 import { MEDIA } from '../lib/actions';
 import { MAC } from '../lib/platform';
 import { C } from '../state/app';
+import { showTab } from '../state/nav';
+import { CAT, selectPlugin } from '../state/plugins';
 import { langName, langs } from '../state/catalogs';
 import { Hint, More, Select, Slider, Tiles } from '../ui/controls';
-import { ClaudeBody } from './bodies/ClaudeBody';
 import { HotkeyBody } from './bodies/HotkeyBody';
 import { LedBody } from './bodies/LedBody';
 import { PluginBody } from './bodies/PluginBody';
-import { RaycastBody } from './bodies/RaycastBody';
 import { ScreenshotBody } from './bodies/ScreenshotBody';
 import { CodeInput } from './CodeInput';
 
@@ -54,9 +54,21 @@ export function ActionBody({ a, changed, hold }: { a: Action; changed: () => voi
     case 'ledsAuto': return <Hint>Гасит все индикаторы, зажжённые действиями «Светодиод»: лента снова показывает подсветку страницы.</Hint>;
     case 'delay': return <Slider label="Сколько ждать" min={50} max={5000} step={50} value={a.ms} fmt={v => v + ' мс'} onInput={v => { a.ms = v; changed(); }} />;
     case 'screenshot': return <ScreenshotBody a={a} changed={changed} />;
-    case 'claude': return <ClaudeBody a={a} changed={changed} hold={hold} />;
-    case 'raycast': return <RaycastBody a={a} changed={changed} />;
+    case 'claude': return <Legacy name="Claude Code" id="deckling.claude-code" />;
+    case 'raycast': return <Legacy name="Raycast" id="deckling.raycast" />;
     case 'plugin': return <PluginBody a={a} changed={changed} />;
   }
   return null;
+}
+
+/** Встроенные Claude Code и Raycast (до 0.17.0): теперь это плагины. Программа переносит кнопки в плагин сама, как только
+ *  он установлен (shipped.rs); такая кнопка видна, только если плагина нет - его можно поставить из каталога */
+function Legacy({ name, id }: { name: string; id: string }) {
+  return (
+    <div class="note">
+      <span>«{name}» теперь плагин. Поставь его из каталога на вкладке «Плагины» — программа сама перенесёт эту кнопку в него
+        со всеми настройками. Пока плагина нет, кнопка работает как раньше.</span>
+      <button class="btn" onClick={() => { selectPlugin(CAT + id); showTab('plug'); }}>Открыть «Плагины»</button>
+    </div>
+  );
 }

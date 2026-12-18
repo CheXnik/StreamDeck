@@ -7,4 +7,6 @@ src-tauri/gen/schemas
 # прошивка платы для программы: собирается заново перед каждой сборкой (scripts/firmware.ts)
 src-tauri/firmware/*.bin
 src-tauri/firmware/images.json
+# плагины, вшитые в программу (Claude Code, Raycast): собираются перед каждой сборкой (scripts/shipped.ts)
+src-tauri/shipped
 .DS_Store

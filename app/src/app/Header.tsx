@@ -4,6 +4,7 @@ import { C, config, status } from '../state/app';
 import { sleepBoard, sleepState } from '../state/board';
 import { history, redo, undo } from '../state/config';
 import { openSection, showTab } from '../state/nav';
+import { updates } from '../state/plugins';
 import { tab, type Tab } from '../state/ui';
 import { MAC } from '../lib/platform';
 import { Icon } from '../ui/Icon';
@@ -19,10 +20,16 @@ export function Header() {
         <History ready={ready} />
       </div>
       <nav class="tabs" aria-label="Разделы">
-        {TABS.map(([t, name, n]) => (
-          <button data-tab={t} data-key={n} class={tab.value === t ? 'on' : ''} aria-current={tab.value === t ? 'page' : 'false'}
-            title={(MAC ? '⌘' : 'Ctrl+') + n} onClick={() => showTab(t)}>{name}</button>
-        ))}
+        {TABS.map(([t, name, n]) => {
+          // у «Плагинов» - сколько из них можно обновить из каталога
+          const up = t === 'plug' && ready ? updates() : 0;
+          return (
+            <button data-tab={t} data-key={n} class={tab.value === t ? 'on' : ''} aria-current={tab.value === t ? 'page' : 'false'}
+              title={(MAC ? '⌘' : 'Ctrl+') + n + (up ? ' · обновлений: ' + up : '')} onClick={() => showTab(t)}>
+              {name}{up > 0 && <span class="tabbadge" aria-label={'обновлений: ' + up}>{up}</span>}
+            </button>
+          );
+        })}
       </nav>
       <div class="state">
         {ready ? <Conn /> : <button class="conn" id="connChip"><span class="led" id="dot" /><span id="connText">Нет платы</span></button>}

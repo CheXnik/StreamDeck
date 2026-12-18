@@ -11,17 +11,14 @@
 //   (Left Half, вставить из буфера); своё окно, если команде оно нужно, Raycast показывает сам;
 // - что Raycast ссылку не выполнил, видно только в его журнале (~/Library/Logs/com.raycast.macos/*.log): несколько
 //   секунд после запуска читаем, что в нём прибавилось (watch), и показываем ошибку в окне программы;
-// - список команд для окна - из package.json установленных расширений (~/.config/raycast/extensions/<id>/),
-//   встроенные окно знает само (RAYCAST в src/lib/raycast.ts).
+// - список команд для окна с 0.17.0 строит плагин deckling.raycast (../../plugins/raycast): Raycast стал плагином,
+//   а этот шаг raycast остался встроенным - плагин запускает команды им (так же через open -g и с журналом).
 // Каждую команду, запущенную извне, Raycast в первый раз подтверждает своим окном «Request to run …»: ответ
 // «Always Run Command» он запоминает, дальше без вопроса. Обходить не нужно: это его защита от чужих ссылок.
 use crate::diag;
 use crate::state::{Hub, Level};
-use serde::Serialize;
-use ts_rs::TS;
-use serde_json::Value;
 use std::fs;
-use std::io::{Cursor, Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -31,10 +28,6 @@ const WATCH: Duration = Duration::from_secs(8);
 const WATCH_EVERY: Duration = Duration::from_millis(500);
 /// Больше этого из журнала за раз не читаем: нужны только строки после запуска
 const WATCH_MAX: u64 = 512 * 1024;
-/// Значок расширения в окне: сторона в пикселях (в списке он 20 px, на Retina - 40) и самый большой файл
-const ICON_PX: u32 = 64;
-const ICON_MAX_FILE: u64 = 4 * 1024 * 1024;
-
 fn home() -> Option<PathBuf> {
     let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     std::env::var_os(var).filter(|h| !h.is_empty()).map(PathBuf::from)
@@ -204,214 +197,6 @@ pub fn watch(mark: Mark, link: String, title: String, hub: &Hub) {
     }
 }
 
-// ================================================ // СПИСОК КОМАНД ДЛЯ ОКНА
-#[derive(TS, Serialize, Debug, PartialEq)]
-#[ts(export, rename = "RaycastCatalog")]
-#[serde(rename_all = "camelCase")]
-pub struct Catalog {
-    pub installed: bool,             // есть ли Raycast на этом компьютере
-    pub extensions: Vec<Extension>,  // установленные из магазина, по названию
-}
-
-#[derive(TS, Serialize, Debug, PartialEq)]
-#[ts(export, rename = "RaycastExtension")]
-#[serde(rename_all = "camelCase")]
-pub struct Extension {
-    pub owner: String, // автор в ссылке: owner (организация), иначе author - как у самого Raycast
-    pub name: String,
-    pub title: String,
-    pub icon: Option<String>, // data:image/png;base64,… 64×64
-    pub commands: Vec<Cmd>,
-}
-
-#[derive(TS, Serialize, Debug, PartialEq)]
-#[ts(export, rename = "RaycastCommand")]
-#[serde(rename_all = "camelCase")]
-pub struct Cmd {
-    pub name: String,
-    pub title: String,
-    pub subtitle: String,
-    pub description: String,
-    pub mode: String, // view, no-view, menu-bar: в фоне (launchType=background) можно только no-view и menu-bar
-    pub args: Vec<Arg>,
-}
-
-#[derive(TS, Serialize, Debug, PartialEq)]
-#[ts(export, rename = "RaycastArg")]
-#[serde(rename_all = "camelCase")]
-pub struct Arg {
-    pub name: String,
-    pub placeholder: String,
-    #[serde(rename = "type")]
-    pub kind: String, // text, password, dropdown
-    pub required: bool,
-    pub options: Vec<(String, String)>, // dropdown: [название, значение]
-}
-
-/// Установленные расширения Raycast. async-команда окна: читает файлы и уменьшает значки
-pub fn catalog() -> Catalog {
-    let mut extensions = Vec::new();
-    let dir = home().map(|h| h.join(".config/raycast/extensions"));
-    for entry in dir.and_then(|d| fs::read_dir(d).ok()).into_iter().flatten().flatten() {
-        let path = entry.path();
-        let Ok(text) = fs::read_to_string(path.join("package.json")) else { continue };
-        let Some(mut ext) = serde_json::from_str::<Value>(&text).ok().and_then(|v| extension(&v).map(|e| (e, v))) else {
-            diag::debug("raycast", format!("no commands in {}", path.display()));
-            continue;
-        };
-        ext.0.icon = icon(&path, &ext.1);
-        extensions.push(ext.0);
-    }
-    extensions.sort_by_key(|e| e.title.to_lowercase());
-    Catalog { installed: installed(), extensions }
-}
-
-/// Есть ли Raycast. Где его искать на Windows, не проверено - там ошибку покажет сам запуск
-fn installed() -> bool {
-    if !cfg!(target_os = "macos") {
-        return true;
-    }
-    let mut places = vec![PathBuf::from("/Applications/Raycast.app")];
-    places.extend(home().map(|h| h.join("Applications/Raycast.app")));
-    places.iter().any(|p| p.exists())
-}
-
-fn text(v: &Value, k: &str) -> String {
-    v.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string()
-}
-
-/// Расширение из его package.json (манифест Raycast). Без команд - None
-fn extension(v: &Value) -> Option<Extension> {
-    let name = text(v, "name");
-    let owner = Some(text(v, "owner")).filter(|o| !o.is_empty()).unwrap_or_else(|| text(v, "author"));
-    if name.is_empty() || owner.is_empty() {
-        return None;
-    }
-    let commands: Vec<Cmd> = v.get("commands")?.as_array()?.iter().filter_map(command).collect();
-    if commands.is_empty() {
-        return None;
-    }
-    let title = Some(text(v, "title")).filter(|t| !t.is_empty()).unwrap_or_else(|| name.clone());
-    Some(Extension { owner, name, title, icon: None, commands })
-}
-
-fn command(c: &Value) -> Option<Cmd> {
-    let name = text(c, "name");
-    if name.is_empty() {
-        return None;
-    }
-    let args = c.get("arguments").and_then(Value::as_array).map_or(Vec::new(), |a| a.iter().filter_map(argument).collect());
-    Some(Cmd {
-        title: Some(text(c, "title")).filter(|t| !t.is_empty()).unwrap_or_else(|| name.clone()),
-        name,
-        subtitle: text(c, "subtitle"),
-        description: text(c, "description"),
-        mode: Some(text(c, "mode")).filter(|m| !m.is_empty()).unwrap_or_else(|| "view".into()),
-        args,
-    })
-}
-
-fn argument(a: &Value) -> Option<Arg> {
-    let name = text(a, "name");
-    if name.is_empty() {
-        return None;
-    }
-    let options = a.get("data").and_then(Value::as_array).map_or(Vec::new(), |d| {
-        d.iter().map(|o| (text(o, "title"), text(o, "value"))).filter(|(_, v)| !v.is_empty()).collect()
-    });
-    Some(Arg {
-        name,
-        placeholder: text(a, "placeholder"),
-        kind: Some(text(a, "type")).filter(|t| !t.is_empty()).unwrap_or_else(|| "text".into()),
-        required: a.get("required").and_then(Value::as_bool).unwrap_or(false),
-        options,
-    })
-}
-
-/// Значок расширения (assets/<icon> из манифеста), уменьшенный до ICON_PX: оригиналы - 512×512, по 100+ КБ
-fn icon(dir: &Path, v: &Value) -> Option<String> {
-    let file = dir.join("assets").join(text(v, "icon"));
-    if !file.is_file() || fs::metadata(&file).ok()?.len() > ICON_MAX_FILE {
-        return None;
-    }
-    let png = thumb(&fs::read(&file).ok()?, ICON_PX)?;
-    Some(format!("data:image/png;base64,{}", base64(&png)))
-}
-
-/// Уменьшить PNG, чтобы большая сторона была не больше size (меньше - как есть). Результат - PNG RGBA.
-/// Усреднение по площади с яркостью, умноженной на прозрачность: иначе края на прозрачном фоне темнеют
-fn thumb(bytes: &[u8], size: u32) -> Option<Vec<u8>> {
-    let mut dec = png::Decoder::new(Cursor::new(bytes));
-    dec.set_transformations(png::Transformations::normalize_to_color8());
-    let mut reader = dec.read_info().ok()?;
-    let mut buf = vec![0; reader.output_buffer_size()?];
-    let info = reader.next_frame(&mut buf).ok()?;
-    let (w, h) = (info.width as usize, info.height as usize);
-    let ch = match info.color_type {
-        png::ColorType::Grayscale => 1,
-        png::ColorType::GrayscaleAlpha => 2,
-        png::ColorType::Rgb => 3,
-        png::ColorType::Rgba => 4,
-        png::ColorType::Indexed => return None, // normalize_to_color8 раскрывает палитру - сюда не попадём
-    };
-    if w == 0 || h == 0 {
-        return None;
-    }
-    let rgba = |x: usize, y: usize| -> [f32; 4] {
-        let p = &buf[y * info.line_size + x * ch..][..ch];
-        match ch {
-            1 => [p[0] as f32, p[0] as f32, p[0] as f32, 255.0],
-            2 => [p[0] as f32, p[0] as f32, p[0] as f32, p[1] as f32],
-            3 => [p[0] as f32, p[1] as f32, p[2] as f32, 255.0],
-            _ => [p[0] as f32, p[1] as f32, p[2] as f32, p[3] as f32],
-        }
-    };
-    let scale = (size as f64 / w.max(h) as f64).min(1.0);
-    let tw = ((w as f64 * scale).round() as usize).max(1);
-    let th = ((h as f64 * scale).round() as usize).max(1);
-    let mut out = Vec::with_capacity(tw * th * 4);
-    for ty in 0..th {
-        let (y0, y1) = (ty * h / th, ((ty + 1) * h / th).max(ty * h / th + 1));
-        for tx in 0..tw {
-            let (x0, x1) = (tx * w / tw, ((tx + 1) * w / tw).max(tx * w / tw + 1));
-            let mut s = [0f32; 4];
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    let [r, g, b, a] = rgba(x, y);
-                    s[0] += r * a;
-                    s[1] += g * a;
-                    s[2] += b * a;
-                    s[3] += a;
-                }
-            }
-            let n = ((y1 - y0) * (x1 - x0)) as f32;
-            let px = if s[3] > 0.0 { [s[0] / s[3], s[1] / s[3], s[2] / s[3], s[3] / n] } else { [0.0; 4] };
-            out.extend(px.map(|v| v.round().clamp(0.0, 255.0) as u8));
-        }
-    }
-    let mut png_out = Vec::new();
-    let mut enc = png::Encoder::new(&mut png_out, tw as u32, th as u32);
-    enc.set_color(png::ColorType::Rgba);
-    enc.set_depth(png::BitDepth::Eight);
-    let mut wr = enc.write_header().ok()?;
-    wr.write_image_data(&out).ok()?;
-    wr.finish().ok()?;
-    Some(png_out)
-}
-
-/// Base64 для data:-ссылки значка (свой крейт ради этого не тянем)
-fn base64(bytes: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut s = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for c in bytes.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
-        for i in 0..4 {
-            s.push(if i <= c.len() { T[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
-        }
-    }
-    s
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -458,86 +243,5 @@ mod tests {
         assert!(link("https://raycast.com").unwrap_err().contains("не ссылка Raycast"));
         assert_eq!(logged_path("raycast://extensions/raycast/x/y?arguments=%7B%7D"), "/raycast/x/y");
         assert_eq!(logged_path("raycast://confetti"), "");
-    }
-
-    #[test]
-    fn reads_extension_manifest() {
-        let v: Value = serde_json::from_str(
-            r#"{"name":"visual-studio-code","title":"Visual Studio Code","author":"thomas","icon":"icon.png",
-                "commands":[{"name":"index","title":"Search Recent Projects","mode":"view"},
-                            {"name":"open-new-window","title":"Open New Window","mode":"no-view","subtitle":"VS Code"},
-                            {"title":"без имени - пропустить"},
-                            {"name":"search","title":"Search","mode":"view","arguments":[
-                                {"name":"query","placeholder":"Query","type":"text","required":true},
-                                {"name":"kind","placeholder":"Kind","type":"dropdown","data":[{"title":"All","value":"all"},{"title":"Files","value":"files"}]}]}]}"#,
-        )
-        .unwrap();
-        let e = extension(&v).unwrap();
-        assert_eq!((e.owner.as_str(), e.name.as_str(), e.title.as_str()), ("thomas", "visual-studio-code", "Visual Studio Code"));
-        assert_eq!(e.commands.len(), 3);
-        assert_eq!((e.commands[1].mode.as_str(), e.commands[1].subtitle.as_str()), ("no-view", "VS Code"));
-        let a = &e.commands[2].args;
-        assert_eq!((a[0].name.as_str(), a[0].kind.as_str(), a[0].required), ("query", "text", true));
-        assert_eq!(a[1].options, vec![("All".into(), "all".into()), ("Files".into(), "files".into())]);
-        // организация в ссылке важнее автора, как у Raycast
-        let v: Value = serde_json::from_str(r#"{"name":"x","author":"me","owner":"team","commands":[{"name":"c"}]}"#).unwrap();
-        let e = extension(&v).unwrap();
-        assert_eq!((e.owner.as_str(), e.title.as_str(), e.commands[0].title.as_str(), e.commands[0].mode.as_str()), ("team", "x", "c", "view"));
-        // без команд (папка node_modules и прочее) - не расширение
-        assert_eq!(extension(&serde_json::json!({"name":"x","author":"me","commands":[]})), None);
-        assert_eq!(extension(&serde_json::json!({"name":"x","author":"me"})), None);
-    }
-
-    #[test]
-    fn shrinks_icon() {
-        // 4×2 RGB: левая половина красная, правая синяя -> 2×1 (сторона 2)
-        let mut src = Vec::new();
-        let mut enc = png::Encoder::new(&mut src, 4, 2);
-        enc.set_color(png::ColorType::Rgb);
-        enc.set_depth(png::BitDepth::Eight);
-        let mut w = enc.write_header().unwrap();
-        let row = [255, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 255];
-        w.write_image_data(&[row, row].concat()).unwrap();
-        w.finish().unwrap();
-        let out = thumb(&src, 2).unwrap();
-        let mut r = png::Decoder::new(Cursor::new(out)).read_info().unwrap();
-        let mut buf = vec![0; r.output_buffer_size().unwrap()];
-        let info = r.next_frame(&mut buf).unwrap();
-        assert_eq!((info.width, info.height, info.color_type), (2, 1, png::ColorType::Rgba));
-        assert_eq!(buf, [255, 0, 0, 255, 0, 0, 255, 255]);
-        // маленький не увеличивается; не PNG - нет значка
-        let same = thumb(&src, 64).unwrap();
-        let r = png::Decoder::new(Cursor::new(same)).read_info().unwrap();
-        assert_eq!((r.info().width, r.info().height), (4, 2));
-        assert_eq!(thumb(b"not a png", 64), None);
-    }
-
-    // Настоящие расширения этого компьютера: cargo test real_raycast -- --ignored --nocapture
-    #[test]
-    #[ignore]
-    fn real_raycast() {
-        let t = Instant::now();
-        let c = catalog();
-        println!("Raycast установлен: {}, {} мс", c.installed, t.elapsed().as_millis());
-        for e in &c.extensions {
-            let icon = e.icon.as_ref().map_or(0, |i| i.len());
-            println!("{} ({}/{}), значок {icon} байт", e.title, e.owner, e.name);
-            for m in &e.commands {
-                println!("    raycast://extensions/{}/{}/{}  {} [{}] {:?}", e.owner, e.name, m.name, m.title, m.mode,
-                    m.args.iter().map(|a| a.name.as_str()).collect::<Vec<_>>());
-            }
-        }
-        // что получит окно (list_raycast) - одной строкой
-        println!("JSON {}", serde_json::to_string(&c).unwrap());
-    }
-
-    #[test]
-    fn base64_like_everyone() {
-        assert_eq!(base64(b""), "");
-        assert_eq!(base64(b"f"), "Zg==");
-        assert_eq!(base64(b"fo"), "Zm8=");
-        assert_eq!(base64(b"foo"), "Zm9v");
-        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
-        assert_eq!(base64(&[0xff, 0xfe]), "//4=");
     }
 }

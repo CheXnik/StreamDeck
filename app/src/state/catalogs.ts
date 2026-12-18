@@ -1,5 +1,5 @@
 // ================================================ // СПИСКИ ОТ ПРОГРАММЫ
-// Языки ввода, мониторы, расширения Raycast: спрашиваем у программы, когда понадобятся (один раз за запуск окна)
+// Языки ввода, мониторы: спрашиваем у программы, когда понадобятся (один раз за запуск окна)
 // Описание действий и кнопок со знанием этих списков и настроек - describeA, summaryB
 import { signal } from '@preact/signals';
 import { invoke } from '../api/tauri';
@@ -7,10 +7,7 @@ import type { Action } from '../gen/Action';
 import type { Binding } from '../gen/Binding';
 import type { InputSource } from '../gen/InputSource';
 import type { Monitor } from '../gen/Monitor';
-import type { RaycastCatalog } from '../gen/RaycastCatalog';
 import { actTitle, describe, pluginTrouble, summary, type DescribeCtx } from '../lib/actions';
-import { MAC } from '../lib/platform';
-import { rcItems, type RaycastItem } from '../lib/raycast';
 import { C } from './app';
 import { missing } from '../lib/plugins';
 import { optionLabel, pluginById, pluginOn } from './plugins';
@@ -39,22 +36,6 @@ export function monitors(): Monitor[] {
   return MONITORS.value;
 }
 export const monLabel = (id: string): string => { const m = monitors().find(m => m.id === id); return m ? 'монитор ' + m.n : 'монитор не подключён'; };
-
-// ---------- Raycast: установленные расширения ----------
-export type RaycastState = RaycastCatalog & { err?: string };
-const RC = signal<RaycastState>({ installed: true, extensions: [] });
-let rcAsked = false;
-/** again - спросить заново (поставили расширение и нажали ↻) */
-export function rcCatalog(again?: boolean): RaycastState {
-  if (!rcAsked || again) {
-    rcAsked = true;
-    invoke('list_raycast')
-      .then(c => { RC.value = c || { installed: true, extensions: [] }; })   // null - нет такой команды (демо)
-      .catch(e => { RC.value = { installed: true, extensions: [], err: String(e) }; });
-  }
-  return RC.value;
-}
-export const raycastItems = (): RaycastItem[] => rcItems(rcCatalog(), MAC);
 
 // ---------- описать действие и кнопку ----------
 export const describeCtx: DescribeCtx = { langName, pageName: n => C().pages[n - 1]?.name, monLabel, plugin: pluginById, pluginOn, optionLabel };

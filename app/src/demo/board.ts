@@ -5,11 +5,13 @@
 // Плагины с кодом: списки (хранилища Obsidian, плейлисты Spotify - после «Войти»), вход, «Сейчас играет» Spotify -
 // трек меняется каждые 8 с, его обложка и название - на колпачке, светодиод горит, пока «играет» (нажатие - пауза).
 // Режим разработчика включён: «Счётчик» из папки, его журнал пополняется каждые 6 с; «Подключить папку…» - «Привет, мир».
+// Каталог (0.17.0): настоящий plugins/catalog.json, у Spotify - «обновление» до 1.2.0; «Установить» и «Обновить» работают.
 // window.__CFG - свои настройки (стенд берёт настоящий config.json), window.__DEMO_OPTS.glass - '' без стекла
 import { emit } from '@tauri-apps/api/event';
 import { mockIPC } from '@tauri-apps/api/mocks';
 import type { Commands } from '../api/tauri';
 import type { Action } from '../gen/Action';
+import type { CatalogState } from '../gen/CatalogState';
 import type { Config } from '../gen/Config';
 import type { LedLook } from '../gen/LedLook';
 import type { DevMode } from '../gen/DevMode';
@@ -20,7 +22,7 @@ import type { PluginKeyState } from '../gen/PluginKeyState';
 import type { PluginLogLine } from '../gen/PluginLogLine';
 import type { PluginOption } from '../gen/PluginOption';
 import { DEMO_CONFIG } from './config';
-import { DEMO_DEV, DEMO_FILE, DEMO_MEETINGS, DEMO_PLUGINS } from './plugins';
+import { DEMO_DEV, DEMO_FILE, DEMO_MEETINGS, DEMO_PLUGINS, DEMO_RAYCAST, demoCatalog, demoFromCatalog } from './plugins';
 
 declare global {
   interface Window {
@@ -110,11 +112,17 @@ export function installDemo(): void {
   const PLAYLISTS: PluginOption[] = [
     ['spotify:playlist:37i9dQZF1DXcBWIGoYBM5M', 'Today’s Top Hits', '50 треков'], ['spotify:playlist:37i9dQZF1DX0XUsuxWHRQd', 'RapCaviar', '50 треков'],
     ['spotify:playlist:4kZ2n2gqX1JmQaFQxHnP1r', 'Для работы', '128 треков'], ['spotify:playlist:2y3ZuE8mT6wVgN1bPqK0sA', 'В дорогу', '74 трека'],
-  ].map(([value, label, hint]) => ({ value: value!, label: label!, hint: hint!, icon: null }));
+  ].map(([value, label, hint]) => ({ value: value!, label: label!, hint: hint!, icon: null, group: null, keywords: null, fields: [] }));
   const VAULTS: PluginOption[] = [
-    { value: 'Заметки', label: 'Заметки', hint: '~/Documents/Заметки', icon: null },
-    { value: 'Работа', label: 'Работа', hint: '~/Work/Работа', icon: null },
+    { value: 'Заметки', label: 'Заметки', hint: '~/Documents/Заметки', icon: null, group: null, keywords: null, fields: [] },
+    { value: 'Работа', label: 'Работа', hint: '~/Work/Работа', icon: null, group: null, keywords: null, fields: [] },
   ];
+
+  // ---------- каталог: проверен три часа назад; скачанное - путь, как его вернула бы программа ----------
+  let checked = Date.now() - 3 * 3600e3;
+  const downloads: Record<string, { id: string; version: string }> = {};
+  const catalogState = (): CatalogState => ({ checked, checking: false, error: null, plugins: demoCatalog(installed) });
+  const catalogChanged = () => { if (live) emit('catalog', catalogState()); };
 
   function pageDots(): number[] {
     const n = config.pages.length, out = [0, 0, 0, 0, 0];
@@ -220,6 +228,7 @@ export function installDemo(): void {
         pluginStates: nowAll().map(uid => ({ uid, plugin: SPOTIFY, state: nowState() })),
         pluginRuntime: [{ id: SPOTIFY, running: true, paused: null }, { id: COUNTER, running: true, paused: null }],
         dev: clone(dev),
+        catalog: catalogState(),
       };
     },
     save_config: a => { config = clone(a.config); push(); },
@@ -231,7 +240,6 @@ export function installDemo(): void {
     list_ports: () => [{ name: PORT, deck: true, label: 'USB JTAG/serial debug unit' }],
     list_input_sources: () => [{ id: 'com.apple.keylayout.ABC', name: 'ABC' }, { id: 'com.apple.keylayout.RussianWin', name: 'Русская — ПК' }],
     list_monitors: () => [{ id: 'mon-a', n: 1, name: 'Studio Display', x: 0, y: 0, width: 2560, height: 1440, primary: true, hdr: false }],
-    list_raycast: () => null,
     get_autostart: () => true,
     set_autostart: () => undefined,
     read_board_log: async () => { await wait(100); return BLOG.join('\n'); },
@@ -239,13 +247,41 @@ export function installDemo(): void {
     pick_file: a => (a.extensions.includes('deckling') ? DEMO_FILE : '~/Documents/note.md'),
     pick_folder: a => (a?.title?.includes('плагина') ? HELLO_DIR : '~/Pictures/Screenshots'),
     list_plugins: () => clone(plugins()),
-    read_plugin: () => {
+    catalog_check: async () => {
+      emit('catalog', { ...catalogState(), checking: true });
+      await wait(700);
+      checked = Date.now();
+      return catalogState();
+    },
+    catalog_download: async a => {
+      const e = demoCatalog(installed).find(x => x.id === a.id);
+      if (!e) return Promise.reject('В каталоге нет плагина ' + a.id);
+      await wait(600);
+      const path = '~/Library/Caches/streamdeck-catalog/' + a.id.split('.').pop() + '-' + e.version + '.deckling';
+      downloads[path] = { id: e.id, version: e.version };
+      return path;
+    },
+    opened_files: () => [],
+    read_plugin: a => {
+      const d = downloads[a.path];
+      if (d) {
+        const plugin = demoFromCatalog(d.id, d.version)!, old = installed.find(p => p.id === d.id);
+        return { plugin, installed: old?.version ?? null, added: plugin.permissions.filter(x => !old?.permissions.some(o => o.id === x.id)).map(x => x.id) };
+      }
       const have = installed.find(p => p.id === DEMO_MEETINGS.plugin.id);
       if (have) throw new Error('Плагин ' + have.name + ' ' + have.version + ' уже установлен');
       return clone(DEMO_MEETINGS);
     },
-    install_plugin: async () => {
+    install_plugin: async a => {
       await wait(300);
+      const d = downloads[a.path];
+      if (d) {
+        const p = demoFromCatalog(d.id, d.version)!, old = installed.find(x => x.id === d.id);
+        installed = [...installed.filter(x => x.id !== d.id), p].sort((x, y) => x.id.localeCompare(y.id));
+        say('Плагин ' + p.name + (old ? ' обновлён с ' + old.version + ' до ' + p.version : ' ' + p.version + ' установлен'));
+        catalogChanged();
+        return clone(p);
+      }
       installed = [...installed.filter(p => p.id !== DEMO_MEETINGS.plugin.id), clone(DEMO_MEETINGS.plugin)].sort((a, b) => a.id.localeCompare(b.id));
       say('Плагин ' + DEMO_MEETINGS.plugin.name + ' ' + DEMO_MEETINGS.plugin.version + ' установлен');
       return clone(DEMO_MEETINGS.plugin);
@@ -253,6 +289,7 @@ export function installDemo(): void {
     plugin_list: async a => {
       await wait(450);
       if (a.list === 'vaults' && a.plugin === OBSIDIAN) return clone(VAULTS);
+      if (a.list === 'commands' && a.plugin === 'deckling.raycast') return clone(DEMO_RAYCAST);
       if (a.list === 'playlists' && a.plugin === SPOTIFY) {
         if (!accounts[SPOTIFY]?.includes('account')) return Promise.reject('Чтобы выбрать из списка, войди в Spotify на вкладке «Плагины» — или вставь ссылку сам');
         return clone(PLAYLISTS);
@@ -289,6 +326,7 @@ export function installDemo(): void {
     remove_plugin: a => {
       const p = installed.find(x => x.id === a.id);
       installed = installed.filter(x => x.id !== a.id);
+      catalogChanged();
       say('Плагин ' + (p?.name || a.id) + ' удалён. Кнопки с его действиями остались: они заработают, если поставить его снова');
     },
   };

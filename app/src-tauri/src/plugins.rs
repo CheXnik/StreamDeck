@@ -26,13 +26,25 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, RwLock};
 use ts_rs::TS;
 
-/// Версия API плагинов, которую понимает программа
-pub const API: u64 = 1;
+/// Версия API плагинов, которую понимает программа. 2 - с 0.17.0: пункты списков с группами и своими полями,
+/// значки пунктов - и файлом, который плагину можно читать (PLUGINS.md, «Versions»)
+pub const API: u64 = 2;
+
+/// С какой версии программы есть API: для «нужна StreamDeck … или новее» (каталог, установка)
+pub fn api_since(api: u64) -> Option<&'static str> {
+    match api {
+        1 => Some("0.16.0"),
+        2 => Some("0.17.0"),
+        _ => None,
+    }
+}
 /// Язык текстов окна: из манифеста берётся он, иначе английский, иначе первый
 const LANG: &str = "ru";
 
 // пределы пакета (PLUGINS.md, «Package»)
 const MAX_FILE: u64 = 25 << 20; // сам .deckling: сжатый не бывает больше распакованного, с запасом
+/// Самый большой файл .deckling (и запись каталога с большим size - не годится)
+pub const MAX_PACKAGE: u64 = MAX_FILE;
 const MAX_UNPACKED: u64 = 20 << 20;
 const MAX_FILES: usize = 1000;
 const MAX_MANIFEST: u64 = 256 << 10;
@@ -131,6 +143,14 @@ pub struct AppRef {
     pub name: String,
     pub bundle_id: Option<String>,
     pub scheme: Option<String>,
+}
+
+/// Программа по bundle id для человека: её название из app, если это она, иначе сам bundle id
+pub fn program_name(app: Option<&AppRef>, bundle: &str) -> String {
+    match app {
+        Some(a) if a.bundle_id.as_deref() == Some(bundle) => a.name.clone(),
+        _ => bundle.to_string(),
+    }
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -240,10 +260,7 @@ impl Manifest {
     }
     /// Как назвать программу человеку: «Spotify», если это её bundle id, иначе сам bundle id
     pub fn program(&self, bundle: &str) -> String {
-        match &self.app {
-            Some(a) if a.bundle_id.as_deref() == Some(bundle) => a.name.clone(),
-            _ => bundle.to_string(),
-        }
+        program_name(self.app.as_ref(), bundle)
     }
 }
 
@@ -642,6 +659,36 @@ fn check_options(v: &Value, at: &str) -> R {
     }
 }
 
+// ================================================ // ПОЛЯ ПУНКТА СПИСКА (API 2)
+// Пункт списка из кода может принести свои поля (fields): окно рисует их под списком, пока выбран этот пункт, а значения
+// кладёт в settings действия по их ключам - как значения обычных полей. Так у команды Raycast свои аргументы.
+// Только простые поля: выбор папки или файла дал бы плагину доступ, а пункты списка приходят из кода, не из манифеста
+const ITEM_FIELDS: &[&str] = &["text", "number", "toggle", "select", "color", "hotkey", "led"];
+/// Сколько полей у пункта списка - больше незачем
+pub const MAX_ITEM_FIELDS: usize = 12;
+
+/// Поле пункта списка из кода плагина: та же проверка, что у поля в манифесте, плюс свои ограничения. Ответ - поле
+/// для окна (на его языке); None - поле не для этой ОС
+pub fn item_field(v: &Value, at: &str, os: Os) -> R<Option<PluginField>> {
+    check_field(v, at, false)?;
+    let t = v.get("type").and_then(Value::as_str).unwrap_or("");
+    if !ITEM_FIELDS.contains(&t) {
+        return bad(&format!("{at}.type"), format!("«{t}» — у пункта списка такого поля быть не может: только {}", ITEM_FIELDS.join(", ")));
+    }
+    if matches!(v.get("options"), Some(Value::Object(_))) {
+        return bad(&format!("{at}.options"), "у поля пункта списка варианты — только списком [{value, label}]");
+    }
+    let f: Field = serde_json::from_value(v.clone()).map_err(|e| format!("{at}: {e}"))?;
+    if let Some(Options::Fixed(list)) = &f.options {
+        if let Some(d) = f.default.as_ref().and_then(Value::as_str) {
+            if !list.iter().any(|o| o.value == d) {
+                return bad(&format!("{at}.default"), format!("«{d}» нет среди вариантов"));
+            }
+        }
+    }
+    Ok(f.here(os).then(|| field_info(&f)))
+}
+
 // ---------- строки по шаблонам схемы ----------
 fn is_label(s: &str, first: fn(char) -> bool, rest: fn(char) -> bool) -> bool {
     let mut c = s.chars();
@@ -650,7 +697,7 @@ fn is_label(s: &str, first: fn(char) -> bool, rest: fn(char) -> bool) -> bool {
 fn lower_alnum_dash(c: char) -> bool {
     c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'
 }
-fn is_plugin_id(s: &str) -> bool {
+pub(crate) fn is_plugin_id(s: &str) -> bool {
     s.len() <= 64 && s.contains('.') && s.split('.').all(|p| is_label(p, |c| c.is_ascii_lowercase(), lower_alnum_dash))
 }
 fn is_action_id(s: &str) -> bool {
@@ -679,7 +726,7 @@ fn is_pkg_path(s: &str) -> bool {
 fn is_image_path(s: &str) -> bool {
     is_pkg_path(s) && (s.ends_with(".svg") || s.ends_with(".png"))
 }
-fn is_semver(s: &str) -> bool {
+pub(crate) fn is_semver(s: &str) -> bool {
     let (core, pre) = match s.split_once('-') {
         Some((c, p)) => (c, Some(p)),
         None => (s, None),
@@ -690,7 +737,7 @@ fn is_semver(s: &str) -> bool {
         && parts.iter().all(|p| num(p))
         && pre.is_none_or(|p| p.split('.').all(|x| !x.is_empty() && x.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')))
 }
-fn is_permission(s: &str) -> bool {
+pub(crate) fn is_permission(s: &str) -> bool {
     if s == "keyboard" || s == "shell" {
         return true;
     }
@@ -1493,7 +1540,8 @@ fn check_here(m: &Manifest, os: Os) -> R {
         return Err(format!("Плагин {} — только для {}", m.name.get(), list.join(" и ")));
     }
     if m.api > API {
-        return Err(format!("Плагин {} написан для API {}: нужна версия StreamDeck новее", m.name.get(), m.api));
+        let need = api_since(m.api).map_or("версия StreamDeck новее".to_string(), |v| format!("StreamDeck {v} или новее"));
+        return Err(format!("Плагин {} написан для API {}: нужна {need}", m.name.get(), m.api));
     }
     Ok(())
 }
@@ -1614,12 +1662,13 @@ pub struct PluginActionInfo {
     pub description: Option<String>,
     pub icon: Option<String>, // data: URL; None - значок плагина
     pub here: bool,           // работает на этой ОС (шаблоном или кодом)
-    pub keyboard: bool,       // жмёт клавиши или печатает: «Проверить» в окне ждёт 2 с, чтобы успеть переключиться
+    pub keyboard: bool,       // жмёт клавиши, печатает или запускает команду Raycast (окна двигает): «Проверить» в окне ждёт 2 с, чтобы успеть переключиться
+    pub voice: bool,          // шаблон открывает Claude Code (шаг claude): «Проверить» в удержании держит 6 с - успеть сказать
     pub indicator: bool,      // зажигает светодиод из кода: окно добавляет в форму поле «Светодиод» (led действия)
     pub fields: Vec<PluginField>,
 }
 
-#[derive(TS, Serialize, Clone, Debug, PartialEq)]
+#[derive(TS, Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginField {
@@ -1643,7 +1692,7 @@ pub struct PluginField {
     pub redirect: Option<String>, // у oauth: адрес возврата, который вписывают в приложение у сервиса
 }
 
-#[derive(TS, Serialize, Clone, Debug, PartialEq)]
+#[derive(TS, Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[ts(export)]
 pub struct PluginChoice {
     pub value: String,
@@ -1677,6 +1726,11 @@ fn almighty(bundle: &str) -> bool {
 }
 
 fn permission_words(m: &Manifest, p: &str, os: Os) -> PluginPermission {
+    permission_text(m.app.as_ref(), p, os)
+}
+
+/// Разрешение словами по одной строке и программе плагина (каталог знает только их, манифеста у него нет)
+pub fn permission_text(app: Option<&AppRef>, p: &str, os: Os) -> PluginPermission {
     let (text, warn) = if p == "keyboard" {
         ("Нажимать клавиши и печатать текст в любой программе".to_string(), Some("Это столько же, сколько может человек за клавиатурой"))
     } else if p == "shell" {
@@ -1686,7 +1740,7 @@ fn permission_words(m: &Manifest, p: &str, os: Os) -> PluginPermission {
         (format!("Открывать ссылки {s}://{extra}"), None)
     } else if let Some(b) = p.strip_prefix("applescript:") {
         let warn = almighty(b).then_some("Через неё можно выполнять команды и управлять другими программами — это почти полный доступ");
-        (format!("Управлять программой {}", m.program(b)), warn)
+        (format!("Управлять программой {}", program_name(app, b)), warn)
     } else if let Some(h) = p.strip_prefix("net:") {
         match h.strip_prefix("*.") {
             Some(base) => (format!("Обращаться к адресам *.{base}"), None),
@@ -1779,9 +1833,13 @@ pub fn info(m: &Manifest, files: Files, os: Os) -> PluginInfo {
                 icon: a.icon.as_deref().and_then(icon),
                 here: m.action_os(a).contains(&os) && (a.run.as_ref().and_then(|t| t.for_os(os)).is_some() || m.main.is_some()),
                 keyboard: match a.run.as_ref().and_then(|t| t.for_os(os)) {
-                    Some(steps) => steps.iter().any(|s| matches!(s.get("type").and_then(Value::as_str), Some("hotkey" | "text"))),
-                    None => m.permissions.iter().any(|p| p == "keyboard"), // код может нажать клавиши, если ему можно
+                    Some(steps) => steps.iter().any(|s| matches!(s.get("type").and_then(Value::as_str), Some("hotkey" | "text" | "raycast"))),
+                    // код может нажать клавиши или запустить команду Raycast, если ему можно
+                    None => m.permissions.iter().any(|p| p == "keyboard" || p == "open:raycast"),
                 },
+                voice: a.run.as_ref().and_then(|t| t.for_os(os)).is_some_and(|steps| {
+                    steps.iter().any(|s| s.get("type").and_then(Value::as_str) == Some("claude") && s.get("voice") != Some(&Value::Bool(false)))
+                }),
                 indicator: a.indicator,
                 fields: a.fields.iter().filter(|f| f.here(os)).map(field_info).collect(),
             })
@@ -2071,10 +2129,20 @@ fn open_package(path: &Path) -> R<(Package, Manifest)> {
         return Err(format!("Файл больше {} МБ — это не плагин", MAX_FILE >> 20));
     }
     let bytes = fs::read(path).map_err(|e| format!("Не прочитать {}: {e}", path.display()))?;
-    let pkg = read_package(&bytes).map_err(|e| format!("Плагин испорчен: {e}"))?;
+    open_bytes(&bytes)
+}
+
+/// Пакет из байтов (вшитые в программу плагины - shipped.rs): распаковать и проверить, как файл
+pub fn open_bytes(bytes: &[u8]) -> R<(Package, Manifest)> {
+    let pkg = read_package(bytes).map_err(|e| format!("Плагин испорчен: {e}"))?;
     let files = |p: &str| pkg.files.get(p).cloned();
     let m = parse_manifest(&pkg.files["manifest.json"], &files).map_err(|e| format!("Плагин испорчен: {e}"))?;
     Ok((pkg, m))
+}
+
+/// Версия установленного плагина (не из папки разработки); не установлен - None
+pub fn installed_version(id: &str) -> Option<String> {
+    registry().read().unwrap_or_else(|e| e.into_inner()).ok.get(id).map(|p| p.manifest.version.clone())
 }
 
 pub fn preview(path: &Path) -> R<PluginPreview> {
@@ -2091,6 +2159,11 @@ pub fn preview(path: &Path) -> R<PluginPreview> {
 /// Ответ - плагин и версия, которую он заменил
 pub fn install(path: &Path) -> R<(PluginInfo, Option<String>)> {
     let (pkg, m) = open_package(path)?;
+    install_package(pkg, m)
+}
+
+/// Поставить уже прочитанный и проверенный пакет (из файла или вшитый в программу)
+pub fn install_package(pkg: Package, m: Manifest) -> R<(PluginInfo, Option<String>)> {
     let old = get(&m.id);
     check_install(&m, Os::here(), old.as_ref().map(|o| o.manifest.version.as_str()))?;
     let root = registry().read().unwrap_or_else(|e| e.into_inner()).root.clone();
@@ -2314,8 +2387,11 @@ mod tests {
         assert!(check_install(&m, Os::Mac, Some("1.0.1")).unwrap_err().contains("более новый"));
         let mac = manifest(with(base(), &["os"], json!(["mac"])));
         assert_eq!(check_install(&mac, Os::Windows, None).unwrap_err(), "Плагин Тест — только для macOS");
-        let newer = manifest(with(base(), &["api"], json!(2)));
-        assert!(check_install(&newer, Os::Mac, None).unwrap_err().contains("нужна версия StreamDeck новее"));
+        // API 2 - с 0.17.0; API новее программы - отказ с понятной причиной
+        assert!(check_install(&manifest(with(base(), &["api"], json!(2))), Os::Mac, None).is_ok());
+        let newer = manifest(with(base(), &["api"], json!(3)));
+        assert_eq!(check_install(&newer, Os::Mac, None).unwrap_err(), "Плагин Тест написан для API 3: нужна версия StreamDeck новее");
+        assert_eq!(api_since(2), Some("0.17.0"));
         // код и индикатор ставятся с 0.15.0; действие без шаблона - кодом
         let code = with(with(base(), &["main"], json!("plugin.js")), &["actions", "0", "indicator"], json!(true));
         let code = with(code, &["actions", "1"], json!({"id": "b", "name": "B", "fields": [{"key": "x", "type": "text", "label": "Икс", "required": true}]}));

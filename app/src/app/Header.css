@@ -11,6 +11,8 @@ nav.tabs{display:flex;height:auto;gap:1px;padding:2px;border-radius:8px;backgrou
 .tabs button{position:relative;min-width:88px;height:24px;padding:0 14px;border-radius:6px;font-size:13px;font-weight:500;text-align:center;color:var(--muted);transition:background .15s,color .15s}
 .tabs button:hover{color:var(--text)}
 .tabs button.on{color:var(--text);background:rgba(255,255,255,.17);box-shadow:var(--push)}
+/* число обновлений плагинов из каталога - точкой акцента у названия вкладки */
+.tabbadge{display:inline-grid;place-items:center;min-width:15px;height:15px;margin-left:6px;padding:0 4px;border-radius:8px;background:var(--acc);color:#fff;font-size:10px;font-weight:650;line-height:1;vertical-align:1px}
 .state{justify-self:end;display:flex;align-items:center;gap:6px}
 .conn{display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;border-radius:6px;font-weight:500;white-space:nowrap}
 .conn:hover{background:var(--hover)}

@@ -42,7 +42,7 @@
   .stage{height:330px;flex:none}.mid{position:absolute;left:0;right:0;top:var(--bar);height:330px}
   .dock,.left>section:first-child{height:auto;overflow:visible;display:contents}.dock>section{height:auto}
   .scroll{overflow:visible;flex:none}
-  #devNav .nav,#plugNav .nav{display:flex;overflow-x:auto;gap:4px;padding:10px 12px}.nav h3,.nav button .val{display:none}.nav button{width:auto;flex:none;display:flex}
+  #devNav .nav,#plugNav .nav{display:flex;overflow-x:auto;gap:4px;padding:10px 12px}.nav h3,.nav button .val,.plgcatnote{display:none}.nav button{width:auto;flex:none;display:flex}
   #pagesBox{order:1}#editor{order:2}#pageCard{order:3}#devNav,#plugNav{order:1}#dev,#log,#plugin{order:2}
   #pagesBox,#editor,#pageCard,#devNav,#dev,#log,#plugNav,#plugin{background:var(--dock)}
   #left>section:first-child>.scroll{display:contents}

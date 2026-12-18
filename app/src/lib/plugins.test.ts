@@ -3,7 +3,7 @@ import type { Config } from '../gen/Config';
 import type { PluginField } from '../gen/PluginField';
 import type { PluginInfo } from '../gen/PluginInfo';
 import { emptyBinding } from './actions';
-import { fieldValue, fixUids, missing, newPluginAction, newUid, pluginSummary, renewUids, stateOf, trouble, usages, type PluginStep } from './plugins';
+import { catalogNote, fieldValue, fixUids, missing, newPluginAction, newUid, pluginSummary, renewUids, stateOf, trouble, type PluginStep, usages, when } from './plugins';
 
 const field = (key: string, type: string, extra: Partial<PluginField> = {}): PluginField => ({
   key, type, label: key, hint: null, required: false, default: null, placeholder: null, multiline: false, min: null, max: null, step: null, unit: null,
@@ -13,9 +13,9 @@ const field = (key: string, type: string, extra: Partial<PluginField> = {}): Plu
 const OBS: PluginInfo = {
   id: 'deckling.obsidian', name: 'Obsidian', version: '1.0.0', description: null, author: null, homepage: null, color: null, icon: '', os: ['mac', 'windows'],
   app: 'Obsidian', permissions: [], problem: null, settings: [], code: false, dev: null, replaces: null, appMissing: false,
-  actions: [{ id: 'open', name: 'Открыть заметку', description: null, icon: null, here: true, keyboard: false, indicator: false,
+  actions: [{ id: 'open', name: 'Открыть заметку', description: null, icon: null, here: true, keyboard: false, voice: false, indicator: false,
     fields: [field('vault', 'text', { required: true }), field('file', 'text', { default: 'Inbox' })] },
-  { id: 'mac', name: 'Только Mac', description: null, icon: null, here: false, keyboard: false, indicator: false, fields: [] }],
+  { id: 'mac', name: 'Только Mac', description: null, icon: null, here: false, keyboard: false, voice: false, indicator: false, fields: [] }],
 };
 
 // числа по очереди - предсказуемые uid
@@ -105,5 +105,16 @@ group('состояние на колпачке', () => {
     expect(stateOf(b, { [u3!]: st('Hold') })?.title).toBe('Hold');
     expect(stateOf(b, { [u1!]: st(null), [u2!]: st('Song 2'), [u3!]: st('Hold') })?.title).toBe('Song 2');   // пустое - не в счёт
     expect(stateOf(b, { [u1!]: st(null, 'data:image/png;base64,AA') })?.image).toBe('data:image/png;base64,AA');
+  });
+
+  it('когда проверен каталог и что под ним написать', () => {
+    const now = new Date(2026, 11, 19, 15, 0);
+    expect(when(new Date(2026, 11, 19, 9, 5).getTime(), now)).toBe('сегодня в 09:05');
+    expect(when(new Date(2026, 11, 18, 23, 40).getTime(), now)).toBe('вчера в 23:40');
+    expect(when(new Date(2026, 11, 2, 7, 0).getTime(), now)).toBe('02.12 в 07:00');
+    expect(catalogNote(null, false, null, 0, 0)).toContain('ещё не загружен');
+    expect(catalogNote(1, true, null, 4, 1)).toBe('Проверяю…');
+    expect(catalogNote(Date.now(), false, null, 4, 0)).toMatch(/^Всё из каталога уже установлено\. Проверен сегодня в /);
+    expect(catalogNote(Date.now(), false, 'Каталог не получен: нет связи', 4, 2)).toMatch(/^Каталог не получен: нет связи\. Показан каталог от сегодня/);
   });
 });

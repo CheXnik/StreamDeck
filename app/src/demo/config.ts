@@ -246,20 +246,30 @@ export const DEMO_CONFIG: Config = {
           "press": [],
           "tap": [
             {
-              "type": "claude",
-              "folder": "/Users/someone/Projects/StreamDeck",
-              "terminal": "auto",
-              "voice": true,
-              "key": "space"
+              "type": "plugin",
+              "plugin": "deckling.claude-code",
+              "action": "open",
+              "uid": "clcode01",
+              "settings": {
+                "folder": "/Users/someone/Projects/StreamDeck",
+                "terminal": "auto",
+                "voice": true,
+                "key": "space"
+              }
             }
           ],
           "hold": [
             {
-              "type": "claude",
-              "folder": "~/Projects/x",
-              "terminal": "ghostty",
-              "voice": true,
-              "key": "space"
+              "type": "plugin",
+              "plugin": "deckling.claude-code",
+              "action": "open",
+              "uid": "clcode02",
+              "settings": {
+                "folder": "~/Projects/x",
+                "terminal": "ghostty",
+                "voice": true,
+                "key": "space"
+              }
             }
           ],
           "release": []
@@ -284,26 +294,35 @@ export const DEMO_CONFIG: Config = {
       "leds": null,
       "keys": [
         {
-          "label": "",
+          "label": "Left Half",
           "press": [],
           "tap": [
             {
-              "type": "raycast",
-              "link": "raycast://extensions/raycast/window-management/left-half",
-              "title": "Left Half"
+              "type": "plugin",
+              "plugin": "deckling.raycast",
+              "action": "command",
+              "uid": "rcleft01",
+              "settings": {
+                "command": "raycast://extensions/raycast/window-management/left-half"
+              }
             }
           ],
           "hold": [],
           "release": []
         },
         {
-          "label": "",
+          "label": "Set Volume",
           "press": [],
           "tap": [
             {
-              "type": "raycast",
-              "link": "raycast://extensions/raycast/system-actions/set-volume?arguments=%7B%22volume%22%3A%2240%22%7D",
-              "title": "Set Volume"
+              "type": "plugin",
+              "plugin": "deckling.raycast",
+              "action": "command",
+              "uid": "rcvol001",
+              "settings": {
+                "command": "raycast://extensions/raycast/system-actions/set-volume",
+                "arg_volume": "40"
+              }
             }
           ],
           "hold": [],
@@ -314,9 +333,13 @@ export const DEMO_CONFIG: Config = {
           "press": [],
           "tap": [
             {
-              "type": "raycast",
-              "link": "raycast://script-commands/hello",
-              "title": "Hello"
+              "type": "plugin",
+              "plugin": "deckling.raycast",
+              "action": "command",
+              "uid": "rchello1",
+              "settings": {
+                "command": "raycast://script-commands/hello"
+              }
             }
           ],
           "hold": [],

@@ -3,7 +3,12 @@
   "version": "1.0.0",
   "private": true,
   "description": "Types and command line for Deckling plugins: new actions for the keys of the StreamDeck app",
-  "keywords": ["deckling", "streamdeck", "plugin", "macro pad"],
+  "keywords": [
+    "deckling",
+    "streamdeck",
+    "plugin",
+    "macro pad"
+  ],
   "type": "module",
   "bin": {
     "deckling": "bin/deckling.js"
@@ -43,6 +48,7 @@
     "@types/node": "^20.19.0",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
-    "vitest": "^3.2.7"
+    "vite": "^6.4.6",
+    "vitest": "^4.1.12"
   }
 }

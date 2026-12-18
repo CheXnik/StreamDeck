@@ -1,13 +1,13 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "StreamDeck",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "identifier": "local.streamdeck.host",
   "build": {
     "devUrl": "http://localhost:1420",
     "frontendDist": "../dist",
     "beforeDevCommand": "npm run web:dev",
-    "beforeBuildCommand": "npm run web:build && npm run firmware"
+    "beforeBuildCommand": "npm run web:build && npm run firmware && npm run shipped"
   },
   "app": {
     "windows": [
@@ -39,6 +39,17 @@
       "nsis"
     ],
     "category": "Utility",
+    "fileAssociations": [
+      {
+        "ext": ["deckling"],
+        "name": "Deckling Plugin",
+        "description": "Плагин StreamDeck (Deckling)",
+        "role": "Viewer",
+        "rank": "Owner",
+        "mimeType": "application/x-deckling",
+        "exportedType": { "identifier": "local.streamdeck.host.deckling", "conformsTo": ["public.data", "public.archive"] }
+      }
+    ],
     "shortDescription": "Бинды кнопок StreamDeck",
     "icon": [
       "icons/32x32.png",

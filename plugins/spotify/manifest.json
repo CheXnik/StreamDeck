@@ -2,7 +2,7 @@
   "$schema": "../../sdk/manifest.schema.json",
   "id": "deckling.spotify",
   "name": "Spotify",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "api": 1,
   "os": ["mac", "windows"],
   "icon": "icon.svg",

@@ -1,5 +1,6 @@
 // ================================================ // СОБЫТИЯ ОТ ПРОГРАММЫ И ЗАПУСК ОКНА
-// status - связь с платой, key - нажатия на плате, log - журнал программы, plugin_state и plugin_runtime - плагины с кодом
+// status - связь с платой, key - нажатия на плате, log - журнал программы, plugin_state и plugin_runtime - плагины с кодом,
+// catalog - каталог плагинов, opened - файл .deckling открыли двойным щелчком
 import { inApp, invoke, listen } from '../api/tauri';
 import type { KeyNote } from '../gen/KeyNote';
 import type { LogLine } from '../gen/LogLine';
@@ -13,7 +14,7 @@ import { readBoard } from './boardlog';
 import { fixUids } from '../lib/plugins';
 import { save, startHistory } from './config';
 import { applyBlur, applyGlass, glassMode } from './glass';
-import { devMode, onPluginLog, onPluginState, pluginRuntime, setPluginStates, setPlugins, showPlugin } from './plugins';
+import { catalog, devMode, onPluginLog, onPluginState, pluginRuntime, setPluginStates, setPlugins, showPlugin, takeOpened } from './plugins';
 import { selectKey, typing } from './nav';
 import { key, logTab, openAct, sel, tab } from './ui';
 
@@ -69,6 +70,8 @@ export async function start(): Promise<void> {
   await listen('dev', m => { devMode.value = m; });
   await listen('plugin_log', onPluginLog);
   await listen('show_plugin', showPlugin);
+  await listen('catalog', c => { catalog.value = c; });
+  await listen('opened', () => void takeOpened());
   const st = await invoke('get_state');
   // у каждого действия плагина - свой uid (файл правили руками, старая копия кнопки): поправить до начала истории
   // правок, иначе ⌘Z вернул бы пустые; поправили - сохранить
@@ -96,10 +99,12 @@ export async function start(): Promise<void> {
   setPluginStates(st.pluginStates || []);
   pluginRuntime.value = st.pluginRuntime || [];
   devMode.value = st.dev || { on: false, folders: [] };
+  if (st.catalog) catalog.value = st.catalog;
   config.value = st.config;            // окно рисует настройки с этого момента
   if (fixed) save();
   loadView();
   refreshPorts();
   if (tab.peek() === 'log' && logTab.peek() === 'board') readBoard();
   invoke('get_autostart').then(v => { autostart.value = v; });
+  void takeOpened();   // программу запустили двойным щелчком по .deckling - окно установки сразу
 }

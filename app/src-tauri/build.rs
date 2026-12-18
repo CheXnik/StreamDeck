@@ -3,7 +3,28 @@ use std::{env, fs};
 
 fn main() {
     firmware();
+    shipped();
     tauri_build::build()
+}
+
+// Плагины, вшитые в программу (shipped.rs: Claude Code и Raycast с 0.17.0): файлы .deckling из shipped/ (их кладёт
+// scripts/shipped.ts перед сборкой) становятся $OUT_DIR/shipped.rs - список (имя файла, байты).
+// Нет shipped/list.json - список пустой: программа соберётся и без них (cargo test, npm run dev)
+fn shipped() {
+    println!("cargo:rerun-if-changed=shipped");
+    let dir = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("shipped");
+    let mut files = String::new();
+    if let Ok(text) = fs::read_to_string(dir.join("list.json")) {
+        let list: serde_json::Value = serde_json::from_str(&text).expect("shipped/list.json испорчен");
+        for f in list.as_array().expect("shipped/list.json - список имён файлов") {
+            let name = f.as_str().expect("в shipped/list.json - имена файлов");
+            let file = dir.join(name);
+            assert!(file.is_file(), "нет вшитого плагина {}", file.display());
+            files += &format!("    ({name:?}, include_bytes!({:?})),\n", file.display().to_string());
+        }
+    }
+    let code = format!("pub const SHIPPED: &[(&str, &[u8])] = &[\n{files}];\n");
+    fs::write(Path::new(&env::var("OUT_DIR").unwrap()).join("shipped.rs"), code).unwrap();
 }
 
 // Прошивка платы внутрь программы: образы из firmware/ (их кладёт scripts/firmware.ts перед сборкой) становятся

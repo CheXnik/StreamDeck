@@ -12,7 +12,7 @@
 // и возвращаются в цикл событием Ev::Op. JS без паузы дольше BURST прерывается; память движка - не больше MEMORY.
 // Места в стеке ошибок (plugin.js:12:5) переводятся по карте исходников в строки TypeScript (sourcemap.rs).
 mod sourcemap;
-mod sys;
+pub(crate) mod sys;
 
 use crate::plugin_host::{FromHost, HostError, KeyState, ListItem, Paths, ToHost};
 use crate::plugins::{self, Manifest, Roots};
@@ -453,7 +453,7 @@ fn natives<'js>(ctx: &Ctx<'js>, host: &Rc<Host>) -> rquickjs::Result<()> {
     o.set("items", Function::new(ctx.clone(), move |id: f64, items: Option<String>, err: Option<String>| {
         let (items, error) = match (items, err) {
             (_, Some(e)) => (None, Some(sd_error(&e))),
-            (Some(s), None) => match list_items(&s, &h.dir) {
+            (Some(s), None) => match list_items(&s, &h.dir, &h.access.borrow()) {
                 Ok(l) => (Some(l), None),
                 Err(e) => (None, Some(HostError { code: "failed".into(), message: e })),
             },
@@ -555,18 +555,72 @@ fn key_state(json: &str, dir: &Path) -> Result<Option<KeyState>, String> {
     Ok(Some(s))
 }
 
-/// Пункты списка для поля: value и label - строки, значок - как картинка состояния
-fn list_items(json: &str, dir: &Path) -> Result<Vec<ListItem>, String> {
+/// Сколько пунктов в списке: больше окну не показать по-человечески
+const MAX_ITEMS: usize = 5000;
+/// Значок пункта списка файлом (API 2): самый большой файл, который читаем, - его всё равно уменьшат до thumb::ICON_PX
+const MAX_ICON_FILE: u64 = 4 << 20;
+
+/// Пункты списка для поля: value и label - строки, group - заголовок группы, fields - свои поля пункта (API 2).
+/// Значок - как картинка состояния (data: или путь в пакете) или файлом, который плагину можно читать (API 2);
+/// PNG уменьшается до thumb::ICON_PX. Одинаковые значки (у команд одного расширения) читаются один раз
+fn list_items(json: &str, dir: &Path, access: &Access) -> Result<Vec<ListItem>, String> {
     let raw: Vec<Value> = serde_json::from_str(json).map_err(|e| format!("список: {e}"))?;
+    if raw.len() > MAX_ITEMS {
+        return Err(format!("в списке {} пунктов, можно не больше {MAX_ITEMS}", raw.len()));
+    }
+    let mut icons: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::new();
     let mut out = vec![];
     for (i, v) in raw.into_iter().enumerate() {
-        let mut item: ListItem = serde_json::from_value(v).map_err(|e| format!("список, пункт {i}: нужны value и label ({e})"))?;
-        if let Some(icon) = &item.icon {
-            item.icon = sys::state_image(dir, icon).ok();
+        let at = format!("список, пункт {i}");
+        let o = v.as_object().ok_or_else(|| format!("{at}: нужен объект {{ value, label }}"))?;
+        let s = |k: &str| o.get(k).and_then(Value::as_str).map(str::to_string);
+        let (Some(value), Some(label)) = (s("value"), s("label")) else {
+            return Err(format!("{at}: нужны value и label (строки)"));
+        };
+        let mut fields = vec![];
+        match o.get("fields") {
+            None | Some(Value::Null) => {}
+            Some(Value::Array(list)) => {
+                if list.len() > plugins::MAX_ITEM_FIELDS {
+                    return Err(format!("{at}: полей больше {}", plugins::MAX_ITEM_FIELDS));
+                }
+                for (j, f) in list.iter().enumerate() {
+                    if let Some(f) = plugins::item_field(f, &format!("{at}.fields[{j}]"), access.os)? {
+                        if fields.iter().any(|x: &plugins::PluginField| x.key == f.key) {
+                            return Err(format!("{at}.fields[{j}]: поле «{}» уже есть", f.key));
+                        }
+                        fields.push(f);
+                    }
+                }
+            }
+            Some(_) => return Err(format!("{at}.fields: нужен список полей")),
         }
-        out.push(item);
+        let icon = s("icon").and_then(|ic| icons.entry(ic.clone()).or_insert_with(|| list_icon(&ic, dir, access)).clone());
+        let group = s("group").map(|g| g.trim().to_string()).filter(|g| !g.is_empty());
+        let keywords = s("keywords").filter(|k| !k.trim().is_empty());
+        out.push(ListItem { value, label, hint: s("hint"), icon, group, keywords, fields });
     }
     Ok(out)
+}
+
+/// Значок пункта списка: data:, путь в пакете или файл, который плагину можно читать. Не вышло - без значка
+fn list_icon(icon: &str, dir: &Path, access: &Access) -> Option<String> {
+    let url = if Path::new(icon).is_absolute() {
+        let path = access.path(icon, false).ok()?;
+        let kind = match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+            "png" => "image/png",
+            "jpg" | "jpeg" => "image/jpeg",
+            "svg" => "image/svg+xml",
+            _ => return None,
+        };
+        if std::fs::metadata(&path).ok()?.len() > MAX_ICON_FILE {
+            return None;
+        }
+        format!("data:{kind};base64,{}", plugins::base64(&std::fs::read(&path).ok()?))
+    } else {
+        sys::state_image(dir, icon).ok()?
+    };
+    Some(crate::thumb::small(url))
 }
 
 // ================================================ // ВЫЗОВЫ sd

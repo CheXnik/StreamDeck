@@ -1,4 +1,5 @@
-# Список встроенных команд Raycast для окна StreamDeck (константа RAYCAST в app/src/lib/raycast.ts).
+# Список встроенных команд Raycast для плагина Raycast (константа RAYCAST в plugins/raycast/src/builtins.ts; до 0.17.0 -
+# в окне программы, app/src/lib/raycast.ts).
 # Своего списка команд Raycast наружу не отдаёт (базы зашифрованы), поэтому снимаем его с кода самого Raycast:
 #   python3 -I claude-docs/raycast-builtins.py > /tmp/raycast.js
 # и заменяем строки между `export const RAYCAST: RaycastGroup[] = [` и `];` на вывод. Снято на Raycast 2.18 (macOS); вышел новый - прогнать.

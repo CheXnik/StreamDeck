@@ -2,6 +2,8 @@
 // Форма из fields манифеста: текст, число, переключатель, список, папка, файл, цвет, сочетание, светодиод.
 // Значения - в settings действия как есть (JSON); не тронутое поле показывает default, и программа берёт его же.
 // Список из кода плагина (select { list }) окно просит у программы (plugin_list): та запускает процесс плагина.
+// С API 2 (0.17.0) пункты бывают с группами и значками - длинный список выбирается с поиском (ListPicker, как список
+// команд Raycast до 0.17.0), - и со своими полями: они под списком, пока выбран пункт (аргументы команды Raycast).
 // Действие-индикатор (indicator) получает от окна своё поле «Светодиод» - какой светодиод зажигает его код (led).
 // Плагина нет, он выключен или действие не для этой системы - вместо формы объяснение и путь на вкладку «Плагины».
 // PluginInput - поле формы; его же рисует карточка плагина для общих настроек
@@ -9,6 +11,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { invoke } from '../../api/tauri';
 import type { PluginField } from '../../gen/PluginField';
+import type { PluginOption } from '../../gen/PluginOption';
 import type { JsonValue } from '../../gen/serde_json/JsonValue';
 import { MAC } from '../../lib/platform';
 import { fieldValue, missing, type PluginStep } from '../../lib/plugins';
@@ -35,7 +38,10 @@ export function PluginBody({ a, changed }: { a: PluginStep; changed: () => void 
   const act = p!.actions.find(x => x.id === a.action)!;
   const set = (k: string, v: JsonValue) => { a.settings[k] = v; changed(); };
   const empty = new Set(missing(act.fields, a.settings).map(f => f.key));
-  const list = { plugin: a.plugin, action: a.action, values: a.settings };
+  const list: ListFrom = {
+    plugin: a.plugin, action: a.action, values: a.settings, deps: act.fields.map(f => f.key),
+    setKey: (k, v) => { if (v === undefined) delete a.settings[k]; else a.settings[k] = v; changed(); },
+  };
   return (
     <>
       {act.description && <Hint>{act.description}</Hint>}
@@ -55,8 +61,10 @@ function Label({ f }: { f: PluginField }) {
   return <>{f.label}{f.required && <span class="req">обязательно</span>}</>;
 }
 
-/** Откуда спрашивать список (select { list }): плагин, действие (null - общие настройки) и значения формы как сейчас */
-export interface ListFrom { plugin: string; action: string | null; values: Values }
+/** Откуда спрашивать список (select { list }): плагин, действие (null - общие настройки) и значения формы как сейчас.
+ *  deps - поля формы из манифеста: список может зависеть от них (не от полей пунктов - иначе он грузился бы заново
+ *  на каждую букву аргумента). setKey - записать поле пункта списка (API 2); undefined - убрать */
+export interface ListFrom { plugin: string; action: string | null; values: Values; deps: string[]; setKey?: (k: string, v: JsonValue | undefined) => void }
 
 export function PluginInput({ f, value, set, empty, list }: { f: PluginField; value: JsonValue | undefined; set: (v: JsonValue) => void; empty: boolean; list?: ListFrom }) {
   const hint = f.hint || undefined;
@@ -122,14 +130,16 @@ export function PluginInput({ f, value, set, empty, list }: { f: PluginField; va
 }
 
 const OWN = '\u0000own';   // пункт «Своё значение…» в списке
+/** Больше пунктов - выбор с поиском, а не выпадающий список */
+const LONG = 12;
 
 /** Список из кода плагина: выбрать из него; с custom - или вписать своё (ссылку, путь). Пока грузится или не вышло -
- *  поле для своего значения и что случилось */
+ *  поле для своего значения и что случилось. Под списком - поля выбранного пункта (API 2) */
 function ListInput({ f, text, set, from, wrap }: {
   f: PluginField; text: string; set: (v: JsonValue) => void; from: ListFrom; wrap: (body: ComponentChildren, under?: ComponentChildren) => ComponentChildren;
 }) {
-  // список может зависеть от других полей формы - но не от своего значения
-  const values = Object.fromEntries(Object.entries(from.values).filter(([k]) => k !== f.key));
+  // список может зависеть от других полей формы из манифеста - но не от своего значения и не от полей пунктов
+  const values = Object.fromEntries(Object.entries(from.values).filter(([k]) => k !== f.key && from.deps.includes(k)));
   const k = listKey(from.plugin, f.list!, values), st = lists.value[k];
   const deps = JSON.stringify(values);
   useEffect(() => {
@@ -138,31 +148,122 @@ function ListInput({ f, text, set, from, wrap }: {
   }, [from.plugin, f.list, deps]);
   const items = st?.items || [];
   const loading = !st || !!st.loading;   // ещё не спрашивали (ждём 300 мс) - тоже «загружается»
-  const known = items.some(o => o.value === text);
+  const cur = items.find(o => o.value === text);
   const [own, setOwn] = useState(false);
-  const showOwn = f.custom && (own || (!!text && !known && !loading) || (!items.length && !loading));
-  const reload = <button class="ib" title="Обновить список" aria-label="Обновить список" onClick={() => loadList(from.plugin, f.list!, from.action, values, true)}><Icon name="refresh" /></button>;
-  const opts: [string, string][] = items.map(o => [o.value, o.hint ? `${o.label} — ${o.hint}` : o.label]);
-  if (!text && !showOwn) opts.unshift(['', loading ? 'Загружаю…' : 'Выбери…']);
-  if (text && !known && !f.custom) opts.unshift([text, text + ' (нет в списке)']);
-  if (f.custom && items.length) opts.push([OWN, 'Своё значение…']);
+  const [open, setOpen] = useState(!text);   // пустое действие - список открыт сам
+  const showOwn = f.custom && (own || (!!text && !cur && !loading) || (!items.length && !loading));
+  const again = () => loadList(from.plugin, f.list!, from.action, values, true);
+  const reload = <button class="ib" title="Обновить список" aria-label="Обновить список" onClick={again}><Icon name="refresh" /></button>;
+  // выбрали другой пункт: поля прошлого, которых нет у нового, - убрать (их значения новому ни к чему)
+  const pick = (v: string) => {
+    const next = items.find(o => o.value === v);
+    set(v);
+    for (const x of cur?.fields || []) if (!next?.fields.some(y => y.key === x.key)) from.setKey?.(x.key, undefined);
+    setOwn(false);
+    setOpen(false);
+  };
   const note = loading ? <p class="hint">Спрашиваю у плагина…</p> : st?.error ? <p class="hint warn">{st.error}</p> : null;
-  return wrap(
+  const rich = items.length > LONG || items.some(o => o.group);
+  let chooser: ComponentChildren = null;
+  if (rich) {
+    chooser = (
+      <>
+        <button type="button" class={'lpcur' + (open ? ' on' : '')} aria-expanded={open} onClick={() => setOpen(!open)}>
+          <span class="lpi">{cur?.icon ? <img src={cur.icon} alt="" /> : <Icon name="puzzle" />}</span>
+          <span><b>{cur ? cur.label : showOwn && text ? text : 'Выбрать…'}</b>
+            <small>{cur ? [cur.group, cur.hint].filter(Boolean).join(' · ') : showOwn && text ? 'своё значение' : 'из списка' + (f.custom ? ' или своё значение' : '')}</small></span>
+          <Icon name="down" />
+        </button>
+        {open && <ListPicker items={items} value={text} pick={pick} reload={again} close={() => setOpen(false)}
+          own={f.custom ? () => { setOwn(true); setOpen(false); } : undefined} />}
+      </>
+    );
+  } else if (items.length > 0 || (loading && !text)) {
+    const opts: [string, string][] = items.map(o => [o.value, o.hint ? `${o.label} — ${o.hint}` : o.label]);
+    if (!text && !showOwn) opts.unshift(['', loading ? 'Загружаю…' : 'Выбери…']);
+    if (text && !cur && !f.custom) opts.unshift([text, text + ' (нет в списке)']);
+    if (f.custom && items.length) opts.push([OWN, 'Своё значение…']);
+    chooser = (
+      <div class="row">
+        <Select opts={opts} value={showOwn ? OWN : text} aria-label={f.label} onChange={v => { if (v === OWN) setOwn(true); else pick(v); }} />
+        {reload}
+      </div>
+    );
+  }
+  return (
     <>
-      {(items.length > 0 || (loading && !text)) && (
-        <div class="row">
-          <Select opts={opts} value={showOwn ? OWN : text} aria-label={f.label} onChange={v => { if (v === OWN) setOwn(true); else { setOwn(false); set(v); } }} />
-          {reload}
-        </div>
+      {wrap(
+        <>
+          {chooser}
+          {(showOwn || (!items.length && !(loading && !text))) && (
+            <div class="row">
+              <CodeInput value={text} placeholder={f.placeholder || ''} label={f.label} onValue={set} />
+              {!items.length && reload}
+            </div>
+          )}
+        </>,
+        note,
       )}
-      {(showOwn || (!items.length && !(loading && !text))) && (
-        <div class="row">
-          <CodeInput value={text} placeholder={f.placeholder || ''} label={f.label} onValue={set} />
-          {!items.length && reload}
-        </div>
-      )}
-    </>,
-    note,
+      {cur?.fields.map(x => (
+        <PluginInput key={from.plugin + x.key} f={x} value={fieldValue(x, from.values)} set={v => from.setKey?.(x.key, v)}
+          empty={x.required && blankValue(fieldValue(x, from.values))} />
+      ))}
+    </>
+  );
+}
+
+const blankValue = (v: JsonValue | undefined): boolean => v === undefined || v === null || (typeof v === 'string' && !v.trim());
+
+/** Выбор из длинного списка: поиск (по названию, группе, подсказке, словам пункта), группы с липким заголовком и значком
+ *  первого пункта. Открыли - курсор в поиск, выбранный пункт - посередине. Esc - закрыть, Enter - первый найденный */
+function ListPicker({ items, value, pick, reload, close, own }: {
+  items: PluginOption[]; value: string; pick: (v: string) => void; reload: () => void; close: () => void; own?: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = (o: PluginOption) => { const t = [o.label, o.group, o.hint, o.keywords, o.value].join(' ').toLowerCase(); return words.every(w => t.includes(w)); };
+  const q = useRef<HTMLInputElement>(null), list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    q.current?.focus();
+    const on = list.current?.querySelector<HTMLElement>('button.on');
+    if (on && list.current) list.current.scrollTop = on.offsetTop - list.current.clientHeight / 2;
+  }, []);
+  // группы по порядку: заголовок (если у пунктов есть группа), потом её пункты
+  const rows: ComponentChildren[] = [];
+  let group: string | null = null, shown = 0, groupShown = false, head: { g: string; icon?: string | null; i: number } | null = null;
+  const heads: { g: string; icon?: string | null; i: number; shown: boolean }[] = [];
+  for (const o of items) {
+    const g = o.group || '';
+    if (group === null || group !== g) {
+      if (head) heads.push({ ...head, shown: groupShown });
+      group = g; groupShown = false;
+      head = g ? { g, icon: o.icon, i: rows.length } : null;
+      if (g) rows.push(null);                             // место под заголовок
+    }
+    const ok = found(o);
+    if (ok) { shown++; groupShown = true; }
+    rows.push(<button type="button" class={(o.value === value ? 'on' : '') + (g ? '' : ' flat')} title={o.value} hidden={!ok} onClick={() => pick(o.value)}>
+      <b>{o.label}</b>{o.hint && <small>{o.hint}</small>}</button>);
+  }
+  if (head) heads.push({ ...head, shown: groupShown });
+  for (const h of heads) rows[h.i] = <h4 hidden={!h.shown}>{h.icon ? <img src={h.icon} alt="" /> : <Icon name="puzzle" />}{h.g}</h4>;
+  return (
+    <div class="lpick">
+      <div class="row">
+        <input type="search" value={query} placeholder="Найти…" autocomplete="off" aria-label="Найти в списке" ref={q}
+          onInput={e => setQuery(e.currentTarget.value)}
+          onKeyDown={e => {
+            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+            else if (e.key === 'Enter') { const first = items.find(found); if (first) pick(first.value); }
+          }} />
+        <button class="ib" title="Обновить список" aria-label="Обновить список" onClick={reload}><Icon name="refresh" /></button>
+      </div>
+      <div class="lplist" ref={list}>
+        {rows}
+        {own && <button type="button" class="lpown" onClick={own}><b>Своё значение…</b></button>}
+      </div>
+      <p class="hint" hidden={shown > 0}>Ничего не нашлось.{own ? ' Можно вписать своё значение — внизу списка.' : ''}</p>
+    </div>
   );
 }
 

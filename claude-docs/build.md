@@ -6,12 +6,15 @@
 |---|---|---|
 | `app/` (Rust или окно `src/`) | `cd app && npm run build` | `app/src-tauri/target/release/bundle/macos/StreamDeck.app` и `bundle/dmg/*.dmg` |
 | `firmware/` | `~/.platformio/penv/bin/pio run -e esp32c3`, **и потом программу** (`npm run build`) | `firmware/.pio/build/esp32c3/` |
-| `sdk/`, `plugins/` | в корне: `npm run sdk` (пакет), `npm test`, `npm run check`; плагины — `npm run plugins` | `sdk/dist/`, `plugins/dist/*.deckling` |
+| `sdk/`, `plugins/` | в корне: `npm run sdk` (пакет), `npm test`, `npm run check`; плагины — `npm run plugins`; поменял версию своего плагина — `npm run catalog` | `sdk/dist/`, `plugins/dist/*.deckling`, `plugins/catalog.json` |
 
 - **Программа несёт прошивку в себе.** `npm run build` сам собирает прошивку (`scripts/firmware.ts`) и вкладывает её.
   Поменял прошивку — пересобери и программу: только так новая прошивка попадёт к человеку, и он прошьёт плату
   из окна («Плата» → «Прошивка платы»), не закрывая программу. Версию программы при этом поднимать по правилам ниже.
 
+- **Программа несёт в себе и плагины Claude Code и Raycast** (с 0.17.0): `npm run build` собирает их SDK-ом
+  (`scripts/shipped.ts` → `src-tauri/shipped/`) — нужен `npm install` в корне. Поменял `plugins/claude-code` или `plugins/raycast` —
+  подними версию плагина, `npm run catalog` в корне и пересобери программу (это правка программы — её версия тоже растёт).
 - **Сборка начинается с окна** (`beforeBuildCommand`: `npm run web:build` — проверка типов `npm run check`, потом Vite → `app/dist/`),
   потом прошивка: ошибка типов в окне останавливает сборку сразу, а не после минуты прошивки и Rust.
   Правил только окно (`app/src/`) и хочешь быстро проверить — `npm run check && npm test`, а глазами — `npm run demo` в браузере.
