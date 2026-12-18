@@ -23,18 +23,24 @@
 // «Claude Code» в удержании: терминал с Claude открывается сразу, а клавиша диктовки зажимается, когда Claude запустится
 // (claude.rs). Ждёт этого главный цикл потока между заданиями, а не само действие: иначе отпускание кнопки стояло бы
 // в очереди за ожиданием, и запись включилась бы уже после того, как кнопку отпустили.
+//
+// Действие плагина: шаблон выполняется здесь же шагами, код - в процессе плагина (plugin_host.rs). Поток ждёт его run
+// и тем временем выполняет его sd.do - как часть списка кнопки. В удержании run может вернуть функцию: на отпускание
+// кнопки (end_hold) поток зовёт её (end).
 use crate::claude::{self, Poll};
 use crate::diag;
 use crate::config::{color, Action, KeyMode, LedMode, Media, ShotTo};
 use crate::deck::DeckMsg;
 use crate::hotkey::{self, Combo, KeyName, Mod};
 use crate::lang;
-use crate::plugins::{self, Step};
+use crate::plugin_host::Hosts;
+use crate::plugins::{self, Plan, Step};
 use crate::raycast;
 use crate::session::Look;
 use crate::state::{Hub, Level};
 use crate::{shot, sound};
 use enigo::{Direction, Enigo, Key, Keyboard, NewConError, Settings};
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -49,6 +55,48 @@ pub struct Job {
     pub actions: Vec<Action>,
     pub what: String, // откуда (для журнала): "Кнопка 2 · Медиа: нажатие"
     pub hold: Hold,
+    pub at: At,       // кнопка, страница и событие - коду плагина (ctx.key, ctx.page, ctx.trigger)
+    pub reply: Reply, // кому сказать, что выполнено (sd.do вне run)
+}
+
+/// Какой список кнопки выполняется (PLUGINS.md: press, tap, hold, release)
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Trigger {
+    #[default]
+    Press,
+    Tap,
+    Hold,
+    Release,
+}
+
+/// Где нажали: кнопка 1..6 (0 - «Проверить» в окне), страница с 1, список
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct At {
+    pub key: u8,
+    pub page: u8,
+    pub trigger: Trigger,
+}
+
+/// Ответ о выполнении задания: Ok или первая ошибка. Задания сравниваются без него (тесты Session)
+#[derive(Debug, Clone, Default)]
+pub struct Reply(Option<Sender<Result<(), String>>>);
+
+impl Reply {
+    pub fn to(tx: Sender<Result<(), String>>) -> Reply {
+        Reply(Some(tx))
+    }
+    pub fn send(&self, r: Result<(), String>) {
+        if let Some(tx) = &self.0 {
+            let _ = tx.send(r);
+        }
+    }
+}
+
+impl PartialEq for Reply {
+    fn eq(&self, _: &Reply) -> bool {
+        true
+    }
 }
 
 /// Удержание кнопки k (1..6; 0 - «Проверить» в окне)
@@ -64,7 +112,7 @@ pub enum Hold {
 /// false - программа закрывается
 pub type MainThread = Arc<dyn Fn(Box<dyn FnOnce() + Send>) -> bool + Send + Sync>;
 
-pub fn spawn(hub: Hub, deck: Sender<DeckMsg>, main: MainThread, shots: shot::Env) -> Sender<Job> {
+pub fn spawn(hub: Hub, deck: Sender<DeckMsg>, main: MainThread, shots: shot::Env, hosts: Hosts) -> Sender<Job> {
     let (tx, rx) = mpsc::channel::<Job>();
     thread::Builder::new()
         .name("actions".into())
@@ -79,6 +127,9 @@ pub fn spawn(hub: Hub, deck: Sender<DeckMsg>, main: MainThread, shots: shot::Env
                 held: vec![],
                 repeat: Repeat::default(),
                 dictation: vec![],
+                hosts,
+                at: At::default(),
+                held_runs: vec![],
             };
             loop {
                 // пока есть что повторять или ждём запуска Claude Code - ждём задание не дольше, чем до следующего дела
@@ -100,19 +151,24 @@ pub fn spawn(hub: Hub, deck: Sender<DeckMsg>, main: MainThread, shots: shot::Env
                     Hold::End(k) => {
                         diag::debug("hold", format!("key {k} released"));
                         r.end_hold(k);
+                        job.reply.send(Ok(()));
                         continue;
                     }
                     Hold::Start(k) => Some(k),
                     Hold::No => None,
                 };
+                r.at = job.at;
+                let mut done = Ok(());
                 for a in &job.actions {
                     diag::debug("action", format!("run {a:?}"));
                     if let Err(e) = r.run(a, hold) {
                         diag::error("action", format!("{a:?} failed: {e}"));
                         r.hub.log(Level::Error, format!("{} — {}: {e}", job.what, a.describe()));
+                        done = Err(format!("{}: {e}", a.describe()));
                         break; // макрос дальше не выполняем: следующие шаги могли зависеть от этого
                     }
                 }
+                job.reply.send(done);
             }
         })
         .expect("не удалось запустить поток действий");
@@ -129,6 +185,9 @@ struct Runner {
     held: Vec<Held>, // сочетания, зажатые удержанием, по порядку нажатия
     repeat: Repeat,  // когда повторять зажатое с автоповтором
     dictation: Vec<Dictation>, // кнопки с «Claude Code», которые держат, а Claude ещё запускается
+    hosts: Hosts,              // процессы плагинов с кодом
+    at: At,                    // где нажали: для кода плагинов
+    held_runs: Vec<(u8, String, u64)>, // run плагинов в удержании: кнопка, плагин, номер run - на отпускание end
 }
 
 /// Сочетание, зажатое удержанием кнопки
@@ -258,8 +317,11 @@ impl Runner {
             }
             // плагин: его шаблон для этой ОС - здесь же, шаг за шагом, как часть списка кнопки (в удержании - с удержанием).
             // Значения подставлены и разрешения проверены в plugins::plan; ошибка шага останавливает весь список
-            Action::Plugin { plugin, action, settings, .. } => {
-                let steps = plugins::plan(&self.hub.config(), plugin, action, settings)?;
+            Action::Plugin { plugin, action, uid, settings, .. } => {
+                let steps = match plugins::plan(&self.hub.config(), plugin, action, settings)? {
+                    Plan::Steps(s) => s,
+                    Plan::Code => return self.plugin_code(plugin, action, uid, settings, hold),
+                };
                 let many = steps.len() > 1;
                 for step in &steps {
                     diag::debug("action", format!("plugin {plugin}/{action}: {step:?}"));
@@ -272,6 +334,19 @@ impl Runner {
                 Ok(())
             }
         }
+    }
+
+    /// Действие плагина кодом: run в его процессе, а его sd.do - здесь же, по порядку, как часть списка кнопки
+    fn plugin_code(&mut self, plugin: &str, action: &str, uid: &str, settings: &serde_json::Map<String, serde_json::Value>, hold: Option<u8>) -> Result<(), String> {
+        let (hosts, at) = (self.hosts.clone(), self.at);
+        let held = {
+            let mut exec = |list: Vec<Action>| list.iter().try_for_each(|a| self.run(a, hold));
+            hosts.run(plugin, action, uid, settings, at, &mut exec)?
+        };
+        if let (Some(k), Some(run)) = (hold, held) {
+            self.held_runs.push((k, plugin.to_string(), run));
+        }
+        Ok(())
     }
 
     /// Зажать сочетание удержанием кнопки k: отпустит end_hold. С повтором - первый повтор с задержкой, как у клавиатуры
@@ -361,6 +436,16 @@ impl Runner {
         if self.dictation.len() < waiting {
             diag::info("claude", format!("key {k} released before Claude Code started, no dictation"));
             self.hub.log(Level::Info, format!("Кнопка {k}: отпущена раньше, чем запустился Claude Code, — голосовой ввод не включён"));
+        }
+        // функции, которые вернули run плагинов в удержании: их sd.do - здесь же, ещё с удержанием этой кнопки
+        let (runs, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held_runs).into_iter().partition(|(key, ..)| *key == k);
+        self.held_runs = rest;
+        for (_, plugin, run) in runs {
+            let hosts = self.hosts.clone();
+            let mut exec = |list: Vec<Action>| list.iter().try_for_each(|a| self.run(a, Some(k)));
+            if let Err(e) = hosts.end(&plugin, run, &mut exec) {
+                self.hub.log(Level::Error, format!("Кнопка {k}: {} — конец удержания: {e}", plugins::name(&plugin)));
+            }
         }
         let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held).into_iter().partition(|h| h.key == k);
         self.held = rest;

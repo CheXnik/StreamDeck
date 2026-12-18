@@ -574,8 +574,8 @@ mod tests {
         let log = BoardLog { entries, now: 10_000, boot: 3, heap: 181_240, minheap: 150_372, skipped: 0 };
         let at = 4 * 3_600_000; // 04:00:00 UTC
         let app = [
-            Line { at: at - 1500, lvl: Lvl::Debug, target: "wire", text: "> {\"t\":\"auto\"}".into() },
-            Line { at: at - 500, lvl: Lvl::Warn, target: "ui", text: "Связь с платой потеряна".into() },
+            Line { at: at - 1500, lvl: Lvl::Debug, target: "wire".into(), text: "> {\"t\":\"auto\"}".into() },
+            Line { at: at - 500, lvl: Lvl::Warn, target: "ui".into(), text: "Связь с платой потеряна".into() },
         ];
         let text = render(&log, at, Clock::fixed(0), "App 0.4.1", &app);
         let pos = |s: &str| text.find(s).unwrap_or_else(|| panic!("нет «{s}» в\n{text}"));

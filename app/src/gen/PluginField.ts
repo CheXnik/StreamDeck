@@ -2,4 +2,4 @@
 import type { PluginChoice } from "./PluginChoice";
 import type { JsonValue } from "./serde_json/JsonValue";
 
-export type PluginField = { key: string, type: string, label: string, hint: string | null, required: boolean, default: JsonValue | null, placeholder: string | null, multiline: boolean, min: number | null, max: number | null, step: number | null, unit: string | null, options: Array<PluginChoice>, custom: boolean, extensions: Array<string>, };
+export type PluginField = { key: string, type: string, label: string, hint: string | null, required: boolean, default: JsonValue | null, placeholder: string | null, multiline: boolean, min: number | null, max: number | null, step: number | null, unit: string | null, options: Array<PluginChoice>, list: string | null, custom: boolean, extensions: Array<string>, redirect: string | null, };

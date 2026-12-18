@@ -2,16 +2,35 @@
   "$schema": "../../sdk/manifest.schema.json",
   "id": "deckling.spotify",
   "name": "Spotify",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "api": 1,
   "os": ["mac", "windows"],
   "icon": "icon.svg",
   "color": "#1db954",
-  "description": { "en": "Playback without a sign-in: on macOS through Spotify itself, on Windows with the media keys", "ru": "Музыка без входа в аккаунт: на macOS — через сам Spotify, на Windows — медиаклавишами" },
+  "description": { "en": "Playback, now playing and playlists. On macOS through Spotify itself, without a sign-in; on Windows with the media keys and the Spotify Web API", "ru": "Музыка, «Сейчас играет» и плейлисты. На macOS — через сам Spotify, без входа; на Windows — медиаклавишами и Web API Spotify" },
   "author": "Deckling",
   "app": { "name": "Spotify", "bundleId": "com.spotify.client", "scheme": "spotify" },
-  "permissions": ["applescript:com.spotify.client"],
+  "permissions": ["applescript:com.spotify.client", "net:api.spotify.com", "net:accounts.spotify.com", "net:i.scdn.co"],
+  "main": "plugin.js",
+  "settings": [
+    { "key": "clientId", "type": "text", "label": "Client ID", "placeholder": "0a1b2c3d4e5f…",
+      "hint": { "en": "Of your own app at developer.spotify.com: Spotify lets an app in development mode sign in only people from its list. Needed for now playing on Windows and for the list of playlists", "ru": "Своего приложения на developer.spotify.com: приложение в режиме разработки Spotify пускает только людей из своего списка. Нужен для «Сейчас играет» на Windows и для списка плейлистов" } },
+    { "key": "account", "type": "oauth", "label": { "en": "Spotify account", "ru": "Аккаунт Spotify" },
+      "authorizeUrl": "https://accounts.spotify.com/authorize", "tokenUrl": "https://accounts.spotify.com/api/token",
+      "clientId": "{{clientId}}",
+      "scopes": ["user-read-playback-state", "user-read-currently-playing", "user-modify-playback-state", "playlist-read-private"] }
+  ],
   "actions": [
+    {
+      "id": "nowPlaying",
+      "name": { "en": "Now playing", "ru": "Сейчас играет" },
+      "description": { "en": "The track and its cover on the key, the LED lit while music plays. Press: play / pause", "ru": "Трек и обложка на кнопке, светодиод горит, пока играет. Нажатие — пауза / играть" },
+      "indicator": true,
+      "run": {
+        "mac": [{ "type": "applescript", "app": "com.spotify.client", "script": "playpause", "launch": true }],
+        "windows": [{ "type": "media", "key": "playPause" }]
+      }
+    },
     {
       "id": "playPause",
       "name": { "en": "Play / pause", "ru": "Пауза / играть" },
@@ -70,13 +89,13 @@
     {
       "id": "play",
       "name": { "en": "Play a playlist, album or track", "ru": "Включить плейлист, альбом или трек" },
-      "description": { "en": "By its Spotify URI", "ru": "По его ссылке Spotify" },
-      "os": ["mac"],
+      "description": { "en": "Your playlist from the list, or any by its Spotify URI. On Windows: with the sign-in and Premium", "ru": "Свой плейлист из списка или любой по ссылке Spotify. На Windows — со входом и Premium" },
       "fields": [
-        { "key": "uri", "type": "text", "label": { "en": "Spotify URI", "ru": "Ссылка Spotify" }, "required": true, "placeholder": "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M",
-          "hint": { "en": "In Spotify: Share, hold ⌥, Copy Spotify URI", "ru": "В Spotify: «Поделиться», зажми ⌥ — «Копировать URI Spotify»" } }
+        { "key": "uri", "type": "select", "options": { "list": "playlists" }, "custom": true, "label": { "en": "Playlist or Spotify URI", "ru": "Плейлист или ссылка Spotify" }, "required": true,
+          "placeholder": "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M",
+          "hint": { "en": "Or paste a link: in Spotify, Share, hold ⌥, Copy Spotify URI", "ru": "Или вставь ссылку: в Spotify «Поделиться», зажми ⌥ — «Копировать URI Spotify»" } }
       ],
-      "run": [{ "type": "applescript", "app": "com.spotify.client", "script": "play track {{uri}}", "launch": true }]
+      "run": { "mac": [{ "type": "applescript", "app": "com.spotify.client", "script": "play track {{uri}}", "launch": true }] }
     }
   ]
 }

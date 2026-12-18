@@ -2,6 +2,8 @@
 // Окно без программы: в браузере (npm run demo), в артефакте с дизайном, в сценарии снимков и на стенде замеров.
 // Подменяет связь с программой (@tauri-apps/api/mocks) и ведёт себя, как программа с платой на связи: команды окна,
 // события status / key / log, лента с узорами и индикаторами, журнал платы. Клавиши 1-6 нажимают кнопки платы.
+// Плагины с кодом: списки (хранилища Obsidian, плейлисты Spotify - после «Войти»), вход, «Сейчас играет» Spotify -
+// трек меняется каждые 8 с, его обложка и название - на колпачке, светодиод горит, пока «играет» (нажатие - пауза).
 // window.__CFG - свои настройки (стенд берёт настоящий config.json), window.__DEMO_OPTS.glass - '' без стекла
 import { emit } from '@tauri-apps/api/event';
 import { mockIPC } from '@tauri-apps/api/mocks';
@@ -12,6 +14,8 @@ import type { LedLook } from '../gen/LedLook';
 import type { LogLine } from '../gen/LogLine';
 import type { Status } from '../gen/Status';
 import type { PluginInfo } from '../gen/PluginInfo';
+import type { PluginKeyState } from '../gen/PluginKeyState';
+import type { PluginOption } from '../gen/PluginOption';
 import { DEMO_CONFIG } from './config';
 import { DEMO_FILE, DEMO_MEETINGS, DEMO_PLUGINS } from './plugins';
 
@@ -47,6 +51,38 @@ export function installDemo(): void {
   let indicators: Record<number, LedLook> = {};
   let holdLeds: (LedLook | null)[] | null = null;
 
+  // ---------- плагины с кодом: что отвечал бы их код ----------
+  const SPOTIFY = 'deckling.spotify', OBSIDIAN = 'deckling.obsidian';
+  const accounts: Record<string, string[]> = {};      // в какие входы вошли
+  const secretKeys: Record<string, string[]> = {};    // какие секреты заполнены
+  const TRACKS: [string, string, string][] = [
+    ['Song 2', '#f2a33a', '#8c2a12'], ['Heat Waves', '#5ec8e6', '#3a2a8c'], ['Midnight City', '#ff5fa2', '#22114a'], ['Teardrop', '#9be37a', '#123d2a'],
+  ];
+  let track = 0, playing = true;
+  /** Обложка: градиент и пластинка - картинкой data:, как прислал бы плагин */
+  const cover = ([title, a, b]: [string, string, string]): string => 'data:image/svg+xml;base64,' + btoa(String.fromCharCode(...new TextEncoder().encode(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs>` +
+    `<rect width="120" height="120" fill="url(#g)"/><circle cx="60" cy="60" r="34" fill="#111" opacity=".85"/><circle cx="60" cy="60" r="10" fill="${a}"/>` +
+    `<text x="10" y="112" font-family="sans-serif" font-size="11" fill="#fff" opacity=".8">${title.slice(0, 16)}</text></svg>`)));
+  const nowState = (): PluginKeyState => ({ title: TRACKS[track]![0], image: cover(TRACKS[track]!), on: playing, color: '#1db954', pattern: null });
+  /** Экземпляры «Сейчас играет» (uid и светодиод) на странице */
+  const nowOn = (page: number): { uid: string; led: number }[] => (config.pages[page]?.keys || []).flatMap(b => [b.press, b.tap, b.hold, b.release].flat())
+    .flatMap(a => (a.type === 'plugin' && a.plugin === SPOTIFY && a.action === 'nowPlaying' ? [{ uid: a.uid, led: a.led ?? 0 }] : []));
+  const nowAll = (): string[] => config.pages.flatMap((_, i) => nowOn(i).map(x => x.uid));
+  function sendNow(): void {
+    for (const uid of nowAll()) emit('plugin_state', { uid, plugin: SPOTIFY, state: nowState() });
+    push();
+  }
+  setInterval(() => { track = (track + 1) % TRACKS.length; sendNow(); }, 8000);
+  const PLAYLISTS: PluginOption[] = [
+    ['spotify:playlist:37i9dQZF1DXcBWIGoYBM5M', 'Today’s Top Hits', '50 треков'], ['spotify:playlist:37i9dQZF1DX0XUsuxWHRQd', 'RapCaviar', '50 треков'],
+    ['spotify:playlist:4kZ2n2gqX1JmQaFQxHnP1r', 'Для работы', '128 треков'], ['spotify:playlist:2y3ZuE8mT6wVgN1bPqK0sA', 'В дорогу', '74 трека'],
+  ].map(([value, label, hint]) => ({ value: value!, label: label!, hint: hint!, icon: null }));
+  const VAULTS: PluginOption[] = [
+    { value: 'Заметки', label: 'Заметки', hint: '~/Documents/Заметки', icon: null },
+    { value: 'Работа', label: 'Работа', hint: '~/Work/Работа', icon: null },
+  ];
+
   function pageDots(): number[] {
     const n = config.pages.length, out = [0, 0, 0, 0, 0];
     if (n < 2) return out;
@@ -61,6 +97,8 @@ export function installDemo(): void {
     if (status.fill === 'palette') return PALETTE.map(solid);
     const p = config.pages[status.page];
     const base = p && p.leds ? p.leds.map(look) : pageDots().map(solid);
+    // слой плагинов: светодиод «Сейчас играет» на открытой странице, пока играет (под индикаторами)
+    if (playing) for (const n of nowOn(status.page)) if (n.led >= 1 && n.led <= 5) base[n.led - 1] = solid(0x1DB954);
     const out = base.map((l, i) => indicators[i + 1] || l);
     return holdLeds ? out.map((l, i) => holdLeds![i] || l) : out;
   }
@@ -93,6 +131,7 @@ export function installDemo(): void {
           if (on) indicators[i] = look(a); else delete indicators[i];
         }
       } else if (a.type === 'ledsAuto') indicators = {};
+      else if (a.type === 'plugin' && a.plugin === SPOTIFY && a.action === 'nowPlaying') { playing = !playing; sendNow(); }
     }
     push();
   }
@@ -145,6 +184,8 @@ export function installDemo(): void {
         shotFolder: '~/Pictures/Screenshots', logDir: '~/Library/Logs/local.streamdeck.host', version: '0.9.3',
         firmware: { fw: FWID, built: Date.now() - 2 * 3600e3, size: 1218560 },
         glass: window.__DEMO_OPTS?.glass ?? 'demo', titlebar: '', plugins: clone(plugins),
+        pluginStates: nowAll().map(uid => ({ uid, plugin: SPOTIFY, state: nowState() })),
+        pluginRuntime: [{ id: SPOTIFY, running: true, paused: null }],
       };
     },
     save_config: a => { config = clone(a.config); push(); },
@@ -174,6 +215,31 @@ export function installDemo(): void {
       say('Плагин ' + DEMO_MEETINGS.plugin.name + ' ' + DEMO_MEETINGS.plugin.version + ' установлен');
       return clone(DEMO_MEETINGS.plugin);
     },
+    plugin_list: async a => {
+      await wait(450);
+      if (a.list === 'vaults' && a.plugin === OBSIDIAN) return clone(VAULTS);
+      if (a.list === 'playlists' && a.plugin === SPOTIFY) {
+        if (!accounts[SPOTIFY]?.includes('account')) return Promise.reject('Чтобы выбрать из списка, войди в Spotify на вкладке «Плагины» — или вставь ссылку сам');
+        return clone(PLAYLISTS);
+      }
+      return Promise.reject('в коде плагина нет списка «' + a.list + '»');
+    },
+    plugin_secrets: a => ({ secrets: secretKeys[a.id] || [], accounts: accounts[a.id] || [] }),
+    set_plugin_secret: a => {
+      const l = (secretKeys[a.id] || []).filter(k => k !== a.key);
+      secretKeys[a.id] = a.value ? [...l, a.key] : l;
+    },
+    plugin_sign_in: async a => {
+      if (!config.plugins[a.id]?.settings?.clientId) return Promise.reject('заполни поле «Client ID» в настройках плагина');
+      await wait(1800);   // человек входит в браузере
+      accounts[a.id] = [...(accounts[a.id] || []).filter(k => k !== a.key), a.key];
+      say('Плагин Spotify: вход выполнен');
+    },
+    plugin_sign_out: a => {
+      accounts[a.id] = (accounts[a.id] || []).filter(k => k !== a.key);
+      say('Плагин Spotify: выход из аккаунта');
+    },
+    restart_plugin: () => undefined,
     remove_plugin: a => {
       const p = plugins.find(x => x.id === a.id);
       plugins = plugins.filter(x => x.id !== a.id);

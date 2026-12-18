@@ -6,8 +6,8 @@
 // - ставит, обновляет и удаляет: распаковывает в <папка настроек>/plugins/<id>/, старое заменяется целиком;
 // - выполняет шаблоны: подставляет {{поле}} с экранированием по месту (ссылка, команда оболочки, AppleScript,
 //   значение целиком) и проверяет каждый шаг по разрешениям плагина.
-// В 0.14.0 кода плагинов (plugin.js, QuickJS) ещё нет: плагин с main или с индикатором программа не ставит -
-// ему нужна версия новее.
+// Код плагинов (plugin.js) выполняет свой процесс с QuickJS (с 0.15.0): plugin_host.rs - сторона программы,
+// host/ - сам процесс. Здесь для него - только решение, что действие выполняется кодом (Plan::Code).
 //
 // Установленные плагины - в памяти программы (REGISTRY): их читает поток действий и описания действий в журнале.
 // Включён ли плагин и его общие настройки - в config.json (раздел plugins), их правит окно.
@@ -26,8 +26,6 @@ use ts_rs::TS;
 
 /// Версия API плагинов, которую понимает программа
 pub const API: u64 = 1;
-/// С какой версии программа выполняет код плагинов: плагину с кодом - «нужна версия новее»
-const CODE_SINCE: &str = "0.15.0";
 /// Язык текстов окна: из манифеста берётся он, иначе английский, иначе первый
 const LANG: &str = "ru";
 
@@ -55,7 +53,7 @@ impl Os {
     pub fn here() -> Os {
         if cfg!(windows) { Os::Windows } else { Os::Mac }
     }
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Os::Mac => "macOS",
             Os::Windows => "Windows",
@@ -203,13 +201,15 @@ pub struct Field {
     pub custom: bool,
     pub access: Option<String>,
     pub extensions: Option<Vec<String>>,
+    pub authorize_url: Option<String>,
     pub token_url: Option<String>,
     pub client_id: Option<String>,
+    pub scopes: Option<Vec<String>>,
     pub params: Option<BTreeMap<String, String>>,
 }
 
 impl Field {
-    fn here(&self, os: Os) -> bool {
+    pub fn here(&self, os: Os) -> bool {
         self.os.as_ref().is_none_or(|l| l.contains(&os))
     }
 }
@@ -218,8 +218,7 @@ impl Field {
 #[serde(untagged)]
 pub enum Options {
     Fixed(Vec<Choice>),
-    #[allow(dead_code)] // список строит код плагина - с этапа 4
-    List { list: String },
+    List { list: String }, // список строит код плагина (lists в plugin.js)
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -234,12 +233,12 @@ impl Manifest {
         self.actions.iter().find(|a| a.id == id)
     }
     /// На каких ОС работает действие: своё os или плагина
-    fn action_os(&self, a: &PluginAction) -> Vec<Os> {
+    pub fn action_os(&self, a: &PluginAction) -> Vec<Os> {
         let own = a.os.as_ref().unwrap_or(&self.os);
         self.os.iter().copied().filter(|o| own.contains(o)).collect()
     }
     /// Как назвать программу человеку: «Spotify», если это её bundle id, иначе сам bundle id
-    fn program(&self, bundle: &str) -> String {
+    pub fn program(&self, bundle: &str) -> String {
         match &self.app {
             Some(a) if a.bundle_id.as_deref() == Some(bundle) => a.name.clone(),
             _ => bundle.to_string(),
@@ -713,7 +712,7 @@ fn is_permission(s: &str) -> bool {
 }
 
 /// fs.read:{root}/путь, fs.write:{root}/путь -> (write, root, части пути)
-fn fs_permission(s: &str) -> Option<(bool, &str, Vec<&str>)> {
+pub fn fs_permission(s: &str) -> Option<(bool, &str, Vec<&str>)> {
     let (write, rest) = match (s.strip_prefix("fs.read:"), s.strip_prefix("fs.write:")) {
         (Some(r), _) => (false, r),
         (_, Some(r)) => (true, r),
@@ -740,7 +739,7 @@ fn is_field_key_loose(s: &str) -> bool {
 }
 
 /// Все {{поле}} в строке: (начало, конец, имя). Подставляются за один проход: в подставленном {{…}} не ищется
-fn placeholders(s: &str) -> Vec<(usize, usize, &str)> {
+pub fn placeholders(s: &str) -> Vec<(usize, usize, &str)> {
     let mut out = vec![];
     let mut from = 0;
     while let Some(i) = s[from..].find("{{").map(|i| i + from) {
@@ -917,24 +916,40 @@ fn parse_step(m: Map<String, Value>, manifest: &Manifest) -> R<Step> {
     serde_json::from_value::<Action>(Value::Object(m)).map(Step::Builtin).map_err(|e| format!("шаг {t} не разобрался: {e}"))
 }
 
-/// Пути, которые человек выбрал в полях folder и file с access, в любом экземпляре действий этого плагина:
-/// сам выбор - разрешение (PLUGINS.md, «Files»)
-pub fn picked_paths(cfg: &Config, m: &Manifest) -> Vec<PathBuf> {
-    let mut out = vec![];
+/// Папки и файлы, которые человек выбрал в полях folder и file с access, в любом экземпляре действий этого плагина
+/// (и в его общих настройках): сам выбор - разрешение (PLUGINS.md, «Files»). write - можно и менять
+pub fn grants(cfg: &Config, m: &Manifest) -> Vec<crate::plugin_host::Grant> {
+    let mut out: Vec<crate::plugin_host::Grant> = vec![];
+    let mut add = |fields: &[Field], settings: &Map<String, Value>| {
+        for f in fields.iter().filter(|f| (f.kind == "folder" || f.kind == "file") && f.access.is_some()) {
+            if let Some(p) = settings.get(&f.key).and_then(Value::as_str).filter(|p| !p.trim().is_empty()) {
+                let path = crate::actions::expand_home(p.trim());
+                let write = f.access.as_deref() == Some("write");
+                match out.iter_mut().find(|g| g.path == path) {
+                    Some(g) => g.write |= write,
+                    None => out.push(crate::plugin_host::Grant { path, write }),
+                }
+            }
+        }
+    };
     for page in &cfg.pages {
         for b in &page.keys {
             for a in [&b.press, &b.tap, &b.hold, &b.release].into_iter().flatten() {
                 let Action::Plugin { plugin, action, settings, .. } = a else { continue };
                 let Some(pa) = (plugin == &m.id).then(|| m.action(action)).flatten() else { continue };
-                for f in pa.fields.iter().filter(|f| (f.kind == "folder" || f.kind == "file") && f.access.is_some()) {
-                    if let Some(p) = settings.get(&f.key).and_then(Value::as_str).filter(|p| !p.trim().is_empty()) {
-                        out.push(PathBuf::from(crate::actions::expand_home(p.trim())));
-                    }
-                }
+                add(&pa.fields, settings);
             }
         }
     }
+    if let Some(c) = cfg.plugins.get(&m.id) {
+        add(&m.settings, &c.settings);
+    }
     out
+}
+
+/// Выбранные пути без различия чтения и записи: шаблону хватает любого (открыть файл или папку)
+pub fn picked_paths(cfg: &Config, m: &Manifest) -> Vec<PathBuf> {
+    grants(cfg, m).into_iter().map(|g| PathBuf::from(g.path)).collect()
 }
 
 /// Корни путей в разрешениях fs.read: и fs.write:
@@ -955,7 +970,7 @@ impl Roots {
         };
         Roots { documents: home.join("Documents"), app_data, home }
     }
-    fn path(&self, root: &str, parts: &[&str]) -> PathBuf {
+    pub fn path(&self, root: &str, parts: &[&str]) -> PathBuf {
         let mut p = match root {
             "{home}" => self.home.clone(),
             "{appData}" => self.app_data.clone(),
@@ -973,7 +988,7 @@ fn path_under(path: &Path, base: &Path) -> bool {
 }
 
 /// Можно ли плагину этот шаг: по разрешениям из манифеста и выбранным человеком папкам
-fn allowed(step: &Step, m: &Manifest, picked: &[PathBuf], roots: &Roots) -> R {
+pub fn allowed(step: &Step, m: &Manifest, picked: &[PathBuf], roots: &Roots) -> R {
     let has = |p: &str| m.permissions.iter().any(|x| x == p);
     let need = |p: &str, what: &str| if has(p) { Ok(()) } else { Err(format!("плагину не разрешено {what} (нет разрешения {p})")) };
     match step {
@@ -1010,27 +1025,70 @@ fn allowed(step: &Step, m: &Manifest, picked: &[PathBuf], roots: &Roots) -> R {
     }
 }
 
-/// Действие плагина на кнопке -> шаги для этой ОС: значения подставлены, разрешения проверены
-pub fn steps_for(m: &Manifest, action: &str, settings: &Map<String, Value>, os: Os, picked: &[PathBuf], roots: &Roots) -> R<Vec<Step>> {
+/// Как выполнить действие плагина на кнопке
+#[derive(Debug, Clone, PartialEq)]
+pub enum Plan {
+    Steps(Vec<Step>), // шаблон этой ОС: значения подставлены, разрешения проверены
+    Code,             // шаблона для этой ОС нет - run в коде плагина (plugin_host.rs)
+}
+
+/// Действие плагина на кнопке -> шаги для этой ОС или код. Обязательные поля проверяются в обоих случаях
+pub fn steps_for(m: &Manifest, action: &str, settings: &Map<String, Value>, os: Os, picked: &[PathBuf], roots: &Roots) -> R<Plan> {
     let a = m.action(action).ok_or_else(|| format!("в плагине нет действия «{action}» — может, его убрали в новой версии"))?;
     if !m.action_os(a).contains(&os) {
         let only: Vec<&str> = m.action_os(a).iter().map(|o| o.name()).collect();
         return Err(format!("это действие работает только на {}", only.join(" и ")));
     }
-    let Some(template) = a.run.as_ref().and_then(|t| t.for_os(os)) else {
-        return Err(format!("у действия нет шаблона для {}, а код плагинов StreamDeck выполняет с версии {CODE_SINCE}", os.name()));
-    };
     let vals = values(&a.fields, settings, os);
     if let Some(f) = a.fields.iter().find(|f| f.here(os) && f.required && is_blank(vals.get(&f.key))) {
         return Err(format!("заполни поле «{}»", f.label.get()));
     }
+    let Some(template) = a.run.as_ref().and_then(|t| t.for_os(os)) else {
+        return match m.main {
+            Some(_) => Ok(Plan::Code),
+            None => Err(format!("у действия нет ни шаблона для {}, ни кода", os.name())),
+        };
+    };
     let mut out = vec![];
     for s in template {
         let step = parse_step(fill_step(s, &vals, &a.fields, os)?, m)?;
         allowed(&step, m, picked, roots)?;
         out.push(step);
     }
-    Ok(out)
+    Ok(Plan::Steps(out))
+}
+
+/// Значения формы действия для кода: заполненные и default полей этой ОС (как их видит шаблон)
+pub fn action_settings(m: &Manifest, action: &str, settings: &Map<String, Value>, os: Os) -> Map<String, Value> {
+    let Some(a) = m.action(action) else { return settings.clone() };
+    let mut out = settings.clone();
+    for f in a.fields.iter().filter(|f| f.here(os)) {
+        if is_blank(out.get(&f.key)) {
+            match &f.default {
+                Some(d) => {
+                    out.insert(f.key.clone(), d.clone());
+                }
+                None => {
+                    out.remove(&f.key);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Общие настройки плагина для кода (sd.settings): заполненные и default, без секретов и входов
+pub fn plugin_settings(m: &Manifest, saved: &Map<String, Value>, os: Os) -> Map<String, Value> {
+    let mut out = Map::new();
+    for f in m.settings.iter().filter(|f| f.here(os) && f.kind != "secret" && f.kind != "oauth") {
+        match saved.get(&f.key).filter(|v| !v.is_null()).or(f.default.as_ref()) {
+            Some(v) => {
+                out.insert(f.key.clone(), v.clone());
+            }
+            None => {}
+        }
+    }
+    out
 }
 
 // ================================================ // APPLESCRIPT
@@ -1124,10 +1182,16 @@ fn applescript_source(app: &str, script: &str, launch: bool) -> String {
     }
 }
 
-/// Выполнить AppleScript-шаг. Ждёт до SCRIPT_WAIT: дольше - ошибка, а osascript доживает сам (первый раз он ждёт,
-/// пока человек ответит macOS, можно ли StreamDeck управлять программой)
-#[cfg(target_os = "macos")]
+/// Выполнить AppleScript-шаг шаблона. Ошибка - текстом для человека
 pub fn run_applescript(app: &str, script: &str, launch: bool, program: &str) -> R<String> {
+    run_applescript_coded(app, script, launch, program).map_err(|(_, e)| e)
+}
+
+/// Выполнить AppleScript (шаг шаблона или sd.applescript). Ждёт до SCRIPT_WAIT: дольше - ошибка, а osascript доживает
+/// сам (первый раз он ждёт, пока человек ответит macOS, можно ли StreamDeck управлять программой).
+/// Ошибка - код SdError (not-running, permission, not-found, timeout, failed) и текст
+#[cfg(target_os = "macos")]
+pub fn run_applescript_coded(app: &str, script: &str, launch: bool, program: &str) -> Result<String, (&'static str, String)> {
     use std::io::Write;
     use std::process::{Command, Stdio};
     let mut child = Command::new("osascript")
@@ -1135,7 +1199,7 @@ pub fn run_applescript(app: &str, script: &str, launch: bool, program: &str) -> 
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("osascript не запустился: {e}"))?;
+        .map_err(|e| ("failed", format!("osascript не запустился: {e}")))?;
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(applescript_source(app, script, launch).as_bytes());
     }
@@ -1146,15 +1210,15 @@ pub fn run_applescript(app: &str, script: &str, launch: bool, program: &str) -> 
             Ok(None) if start.elapsed() < SCRIPT_WAIT => std::thread::sleep(std::time::Duration::from_millis(20)),
             Ok(None) => {
                 std::thread::spawn(move || drop(child.wait()));
-                return Err(format!(
+                return Err(("timeout", format!(
                     "{program} не ответил за {} с. Если macOS спрашивает, можно ли StreamDeck управлять {program}, — разреши",
                     SCRIPT_WAIT.as_secs()
-                ));
+                )));
             }
-            Err(e) => return Err(format!("osascript: {e}")),
+            Err(e) => return Err(("failed", format!("osascript: {e}"))),
         }
     }
-    let out = child.wait_with_output().map_err(|e| format!("osascript: {e}"))?;
+    let out = child.wait_with_output().map_err(|e| ("failed", format!("osascript: {e}")))?;
     if out.status.success() {
         return Ok(String::from_utf8_lossy(&out.stdout).trim_end_matches('\n').to_string());
     }
@@ -1162,25 +1226,25 @@ pub fn run_applescript(app: &str, script: &str, launch: bool, program: &str) -> 
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn run_applescript(_app: &str, _script: &str, _launch: bool, _program: &str) -> R<String> {
-    Err("AppleScript есть только на macOS".into())
+pub fn run_applescript_coded(_app: &str, _script: &str, _launch: bool, _program: &str) -> Result<String, (&'static str, String)> {
+    Err(("unsupported", "AppleScript есть только на macOS".into()))
 }
 
-/// Ошибка osascript -> для человека. Номера - ошибки Apple events
-fn script_error(stderr: &str, program: &str) -> String {
+/// Ошибка osascript -> код SdError и текст для человека. Номера - ошибки Apple events
+fn script_error(stderr: &str, program: &str) -> (&'static str, String) {
     let line = stderr.trim().lines().last().unwrap_or("").trim();
     if line.contains("(-600)") {
-        format!("{program} не запущен")
+        ("not-running", format!("{program} не запущен"))
     } else if line.contains("(-1743)") {
-        format!("нет разрешения управлять {program}: Системные настройки → Конфиденциальность и безопасность → Автоматизация → StreamDeck")
+        ("permission", format!("нет разрешения управлять {program}: Системные настройки → Конфиденциальность и безопасность → Автоматизация → StreamDeck"))
     } else if line.contains("(-10814)") || line.contains("(-1728)") && line.contains("application id") {
-        format!("{program} не найден на этом Mac")
+        ("not-found", format!("{program} не найден на этом Mac"))
     } else if line.is_empty() {
-        "AppleScript завершился с ошибкой".into()
+        ("failed", "AppleScript завершился с ошибкой".into())
     } else {
         // «21:30: execution error: Spotify got an error: … (-1708)» -> «Spotify got an error: … (-1708)»
         let text = line.split_once("execution error:").map_or(line, |(_, t)| t).trim();
-        format!("AppleScript: {text}")
+        ("failed", format!("AppleScript: {text}"))
     }
 }
 
@@ -1364,7 +1428,7 @@ fn step_permission(m: &Manifest, step: &Map<String, Value>, t: &str) -> R {
 }
 
 /// Разрешение net:хост покрывает этот хост (*.example.com - поддомены, но не сам example.com)
-fn net_covers(perm: &str, host: &str) -> bool {
+pub fn net_covers(perm: &str, host: &str) -> bool {
     match perm.strip_prefix("*.") {
         Some(base) => host.ends_with(&format!(".{base}")),
         None => perm == host,
@@ -1408,7 +1472,7 @@ pub fn semver_cmp(a: &str, b: &str) -> Ordering {
     })
 }
 
-/// Можно ли поставить сюда (9-е правило): ОС, API, код (в 0.14.0 его нет), версия против установленной
+/// Можно ли поставить сюда (9-е правило): ОС, API, версия против установленной
 pub fn check_install(m: &Manifest, os: Os, installed: Option<&str>) -> R {
     check_here(m, os)?;
     if let Some(old) = installed {
@@ -1430,12 +1494,6 @@ fn check_here(m: &Manifest, os: Os) -> R {
     if m.api > API {
         return Err(format!("Плагин {} написан для API {}: нужна версия StreamDeck новее", m.name.get(), m.api));
     }
-    if m.main.is_some() || m.actions.iter().any(|a| a.indicator) {
-        return Err(format!(
-            "Плагину {} нужен свой код, а его StreamDeck выполняет с версии {CODE_SINCE}: нужна версия новее",
-            m.name.get()
-        ));
-    }
     Ok(())
 }
 
@@ -1452,7 +1510,7 @@ fn is_junk(name: &str) -> bool {
 }
 
 /// Путь файла в архиве: части через /, без абсолютных, пустых частей, «.», «..» и скрытых
-fn archive_path_ok(name: &str) -> bool {
+pub fn archive_path_ok(name: &str) -> bool {
     !name.is_empty() && !name.contains('\\') && name.split('/').all(|p| !p.is_empty() && !p.starts_with('.') && !p.contains(':'))
 }
 
@@ -1529,7 +1587,9 @@ pub struct PluginInfo {
     pub app: Option<String>, // программа, с которой он работает
     pub permissions: Vec<PluginPermission>,
     pub actions: Vec<PluginActionInfo>,
-    pub problem: Option<String>, // плагин установлен, но не работает: что с ним
+    pub settings: Vec<PluginField>, // общие настройки на карточке плагина: поля, secret и oauth (этой ОС)
+    pub code: bool,                 // есть свой код (plugin.js): работает своим процессом
+    pub problem: Option<String>,    // плагин установлен, но не работает: что с ним
 }
 
 #[derive(TS, Serialize, Clone, Debug, PartialEq)]
@@ -1549,8 +1609,9 @@ pub struct PluginActionInfo {
     pub name: String,
     pub description: Option<String>,
     pub icon: Option<String>, // data: URL; None - значок плагина
-    pub here: bool,           // работает на этой ОС
+    pub here: bool,           // работает на этой ОС (шаблоном или кодом)
     pub keyboard: bool,       // жмёт клавиши или печатает: «Проверить» в окне ждёт 2 с, чтобы успеть переключиться
+    pub indicator: bool,      // зажигает светодиод из кода: окно добавляет в форму поле «Светодиод» (led действия)
     pub fields: Vec<PluginField>,
 }
 
@@ -1571,9 +1632,11 @@ pub struct PluginField {
     pub max: Option<f64>,
     pub step: Option<f64>,
     pub unit: Option<String>,
-    pub options: Vec<PluginChoice>, // пусто у списка из кода (этап 4)
+    pub options: Vec<PluginChoice>, // пусто у списка из кода (list)
+    pub list: Option<String>,       // список строит код плагина: окно просит его командой plugin_list
     pub custom: bool,
     pub extensions: Vec<String>,
+    pub redirect: Option<String>, // у oauth: адрес возврата, который вписывают в приложение у сервиса
 }
 
 #[derive(TS, Serialize, Clone, Debug, PartialEq)]
@@ -1595,6 +1658,20 @@ pub struct PluginPreview {
 }
 
 /// Разрешение словами (PLUGINS.md, «Permissions»): текст и предупреждение
+/// Программы, через которые AppleScript может всё: терминалы набирают команды, System Events жмёт клавиши,
+/// Finder и редакторы скриптов работают с файлами и другими программами. Окно установки предупреждает о них, как о shell
+/// (решение 0.15.0: проверка скрипта по словам остаётся, своей подписи у процесса плагина пока нет)
+const ALMIGHTY: &[&str] = &[
+    "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable", "net.kovidgoyal.kitty",
+    "io.alacritty", "com.github.wez.wezterm", "co.zeit.hyper", "com.apple.systemevents", "com.apple.finder",
+    "com.apple.ScriptEditor2", "com.apple.Automator", "com.apple.shortcuts", "com.apple.shortcuts.events",
+    "com.latenightsw.ScriptDebugger8", "com.apple.dt.Xcode", "com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92",
+];
+
+fn almighty(bundle: &str) -> bool {
+    ALMIGHTY.iter().any(|b| b.eq_ignore_ascii_case(bundle))
+}
+
 fn permission_words(m: &Manifest, p: &str, os: Os) -> PluginPermission {
     let (text, warn) = if p == "keyboard" {
         ("Нажимать клавиши и печатать текст в любой программе".to_string(), Some("Это столько же, сколько может человек за клавиатурой"))
@@ -1604,7 +1681,8 @@ fn permission_words(m: &Manifest, p: &str, os: Os) -> PluginPermission {
         let extra = if s == "raycast" { " и команды Raycast" } else { "" };
         (format!("Открывать ссылки {s}://{extra}"), None)
     } else if let Some(b) = p.strip_prefix("applescript:") {
-        (format!("Управлять программой {}", m.program(b)), None)
+        let warn = almighty(b).then_some("Через неё можно выполнять команды и управлять другими программами — это почти полный доступ");
+        (format!("Управлять программой {}", m.program(b)), warn)
     } else if let Some(h) = p.strip_prefix("net:") {
         match h.strip_prefix("*.") {
             Some(base) => (format!("Обращаться к адресам *.{base}"), None),
@@ -1630,7 +1708,7 @@ fn data_url(path: &str, bytes: &[u8]) -> String {
     format!("data:{kind};base64,{}", base64(bytes))
 }
 
-fn base64(data: &[u8]) -> String {
+pub fn base64(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for c in data.chunks(3) {
@@ -1663,8 +1741,13 @@ fn field_info(f: &Field) -> PluginField {
         step: f.step,
         unit: text(&f.unit),
         options,
+        list: match &f.options {
+            Some(Options::List { list }) => Some(list.clone()),
+            _ => None,
+        },
         custom: f.custom,
         extensions: f.extensions.clone().unwrap_or_default(),
+        redirect: (f.kind == "oauth").then(|| crate::oauth::REDIRECT.to_string()),
     }
 }
 
@@ -1690,13 +1773,17 @@ pub fn info(m: &Manifest, files: Files, os: Os) -> PluginInfo {
                 name: a.name.get().to_string(),
                 description: text(&a.description),
                 icon: a.icon.as_deref().and_then(icon),
-                here: m.action_os(a).contains(&os) && a.run.as_ref().and_then(|t| t.for_os(os)).is_some(),
-                keyboard: a.run.as_ref().and_then(|t| t.for_os(os)).is_some_and(|steps| {
-                    steps.iter().any(|s| matches!(s.get("type").and_then(Value::as_str), Some("hotkey" | "text")))
-                }),
+                here: m.action_os(a).contains(&os) && (a.run.as_ref().and_then(|t| t.for_os(os)).is_some() || m.main.is_some()),
+                keyboard: match a.run.as_ref().and_then(|t| t.for_os(os)) {
+                    Some(steps) => steps.iter().any(|s| matches!(s.get("type").and_then(Value::as_str), Some("hotkey" | "text"))),
+                    None => m.permissions.iter().any(|p| p == "keyboard"), // код может нажать клавиши, если ему можно
+                },
+                indicator: a.indicator,
                 fields: a.fields.iter().filter(|f| f.here(os)).map(field_info).collect(),
             })
             .collect(),
+        settings: m.settings.iter().filter(|f| f.here(os)).map(field_info).collect(),
+        code: m.main.is_some(),
         problem: check_here(m, os).err(),
     }
 }
@@ -1716,6 +1803,8 @@ fn broken(id: &str, problem: String) -> PluginInfo {
         app: None,
         permissions: vec![],
         actions: vec![],
+        settings: vec![],
+        code: false,
         problem: Some(problem),
     }
 }
@@ -1725,6 +1814,7 @@ fn broken(id: &str, problem: String) -> PluginInfo {
 pub struct Installed {
     pub manifest: Manifest,
     pub info: PluginInfo,
+    pub dir: PathBuf, // распакованный пакет
 }
 
 #[derive(Default)]
@@ -1779,7 +1869,7 @@ pub fn init(root: PathBuf) -> Vec<String> {
                 Ok(m) => {
                     let info = info(&m, &files, Os::here());
                     notes.push(format!("plugin {} {} loaded{}", m.id, m.version, info.problem.as_ref().map_or(String::new(), |p| format!(", but: {p}"))));
-                    reg.ok.insert(id, Arc::new(Installed { manifest: m, info }));
+                    reg.ok.insert(id, Arc::new(Installed { manifest: m, info, dir: dir.clone() }));
                 }
                 Err(e) => {
                     notes.push(format!("plugin {id} is broken: {e}"));
@@ -1802,6 +1892,11 @@ pub fn list() -> Vec<PluginInfo> {
     let mut out: Vec<PluginInfo> = reg.ok.values().map(|p| p.info.clone()).collect();
     out.extend(reg.broken.iter().map(|(id, e)| broken(id, format!("Плагин не прочитался: {e}"))));
     out
+}
+
+/// Название плагина для человека; не установлен - его id
+pub fn name(id: &str) -> String {
+    get(id).map_or(id.to_string(), |p| p.info.name.clone())
 }
 
 /// Название действия плагина для журнала: «Spotify: Пауза / играть»; плагина нет - по id
@@ -1869,7 +1964,7 @@ pub fn install(path: &Path) -> R<(PluginInfo, Option<String>)> {
     let info = info(&m, &files, Os::here());
     let mut reg = registry().write().unwrap_or_else(|e| e.into_inner());
     reg.broken.remove(&m.id);
-    reg.ok.insert(m.id.clone(), Arc::new(Installed { manifest: m, info: info.clone() }));
+    reg.ok.insert(m.id.clone(), Arc::new(Installed { manifest: m, info: info.clone(), dir: dir.clone() }));
     Ok((info, old.map(|o| o.manifest.version.clone())))
 }
 
@@ -1890,7 +1985,7 @@ pub fn remove(id: &str) -> R<String> {
 }
 
 /// Шаги действия плагина на кнопке. Ошибка - для человека: плагин выключен, не установлен, поле не заполнено…
-pub fn plan(cfg: &Config, plugin: &str, action: &str, settings: &Map<String, Value>) -> R<Vec<Step>> {
+pub fn plan(cfg: &Config, plugin: &str, action: &str, settings: &Map<String, Value>) -> R<Plan> {
     if plugin.is_empty() {
         return Err("плагин не выбран".into());
     }
@@ -1906,11 +2001,33 @@ pub fn plan(cfg: &Config, plugin: &str, action: &str, settings: &Map<String, Val
     steps_for(&p.manifest, action, settings, Os::here(), &picked_paths(cfg, &p.manifest), &Roots::here())
 }
 
+/// Можно ли выполнять код этого установленного плагина сейчас: включён, работает здесь, с кодом
+pub fn check_usable(cfg: &Config, p: &Installed) -> R {
+    if !cfg.plugins.get(&p.manifest.id).is_none_or(|c| c.enabled) {
+        return Err("плагин выключен на вкладке «Плагины»".into());
+    }
+    if let Some(problem) = &p.info.problem {
+        return Err(problem.clone());
+    }
+    if p.manifest.main.is_none() {
+        return Err("у плагина нет кода".into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
     use std::io::Write;
+
+    /// Шаги шаблона (код - пустой список)
+    fn steps_of(m: &Manifest, action: &str, settings: &Map<String, Value>, os: Os, picked: &[PathBuf], roots: &Roots) -> R<Vec<Step>> {
+        steps_for(m, action, settings, os, picked, roots).map(|p| match p {
+            Plan::Steps(s) => s,
+            Plan::Code => vec![],
+        })
+    }
 
     fn manifest(v: Value) -> Manifest {
         let bytes = serde_json::to_vec(&v).unwrap();
@@ -2045,12 +2162,18 @@ mod tests {
         assert_eq!(check_install(&mac, Os::Windows, None).unwrap_err(), "Плагин Тест — только для macOS");
         let newer = manifest(with(base(), &["api"], json!(2)));
         assert!(check_install(&newer, Os::Mac, None).unwrap_err().contains("нужна версия StreamDeck новее"));
-        // код - с 0.15.0
+        // код и индикатор ставятся с 0.15.0; действие без шаблона - кодом
         let code = with(with(base(), &["main"], json!("plugin.js")), &["actions", "0", "indicator"], json!(true));
+        let code = with(code, &["actions", "1"], json!({"id": "b", "name": "B", "fields": [{"key": "x", "type": "text", "label": "Икс", "required": true}]}));
         let bytes = serde_json::to_vec(&code).unwrap();
         let files = |p: &str| (p == "icon.svg" || p == "plugin.js").then(|| b"x".to_vec());
         let m = parse_manifest(&bytes, &files).unwrap();
-        assert!(check_install(&m, Os::Mac, None).unwrap_err().contains("с версии 0.15.0"));
+        assert!(check_install(&m, Os::Mac, None).is_ok());
+        let info = info(&m, &files, Os::Mac);
+        assert!(info.code && info.actions[0].indicator && info.actions[1].here && info.problem.is_none());
+        let (roots, s) = (Roots::here(), |v: Value| v.as_object().unwrap().clone());
+        assert_eq!(steps_for(&m, "b", &s(json!({"x": "1"})), Os::Mac, &[], &roots).unwrap(), Plan::Code);
+        assert_eq!(steps_for(&m, "b", &s(json!({})), Os::Mac, &[], &roots).unwrap_err(), "заполни поле «Икс»");
     }
 
     #[test]
@@ -2095,25 +2218,25 @@ mod tests {
                 "run": {"mac": [{"type": "applescript", "app": "com.spotify.client", "script": "play track {{uri}}", "launch": "{{on}}"}]}}]}));
         let roots = Roots::here();
         let s = |v: Value| v.as_object().unwrap().clone();
-        let steps = steps_for(&m, "open", &s(json!({"vault": "Мой", "file": "Q&A 'x'"})), Os::Mac, &[], &roots).unwrap();
+        let steps = steps_of(&m, "open", &s(json!({"vault": "Мой", "file": "Q&A 'x'"})), Os::Mac, &[], &roots).unwrap();
         assert_eq!(steps[0], Step::Builtin(Action::Open { target: "obsidian://open?vault=%D0%9C%D0%BE%D0%B9&file=Q%26A%20'x'".into() }));
         assert!(matches!(&steps[1], Step::Builtin(Action::Led { led: 2, .. }))); // default поля
         assert_eq!(steps[2], Step::Builtin(Action::Run { command: "echo 'Q&A '\\''x'\\''' 'Мой'".into() }));
         // своё значение - со своим типом; подставленное заново не раскрывается
-        let steps = steps_for(&m, "open", &s(json!({"vault": "{{file}}", "led": 5})), Os::Mac, &[], &roots).unwrap();
+        let steps = steps_of(&m, "open", &s(json!({"vault": "{{file}}", "led": 5})), Os::Mac, &[], &roots).unwrap();
         assert!(matches!(&steps[1], Step::Builtin(Action::Led { led: 5, .. })));
         assert_eq!(steps[0], Step::Builtin(Action::Open { target: "obsidian://open?vault=%7B%7Bfile%7D%7D&file=".into() }));
         // обязательное поле
-        assert_eq!(steps_for(&m, "open", &s(json!({"vault": "  "})), Os::Mac, &[], &roots).unwrap_err(), "заполни поле «Хранилище»");
+        assert_eq!(steps_of(&m, "open", &s(json!({"vault": "  "})), Os::Mac, &[], &roots).unwrap_err(), "заполни поле «Хранилище»");
         // AppleScript: строка в кавычках, программа - по app
-        let steps = steps_for(&m, "play", &s(json!({"uri": "spotify:playlist:\"x\"", "on": true})), Os::Mac, &[], &roots).unwrap();
+        let steps = steps_of(&m, "play", &s(json!({"uri": "spotify:playlist:\"x\"", "on": true})), Os::Mac, &[], &roots).unwrap();
         assert_eq!(steps[0], Step::AppleScript {
             app: "com.spotify.client".into(), script: "play track \"spotify:playlist:\\\"x\\\"\"".into(), launch: true, program: "Spotify".into() });
         // не на той ОС, нет действия
-        assert_eq!(steps_for(&m, "play", &s(json!({})), Os::Windows, &[], &roots).unwrap_err(), "это действие работает только на macOS");
-        assert!(steps_for(&m, "gone", &s(json!({})), Os::Mac, &[], &roots).unwrap_err().contains("нет действия «gone»"));
+        assert_eq!(steps_of(&m, "play", &s(json!({})), Os::Windows, &[], &roots).unwrap_err(), "это действие работает только на macOS");
+        assert!(steps_of(&m, "gone", &s(json!({})), Os::Mac, &[], &roots).unwrap_err().contains("нет действия «gone»"));
         // флаг целиком без значения - понятная ошибка, а не «invalid type»
-        assert_eq!(steps_for(&m, "play", &s(json!({})), Os::Mac, &[], &roots).unwrap_err(), "не заполнено поле «On»");
+        assert_eq!(steps_of(&m, "play", &s(json!({})), Os::Mac, &[], &roots).unwrap_err(), "не заполнено поле «On»");
     }
 
     #[test]
@@ -2125,7 +2248,7 @@ mod tests {
         let roots = Roots { home: PathBuf::from("/h"), app_data: PathBuf::from("/h/ad"), documents: PathBuf::from("/h/d") };
         let run = |to: &str, picked: &[PathBuf]| {
             let s = json!({ "to": to }).as_object().unwrap().clone();
-            steps_for(&m, "go", &s, Os::Mac, picked, &roots).map(|_| ())
+            steps_of(&m, "go", &s, Os::Mac, picked, &roots).map(|_| ())
         };
         assert!(run("https://example.com", &[]).is_ok());
         assert!(run("obsidian://open", &[]).unwrap_err().contains("open:obsidian"));
@@ -2149,10 +2272,12 @@ mod tests {
         let src = applescript_source("com.spotify.client", "playpause", false);
         assert!(src.starts_with("if application id \"com.spotify.client\" is running then\ntell application id \"com.spotify.client\"\nplaypause\nend tell"));
         assert_eq!(applescript_source("a.b", "x", true), "tell application id \"a.b\"\nx\nend tell");
-        assert_eq!(script_error("21:30: execution error: Spotify got an error: Application isn’t running. (-600)\n", "Spotify"), "Spotify не запущен");
-        assert!(script_error("execution error: Not authorized to send Apple events to Spotify. (-1743)", "Spotify").contains("Автоматизация"));
+        let err = |e: &str, p: &str| script_error(e, p);
+        assert_eq!(err("21:30: execution error: Spotify got an error: Application isn’t running. (-600)\n", "Spotify"), ("not-running", "Spotify не запущен".into()));
+        let denied = err("execution error: Not authorized to send Apple events to Spotify. (-1743)", "Spotify");
+        assert!(denied.0 == "permission" && denied.1.contains("Автоматизация"));
         // так osascript отвечает, если программы нет вовсе (проверено на macOS 27)
-        assert_eq!(script_error("61:97: syntax error: Can’t get application id \"com.example.x\". (-1728)", "X"), "X не найден на этом Mac");
+        assert_eq!(err("61:97: syntax error: Can’t get application id \"com.example.x\". (-1728)", "X"), ("not-found", "X не найден на этом Mac".into()));
     }
 
     fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
@@ -2238,7 +2363,9 @@ mod tests {
             if !path.join("manifest.json").exists() {
                 continue;
             }
-            let files = disk_files(&path);
+            // plugin.js собирает npm run plugins из src/plugin.ts (в git его нет): исходник - вместо него
+            let disk = disk_files(&path);
+            let files = |p: &str| disk(p).or_else(|| (p == "plugin.js" && path.join("src/plugin.ts").exists()).then(Vec::new));
             let m = parse_manifest(&fs::read(path.join("manifest.json")).unwrap(), &files).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             for os in &m.os {
                 check_install(&m, *os, None).unwrap_or_else(|e| panic!("{}: {e}", path.display()));

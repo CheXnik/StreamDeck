@@ -1,5 +1,7 @@
 // ================================================ // НАСТРОЙКИ ДЕМО
-// Три страницы, на кнопках - все виды действий: демо показывает каждый редактор, сценарий снимков окна их проходит
+// Три страницы, на кнопках - все виды действий: демо показывает каждый редактор, сценарий снимков окна их проходит.
+// Кнопка 5 «Медиа» - плагины с кодом: «Сейчас играет» Spotify (трек и обложка на колпачке, светодиод 5) и, в удержании,
+// «Дописать в ежедневную заметку» Obsidian
 import type { Config } from '../gen/Config';
 
 export const DEMO_CONFIG: Config = {
@@ -96,8 +98,29 @@ export const DEMO_CONFIG: Config = {
         {
           "label": "",
           "press": [],
-          "tap": [],
-          "hold": [],
+          "tap": [
+            {
+              "type": "plugin",
+              "plugin": "deckling.spotify",
+              "action": "nowPlaying",
+              "uid": "spnow001",
+              "settings": {},
+              "led": 5
+            }
+          ],
+          "hold": [
+            {
+              "type": "plugin",
+              "plugin": "deckling.obsidian",
+              "action": "daily",
+              "uid": "obsday01",
+              "settings": {
+                "folder": "~/Documents/Заметки",
+                "text": "- {{time}} кофе",
+                "heading": "Журнал"
+              }
+            }
+          ],
           "release": []
         },
         {

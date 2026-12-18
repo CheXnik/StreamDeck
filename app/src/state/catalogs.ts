@@ -13,7 +13,7 @@ import { MAC } from '../lib/platform';
 import { rcItems, type RaycastItem } from '../lib/raycast';
 import { C } from './app';
 import { missing } from '../lib/plugins';
-import { pluginById, pluginOn } from './plugins';
+import { optionLabel, pluginById, pluginOn } from './plugins';
 
 // ---------- языки ввода macOS (действие «Язык ввода») ----------
 const LANGS = signal<InputSource[]>([]);
@@ -57,7 +57,7 @@ export function rcCatalog(again?: boolean): RaycastState {
 export const raycastItems = (): RaycastItem[] => rcItems(rcCatalog(), MAC);
 
 // ---------- описать действие и кнопку ----------
-export const describeCtx: DescribeCtx = { langName, pageName: n => C().pages[n - 1]?.name, monLabel, plugin: pluginById, pluginOn };
+export const describeCtx: DescribeCtx = { langName, pageName: n => C().pages[n - 1]?.name, monLabel, plugin: pluginById, pluginOn, optionLabel };
 export const describeA = (a: Action): string => describe(a, describeCtx);
 export const titleA = (a: Action): string => actTitle(a, describeCtx);
 /** С действием плагина что-то не так (не установлен, выключен…) - текст; иначе '' */

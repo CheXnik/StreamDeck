@@ -9,9 +9,10 @@ The exact types are in [src/api.ts](src/api.ts) (with the runtime globals in [sr
 [manifest.schema.json](manifest.schema.json) checks a manifest in the editor. If they disagree with this text,
 one of them is a bug.
 
-> **Status: draft of API 1.** Since 0.14.0 the app installs plugins from a file and runs templates; it refuses a plugin
-> with code (`main`) or an `indicator` until 0.15.0 learns code. The SDK package `@deckling/sdk` ships in 0.16.0.
-> Until then API 1 may still change; from then on it only grows (see "Versions").
+> **Status: draft of API 1.** Since 0.14.0 the app installs plugins from a file and runs templates; since 0.15.0 it runs
+> plugin code (`main`) in its own process, shows state on the keys and the LED strip, builds lists and signs in.
+> The SDK package `@deckling/sdk` ships in 0.16.0. Until then API 1 may still change; from then on it only grows
+> (see "Versions").
 
 "Stream Deck" is a trademark of Elgato. Deckling has nothing to do with Elgato's `.sdPlugin` format or their SDK.
 
@@ -179,7 +180,7 @@ Only in the plugin's `settings`:
 | `type` | what it is |
 |---|---|
 | `secret` | a password or API key. Kept in the Keychain (Credential Manager on Windows), never in the app's settings file. Code reads it with `sd.secrets.get(key)`; it is not in `sd.settings` |
-| `oauth` | a "Sign in" button. Properties: `authorizeUrl`, `tokenUrl`, `clientId` (required), `scopes`, `params`. The app runs OAuth 2.0 (authorization code with PKCE) in the browser and keeps the tokens in the Keychain; code gets a fresh access token with `sd.oauth.token(key)`. In `clientId` and `params` values `{{key}}` takes another settings field: a client id the person entered. The redirect URI to register with the provider is shown next to the button (`sd.oauth.redirectUri`); it is a loopback address (`http://127.0.0.1:<port>/…`), the same for all plugins |
+| `oauth` | a "Sign in" button. Properties: `authorizeUrl`, `tokenUrl`, `clientId` (required), `scopes`, `params`. The app runs OAuth 2.0 (authorization code with PKCE) in the browser and keeps the tokens in the Keychain; code gets a fresh access token with `sd.oauth.token(key)`. In `clientId` and `params` values `{{key}}` takes another settings field: a client id the person entered. The redirect URI to register with the provider is shown next to the button (`sd.oauth.redirectUri`): `http://127.0.0.1:47391/callback`, the same for all plugins; the app listens there only while someone signs in |
 
 Values are saved as JSON with each instance (action fields) or with the plugin (settings). A field the person has
 not touched has its `default`, or is absent.
@@ -375,7 +376,8 @@ holds the form's values as they are now (possibly incomplete), so a list can dep
 | `sd.paths.home`, `appData`, `documents`, `data`, `plugin`; `sd.path.join`, `dirname`, `basename` | absolute paths with the OS's separators | — |
 
 Every `sd` call rejects with `SdError`; its `code` is `permission`, `timeout`, `network`, `not-found`, `not-running`,
-`unsupported` or `failed`, and its message is written for people.
+`unsupported` or `failed`, and its message is written for people. Code may throw its own:
+`throw new SdError('Sign in first', 'permission')` (`code` is `failed` if left out).
 
 `sd.do` outside `run` (from `appear` or a timer) queues its actions as a list of their own. A macOS-only action
 (`lang`, `raycast`) fails with `unsupported` on Windows.
@@ -420,7 +422,7 @@ person's own screenshot folder; the plugin does not see the picture).
 | `keyboard` | `hotkey` and `text` | "Press keys and type text in any program". **Warning**: this is as much as a person at the keyboard can do |
 | `shell` | `run`, `claude`, `sd.shell` | "Run commands on this computer". **Warning**: full access to files and programs |
 | `open:<scheme>` | `open` of links of this scheme; `open:raycast` also `raycast` | "Open obsidian:// links" |
-| `applescript:<bundle id>` | AppleScript to this one program (macOS) | "Control Spotify" (the program's name) |
+| `applescript:<bundle id>` | AppleScript to this one program (macOS) | "Control Spotify" (the program's name). **Warning** for programs through which a script reaches everything: terminals, System Events, Finder, script editors, Shortcuts |
 | `net:<host>` | `sd.fetch` to this host over https (http only for `localhost` and `127.0.0.1`). `net:*.example.com` covers subdomains, not `example.com` itself; a port is written `net:localhost:8080` | "Connect to api.spotify.com" |
 | `fs.read:<path>` | read files under the path | "Read …/obsidian/obsidian.json" |
 | `fs.write:<path>` | read and write files under the path | "Change files in Documents/Notes" |
@@ -457,6 +459,10 @@ AppleScript is how many macOS programs are controlled, but a script can reach fa
   own program: no other programs, no `do shell script`, no files, no raw Apple events.
 - This check is a safeguard, not a sandbox. The other line is macOS itself: the first script to a program asks the
   person to allow it ("Automation"). Plugins in the catalog are also read before they get there.
+- The plugin process is the app itself, so macOS does not ask again for a program the app already controls (it
+  opens Claude Code in Terminal and Ghostty). That is why the install dialog warns about programs through which a
+  script can do anything: terminals type commands, System Events presses keys, Finder handles files. A host signed
+  on its own, with its own Automation grants, may come when the catalog opens to other authors.
 
 ### Install and update
 
@@ -748,6 +754,8 @@ The host does system work itself (fetch, files, AppleScript, shell, storage, sec
 it has the manifest and the grants. The JavaScript inside cannot get past it. Only what belongs to the app goes to
 the app: running built-in actions, state, the log.
 
+Messages beyond what plugin authors see are marked *(internal)*.
+
 App → host:
 
 | `t` | fields | meaning |
@@ -767,8 +775,8 @@ Host → app:
 
 | `t` | fields | meaning |
 |---|---|---|
-| `ready` | — | loaded, `start()` done |
-| `done` | `id`, `error?` (`{ code, message }`) | a `run` or `end` settled |
+| `ready` | `appear`, `error?` | loaded, `start()` done. `appear` *(internal)*: ids of actions that have an `appear` handler — the app starts the process for a visible instance only if its action is one of them. `error`: the code did not load or `start()` threw; the plugin is paused with this error (restarting would not help) |
+| `done` | `id`, `error?` (`{ code, message }`), `hold?` | a `run` or `end` settled; `hold` *(internal)*: a `run` in `hold` returned a function, so release needs `end` |
 | `items` | `id`, `items` or `error` | a list |
 | `do` | `id`, `run?`, `actions` | run built-in actions; with `run`, as part of that run's list |
 | `state` | `uid`, `state` | `setState` |
@@ -778,6 +786,31 @@ Host → app:
 The actions thread runs a key's list. When it reaches a plugin step it sends `run` and waits for `done`, and while
 it waits it runs the `do` requests of that run right there: otherwise a plugin calling `sd.do` from `run` would wait
 for the thread that waits for it. Hold: `Hold::End` sends `end`.
+
+### Code in the app (0.15.0)
+
+- `src-tauri/src/host/`: the process. `mod.rs` — QuickJS (crate `rquickjs`) with a 64 MB memory limit and an interrupt
+  after 1 s of JavaScript without a pause, the event loop (lines from the app, answers of `sd` calls from worker threads,
+  timers), the natives behind `sd`; `sys.rs` — files, network, shell, storage and every permission check (also for
+  `sd.do`: the same table as template steps); `sdk.js` — the module `@deckling/sdk` and the dispatcher of events
+  (`run`, `appear`, `list`… → the handlers of the plugin, `setState` merging, `ctx.every`, timers). Everything that
+  touches the system is in Rust, so code that breaks `sdk.js` (it runs in the same engine) cannot get past the checks.
+  `sd.do` called while exactly one `run` (or `end`) is in progress belongs to that run.
+- An interrupted `run`, `end` or `list` is answered at once with an error instead of waiting for the app's limit.
+- `src-tauri/src/plugin_host.rs`: the app's side. One process per plugin, started when first needed; ping every 10 s;
+  a crash restarts it (at once if its instances are visible, else on the next call); 3 crashes in a minute pause it:
+  its card shows the error and "Restart", its actions fail with that error. The host's stderr goes to the technical
+  log as `plugin:<id>`; `log` messages at `error` level also go to the window, the same text at most every 5 minutes.
+- Visibility: the current page is the board's, or without the board the one open in the window. The window is "open"
+  while it is shown (closing it only hides it). The LED layer of plugins is computed here and sent to the board thread
+  (`Session::looks`: above page lighting and dots, below indicators, held keys and the window's fill).
+- Sign-in (`oauth.rs`): PKCE with S256, the browser comes back to `http://127.0.0.1:47391/callback`; tokens are kept as
+  JSON (`access`, `refresh`, `expires`) under the account `oauth:<key>`, so `sd.secrets` refuses keys that start with
+  `oauth:`. The host refreshes an expired token itself; a refused refresh signs out.
+- Window commands: `plugin_list`, `plugin_secrets` (which secrets are set and which sign-ins are done — never the
+  values), `set_plugin_secret`, `plugin_sign_in`, `plugin_sign_out`, `restart_plugin`; events `plugin_state` (state of
+  an instance: title and image for the key cap) and `plugin_runtime` (running, paused).
+- `sd.fetch` uses the system's TLS (Security.framework, SChannel) and its root certificates.
 
 ### Checks beyond the schema
 

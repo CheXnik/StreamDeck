@@ -3,7 +3,8 @@
 // Закрыл окно - программа работает дальше, иконка в трее. Выход - через меню этой иконки.
 //
 // Окно говорит с программой командами (get_state, save_config, ...), а программа сообщает окну
-// события: status (связь с платой), key (нажатия - подсветить кнопку), log (журнал).
+// события: status (связь с платой), key (нажатия - подсветить кнопку), log (журнал), plugin_state и plugin_runtime.
+// Тот же файл программы с флагом --plugin-host - процесс плагина (host/): main() отдаёт его туда до Tauri.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")] // без чёрного окна консоли на Windows
 
 mod actions;
@@ -13,21 +14,28 @@ mod config;
 mod deck;
 mod diag;
 mod flash;
+mod host;
 mod hotkey;
 mod lang;
+mod net;
+mod oauth;
+mod plugin_host;
 mod plugins;
 mod protocol;
 mod raycast;
+mod secrets;
 mod session;
 mod shot;
 mod sound;
 mod state;
 
-use actions::{Hold, Job, MainThread};
+use actions::{At, Hold, Job, MainThread, Reply, Trigger};
 use config::{Action, Config};
 use deck::{DeckMsg, PortInfo};
+use plugin_host::Hosts;
 use session::Fill;
 use serde::Serialize;
+use serde_json::{Map, Value};
 use ts_rs::TS;
 use state::{Hub, Level, LogLine, Status, Ui, UiEvent};
 use std::path::PathBuf;
@@ -47,6 +55,7 @@ struct App {
     hub: Hub,
     deck: Sender<DeckMsg>,
     jobs: Sender<Job>,
+    hosts: Hosts, // процессы плагинов с кодом (plugin_host.rs)
     config_path: PathBuf,
     shot_folder: PathBuf, // папка скриншотов, если в настройках не задана
     log_dir: PathBuf,     // папка журналов: технический журнал (diag.rs) и сохранённые журналы платы
@@ -71,6 +80,8 @@ struct Snapshot {
     glass: &'static str,              // "native" - окно прозрачное, шапка и панели стеклом; "" - сплошные
     titlebar: &'static str,           // "overlay" - кнопки окна macOS лежат поверх страницы; "" - обычная шапка системы
     plugins: Vec<plugins::PluginInfo>, // установленные плагины (plugins.rs)
+    plugin_states: Vec<plugin_host::PluginStateNote>, // состояния экземпляров на кнопках (подпись, картинка)
+    plugin_runtime: Vec<plugin_host::PluginRuntime>,  // процессы плагинов: работают, на паузе
 }
 
 fn main_window(app: &AppHandle) -> Option<&tauri::utils::config::WindowConfig> {
@@ -174,6 +185,8 @@ fn get_state(handle: AppHandle, app: State<'_, App>) -> Snapshot {
         glass: glass(&handle),
         titlebar: titlebar(&handle),
         plugins: plugins::list(),
+        plugin_states: app.hosts.states(),
+        plugin_runtime: app.hosts.runtime(),
     }
 }
 
@@ -226,6 +239,7 @@ async fn install_plugin(app: State<'_, App>, path: String) -> Result<plugins::Pl
     match plugins::install(std::path::Path::new(&path)) {
         Ok((p, old)) => {
             diag::info("plugin", format!("{} {} installed from {path}", p.id, p.version));
+            app.hosts.plugin_changed(&p.id); // старый процесс плагина - остановить
             let what = match old {
                 Some(v) => format!("обновлён с {v} до {}", p.version),
                 None => format!("{} установлен", p.version),
@@ -244,9 +258,105 @@ async fn install_plugin(app: State<'_, App>, path: String) -> Result<plugins::Pl
 #[tauri::command]
 async fn remove_plugin(app: State<'_, App>, id: String) -> Result<(), String> {
     let name = plugins::remove(&id).inspect_err(|e| app.hub.log(Level::Error, e.clone()))?;
+    app.hosts.plugin_changed(&id);
     diag::info("plugin", format!("{id} removed"));
     app.hub.log(Level::Info, format!("Плагин {name} удалён. Кнопки с его действиями остались: они заработают, если поставить его снова"));
     Ok(())
+}
+
+// Список для поля select { list } в форме действия: его строит код плагина (до 10 с). settings - форма как сейчас
+#[tauri::command]
+async fn plugin_list(app: State<'_, App>, plugin: String, list: String, action: Option<String>, settings: Map<String, Value>) -> Result<Vec<plugin_host::ListItem>, String> {
+    let hosts = app.hosts.clone();
+    let r = tauri::async_runtime::spawn_blocking(move || hosts.list(&plugin, &list, action.as_deref(), &settings)).await;
+    r.map_err(|e| e.to_string())?
+}
+
+/// Что у плагина в Связке ключей: какие секреты заполнены и в какие входы вошли. Сами значения окну не уходят
+#[derive(TS, Serialize)]
+#[ts(export)]
+struct PluginSecrets {
+    secrets: Vec<String>,  // ключи полей secret, у которых есть значение
+    accounts: Vec<String>, // ключи полей oauth, в которые вошли
+}
+
+/// Поле настроек плагина этого типа: иначе ключ не принимаем (окно не может писать в Связку ключей что попало)
+fn settings_field(id: &str, key: &str, kind: &str) -> Result<(), String> {
+    let p = plugins::get(id).ok_or("плагин не установлен")?;
+    match p.manifest.settings.iter().any(|f| f.key == key && f.kind == kind) {
+        true => Ok(()),
+        false => Err(format!("у плагина нет поля {key}")),
+    }
+}
+
+#[tauri::command]
+async fn plugin_secrets(id: String) -> Result<PluginSecrets, String> {
+    let p = plugins::get(&id).ok_or("плагин не установлен")?;
+    let keys = |kind: &str| p.manifest.settings.iter().filter(|f| f.kind == kind).map(|f| f.key.clone()).collect::<Vec<_>>();
+    let secrets = keys("secret").into_iter().filter(|k| secrets::has(&id, k)).collect();
+    let accounts = keys("oauth").into_iter().filter(|k| oauth::signed_in(&id, k)).collect();
+    Ok(PluginSecrets { secrets, accounts })
+}
+
+// Поле secret на карточке плагина: «Сохранить» (value) или «Удалить» (None или пусто). Хранится в Связке ключей
+#[tauri::command]
+async fn set_plugin_secret(app: State<'_, App>, id: String, key: String, value: Option<String>) -> Result<(), String> {
+    settings_field(&id, &key, "secret")?;
+    let r = match value.filter(|v| !v.is_empty()) {
+        Some(v) => secrets::set(&id, &key, &v),
+        None => secrets::delete(&id, &key),
+    };
+    r.inspect_err(|e| app.hub.log(Level::Error, format!("Плагин {}: {e}", plugins::name(&id))))
+}
+
+// «Войти» на карточке плагина: браузер со страницей входа сервиса, ответ - когда человек вошёл (или не вышло).
+// Настройки плагина (Client ID) окно сохраняет до этого
+#[tauri::command]
+async fn plugin_sign_in(app: State<'_, App>, id: String, key: String) -> Result<(), String> {
+    settings_field(&id, &key, "oauth")?;
+    let p = plugins::get(&id).ok_or("плагин не установлен")?;
+    let saved = app.hub.config().plugins.get(&id).map(|c| c.settings.clone()).unwrap_or_default();
+    let (pid, k) = (id.clone(), key.clone());
+    let r = tauri::async_runtime::spawn_blocking(move || oauth::sign_in(&pid, &p.manifest, &k, &saved, &open_url)).await.map_err(|e| e.to_string())?;
+    match &r {
+        Ok(()) => app.hub.log(Level::Info, format!("Плагин {}: вход выполнен", plugins::name(&id))),
+        Err(e) => {
+            diag::warn("oauth", format!("{id}: sign-in «{key}» failed: {e}"));
+            app.hub.log(Level::Warn, format!("Плагин {}: не удалось войти — {e}", plugins::name(&id)));
+        }
+    }
+    r
+}
+
+#[tauri::command]
+async fn plugin_sign_out(app: State<'_, App>, id: String, key: String) -> Result<(), String> {
+    settings_field(&id, &key, "oauth")?;
+    oauth::sign_out(&id, &key)?;
+    app.hub.log(Level::Info, format!("Плагин {}: выход из аккаунта", plugins::name(&id)));
+    Ok(())
+}
+
+// «Перезапустить» на карточке плагина: снять паузу после падений и запустить его процесс заново
+#[tauri::command]
+fn restart_plugin(app: State<'_, App>, id: String) {
+    diag::info("plugin", format!("{id}: restart from the window"));
+    app.hosts.restart(&id);
+}
+
+/// Открыть адрес в браузере (вход OAuth)
+fn open_url(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let mut c = std::process::Command::new("open");
+    #[cfg(windows)]
+    let mut c = {
+        // rundll32 берёт адрес одним аргументом: cmd /C start резал бы его по &
+        let mut c = std::process::Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    };
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let mut c = std::process::Command::new("xdg-open");
+    c.arg(url).spawn().map(drop).map_err(|e| format!("браузер не открылся: {e}"))
 }
 
 // Кнопка «▶» у звука скриншота
@@ -262,6 +372,7 @@ fn save_config(app: State<'_, App>, config: Config) -> Result<(), String> {
     config::save(&app.config_path, &config).map_err(|e| format!("Не удалось сохранить настройки: {e}"))?;
     app.hub.set_config(config);
     let _ = app.deck.send(DeckMsg::ConfigChanged);
+    app.hosts.config_changed(); // экземпляры, настройки и выбранные папки плагинов
     Ok(())
 }
 
@@ -269,16 +380,18 @@ fn save_config(app: State<'_, App>, config: Config) -> Result<(), String> {
 // С голосовым вводом Claude Code - 6 секунд: за полторы Claude не успеет запуститься, и запись не проверить
 #[tauri::command]
 fn test_actions(app: State<'_, App>, actions: Vec<Action>, what: String, hold: Option<bool>) {
+    const TEST_KEY: u8 = 0; // у настоящих кнопок номера 1..6
+    let page = app.hosts.page() + 1;
+    let job = |actions, hold, trigger| Job { actions, what: what.clone(), hold, at: At { key: TEST_KEY, page, trigger }, reply: Reply::default() };
     if hold != Some(true) {
-        let _ = app.jobs.send(Job { actions, what, hold: Hold::No });
+        let _ = app.jobs.send(job(actions, Hold::No, Trigger::Tap));
         return;
     }
-    const TEST_KEY: u8 = 0; // у настоящих кнопок номера 1..6
     let dictation = actions.iter().any(|a| matches!(a, Action::Claude { voice: true, .. }));
     let wait = vec![Action::Delay { ms: if dictation { 6000 } else { 1500 } }];
-    let _ = app.jobs.send(Job { actions, what: what.clone(), hold: Hold::Start(TEST_KEY) });
-    let _ = app.jobs.send(Job { actions: wait, what: what.clone(), hold: Hold::No });
-    let _ = app.jobs.send(Job { actions: vec![], what, hold: Hold::End(TEST_KEY) });
+    let _ = app.jobs.send(job(actions, Hold::Start(TEST_KEY), Trigger::Hold));
+    let _ = app.jobs.send(job(wait, Hold::No, Trigger::Hold));
+    let _ = app.jobs.send(job(vec![], Hold::End(TEST_KEY), Trigger::Release));
 }
 
 // Включённые в системе языки ввода - для действия «Язык ввода». Без async: выполняется на главном потоке,
@@ -292,6 +405,7 @@ fn list_input_sources() -> Vec<lang::Source> {
 #[tauri::command]
 fn set_page(app: State<'_, App>, page: u8) {
     let _ = app.deck.send(DeckMsg::Page((page as u16 + 1).to_string()));
+    app.hosts.window_page(page); // без платы текущая страница для плагинов - эта
 }
 
 // Окно записывает сочетание: на это время выключить системные сочетания macOS, иначе ⌘⇧5 и т.п. выполнятся,
@@ -509,6 +623,10 @@ fn show_window(app: &AppHandle) {
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
+    // окно открыто - действия плагинов на его странице видны, даже без платы
+    if let Some(a) = app.try_state::<App>() {
+        a.hosts.window(true);
+    }
 }
 
 fn tray(app: &tauri::App) -> tauri::Result<()> {
@@ -531,6 +649,12 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
 
 
 fn main() {
+    // процесс плагина (host/): до Tauri, иначе single-instance принял бы его за второй запуск программы и показал окно
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if args.get(1).is_some_and(|a| a == "--plugin-host") {
+        let dir = args.get(2).map(PathBuf::from).unwrap_or_default();
+        std::process::exit(host::main(&dir));
+    }
     tauri::Builder::default()
         // второй запуск (например, ещё раз из Launchpad) не дерётся за порт, а показывает окно первого
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_window(app)))
@@ -556,6 +680,8 @@ fn main() {
                     UiEvent::Status(s) => handle.emit("status", s),
                     UiEvent::Key(k) => handle.emit("key", k),
                     UiEvent::Log(l) => handle.emit("log", l),
+                    UiEvent::PluginState(n) => handle.emit("plugin_state", n),
+                    UiEvent::PluginRuntime(r) => handle.emit("plugin_runtime", r),
                 };
             });
             let hub = Hub::new(config, ui);
@@ -584,9 +710,19 @@ fn main() {
                 }),
             };
             let (deck_tx, deck_rx) = deck::channel();
-            let jobs = actions::spawn(hub.clone(), deck_tx.clone(), main, shots);
-            deck::spawn(hub.clone(), jobs.clone(), deck_tx.clone(), deck_rx);
-            app.manage(App { hub, deck: deck_tx, jobs, config_path, shot_folder, log_dir, capture: AtomicU64::new(0) });
+            // процессы плагинов: их данные - в plugin-data рядом с config.json
+            let hosts = Hosts::new(
+                hub.clone(),
+                deck_tx.clone(),
+                config_path.with_file_name("plugin-data"),
+                Arc::new(plugin_host::spawn_process),
+                Arc::new(plugins::get),
+            );
+            let jobs = actions::spawn(hub.clone(), deck_tx.clone(), main, shots, hosts.clone());
+            hosts.set_jobs(jobs.clone());
+            let view = hosts.clone();
+            deck::spawn(hub.clone(), jobs.clone(), deck_tx.clone(), deck_rx, Box::new(move |page| view.board(page)));
+            app.manage(App { hub, deck: deck_tx, jobs, hosts, config_path, shot_folder, log_dir, capture: AtomicU64::new(0) });
 
             tray(app)?;
             #[cfg(target_os = "macos")]
@@ -600,6 +736,7 @@ fn main() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close(); // окно прячется, а программа продолжает слушать плату
                 let _ = window.hide();
+                window.app_handle().state::<App>().hosts.window(false);
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -631,7 +768,13 @@ fn main() {
             list_plugins,
             read_plugin,
             install_plugin,
-            remove_plugin
+            remove_plugin,
+            plugin_list,
+            plugin_secrets,
+            set_plugin_secret,
+            plugin_sign_in,
+            plugin_sign_out,
+            restart_plugin
         ])
         .build(tauri::generate_context!())
         .expect("не удалось запустить программу")

@@ -1,6 +1,7 @@
 // ================================================ // ПЛАГИНЫ ДЕМО
 // Установлены настоящие Obsidian и Spotify из ../plugins (их манифесты и значки): программы нет, поэтому манифест
 // в PluginInfo переводит этот файл - упрощённо, как plugins.rs (тексты по-русски, разрешения словами).
+// Что отвечает их код (списки, «Сейчас играет», вход) - в board.ts.
 // «Установить из файла…» в демо предлагает вымышленный плагин «Созвоны» - с разрешением keyboard, чтобы было видно
 // предупреждение в окне установки
 import type { PluginField } from '../gen/PluginField';
@@ -17,8 +18,11 @@ type Step = { type: string };
 interface ManifestField { key: string; type: string; label: Text; hint?: Text; required?: boolean; default?: PluginField['default']; placeholder?: Text; multiline?: boolean;
   min?: number; max?: number; step?: number; unit?: Text; options?: { value: string; label: Text; hint?: Text }[] | { list: string }; custom?: boolean; extensions?: string[]; os?: string[] }
 interface Manifest { id: string; name: Text; version: string; os: ('mac' | 'windows')[]; description?: Text; author?: string; homepage?: string; color?: string;
-  app?: { name: string; bundleId?: string }; permissions?: string[];
-  actions: { id: string; name: Text; description?: Text; os?: string[]; fields?: ManifestField[]; run?: Step[] | { mac?: Step[]; windows?: Step[] } }[] }
+  app?: { name: string; bundleId?: string }; permissions?: string[]; main?: string; settings?: ManifestField[];
+  actions: { id: string; name: Text; description?: Text; os?: string[]; fields?: ManifestField[]; indicator?: boolean; run?: Step[] | { mac?: Step[]; windows?: Step[] } }[] }
+
+/** Адрес возврата входа OAuth - как oauth::REDIRECT в программе */
+export const DEMO_REDIRECT = 'http://127.0.0.1:47391/callback';
 
 const OS = MAC ? 'mac' : 'windows';
 const t = (x: Text | undefined): string | null => (x === undefined ? null : typeof x === 'string' ? x : x.ru || x.en || Object.values(x)[0] || null);
@@ -31,8 +35,21 @@ function words(m: Manifest, p: string): PluginInfo['permissions'][number] {
   if (kind === 'open') return { id: p, text: 'Открывать ссылки ' + rest + '://', warn: null };
   if (kind === 'applescript') return { id: p, text: 'Управлять программой ' + (m.app?.bundleId === rest ? m.app.name : rest), warn: null };
   if (kind === 'net') return { id: p, text: 'Обращаться к ' + rest, warn: null };
+  if (kind === 'fs.read' || kind === 'fs.write') {
+    const path = rest.replace('{appData}', MAC ? 'Application Support' : 'AppData').replace('{home}', '~').replace('{documents}', 'Документы');
+    return { id: p, text: (kind === 'fs.read' ? 'Читать ' : 'Читать и менять файлы в ') + path, warn: null };
+  }
   return { id: p, text: p, warn: null };
 }
+
+const field = (f: ManifestField): PluginField => ({
+  key: f.key, type: f.type, label: t(f.label)!, hint: t(f.hint), required: !!f.required, default: f.default ?? null, placeholder: t(f.placeholder),
+  multiline: !!f.multiline, min: f.min ?? null, max: f.max ?? null, step: f.step ?? null, unit: t(f.unit),
+  options: Array.isArray(f.options) ? f.options.map(o => ({ value: o.value, label: t(o.label)!, hint: t(o.hint) })) : [],
+  list: f.options && !Array.isArray(f.options) ? f.options.list : null,
+  custom: !!f.custom, extensions: f.extensions || [], redirect: f.type === 'oauth' ? DEMO_REDIRECT : null,
+});
+const here = (f: ManifestField) => !f.os || f.os.includes(OS);
 
 function info(json: string, icon: string): PluginInfo {
   const m = JSON.parse(json) as Manifest;
@@ -44,15 +61,14 @@ function info(json: string, icon: string): PluginInfo {
       const steps = Array.isArray(a.run) ? a.run : a.run?.[OS];
       return {
         id: a.id, name: t(a.name)!, description: t(a.description), icon: null,
-        here: (a.os || m.os).includes(OS) && !!steps, keyboard: !!steps?.some(s => s.type === 'hotkey' || s.type === 'text'),
-        fields: (a.fields || []).filter(f => !f.os || f.os.includes(OS)).map(f => ({
-          key: f.key, type: f.type, label: t(f.label)!, hint: t(f.hint), required: !!f.required, default: f.default ?? null, placeholder: t(f.placeholder),
-          multiline: !!f.multiline, min: f.min ?? null, max: f.max ?? null, step: f.step ?? null, unit: t(f.unit),
-          options: Array.isArray(f.options) ? f.options.map(o => ({ value: o.value, label: t(o.label)!, hint: t(o.hint) })) : [],
-          custom: !!f.custom, extensions: f.extensions || [],
-        })),
+        here: (a.os || m.os).includes(OS) && (!!steps || !!m.main),
+        keyboard: steps ? steps.some(s => s.type === 'hotkey' || s.type === 'text') : !!m.permissions?.includes('keyboard'),
+        indicator: !!a.indicator,
+        fields: (a.fields || []).filter(here).map(field),
       };
     }),
+    settings: (m.settings || []).filter(here).map(field),
+    code: !!m.main,
   };
 }
 

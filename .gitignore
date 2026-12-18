@@ -6,5 +6,6 @@
 *.bak
 claude-docs/plans/*
 !claude-docs/plans/.gitkeep
-# Официальные плагины, упакованные в .deckling (npm run plugins в app/)
+# Официальные плагины, упакованные в .deckling, и их собранный код (npm run plugins в app/)
 plugins/dist/
+plugins/*/plugin.js

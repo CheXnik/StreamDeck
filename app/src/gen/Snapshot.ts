@@ -3,6 +3,8 @@ import type { Config } from "./Config";
 import type { Firmware } from "./Firmware";
 import type { LogLine } from "./LogLine";
 import type { PluginInfo } from "./PluginInfo";
+import type { PluginRuntime } from "./PluginRuntime";
+import type { PluginStateNote } from "./PluginStateNote";
 import type { Status } from "./Status";
 
-export type Snapshot = { config: Config, status: Status, log: Array<LogLine>, configPath: string, shotFolder: string, logDir: string, version: string, firmware: Firmware | null, glass: string, titlebar: string, plugins: Array<PluginInfo>, };
+export type Snapshot = { config: Config, status: Status, log: Array<LogLine>, configPath: string, shotFolder: string, logDir: string, version: string, firmware: Firmware | null, glass: string, titlebar: string, plugins: Array<PluginInfo>, pluginStates: Array<PluginStateNote>, pluginRuntime: Array<PluginRuntime>, };

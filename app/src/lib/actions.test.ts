@@ -37,10 +37,11 @@ group('actions', () => {
 group('действие плагина', () => {
   const spotify = {
     id: 'deckling.spotify', name: 'Spotify', version: '1.0.0', description: null, author: null, homepage: null, color: null, icon: '', os: ['mac' as const], app: null,
-    permissions: [], problem: null,
-    actions: [{ id: 'play', name: 'Включить плейлист', description: null, icon: null, here: true, keyboard: false, fields: [{ key: 'uri', type: 'text', label: 'Ссылка',
-      hint: null, required: true, default: null, placeholder: null, multiline: false, min: null, max: null, step: null, unit: null, options: [], custom: false, extensions: [] }] },
-    { id: 'keys', name: 'Сочетание', description: null, icon: null, here: true, keyboard: true, fields: [] }],
+    permissions: [], problem: null, settings: [], code: false,
+    actions: [{ id: 'play', name: 'Включить плейлист', description: null, icon: null, here: true, keyboard: false, indicator: false, fields: [{ key: 'uri', type: 'text', label: 'Ссылка',
+      hint: null, required: true, default: null, placeholder: null, multiline: false, min: null, max: null, step: null, unit: null, options: [], list: null, custom: false,
+      extensions: [], redirect: null }] },
+    { id: 'keys', name: 'Сочетание', description: null, icon: null, here: true, keyboard: true, indicator: false, fields: [] }],
   };
   const pctx: DescribeCtx = { ...ctx, plugin: id => (id === spotify.id ? spotify : undefined), pluginOn: () => true };
   const a = (action: string, settings = {}) => ({ type: 'plugin' as const, plugin: 'deckling.spotify', action, uid: 'u1', settings });

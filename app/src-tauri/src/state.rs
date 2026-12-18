@@ -1,6 +1,6 @@
 // ================================================ // ОБЩЕЕ СОСТОЯНИЕ
 // Настройки, состояние связи с платой и журнал. Их читают и меняют поток платы, поток действий и окно.
-// Всё, что меняется, сразу уходит в окно событиями: status, key, log.
+// Всё, что меняется, сразу уходит в окно событиями: status, key, log; от плагинов - plugin_state, plugin_runtime.
 use crate::config::Config;
 use crate::protocol::KeyEvent;
 use crate::session::{Fill, Look};
@@ -83,6 +83,8 @@ pub enum UiEvent {
     Status(Status),
     Key(KeyNote),
     Log(LogLine),
+    PluginState(crate::plugin_host::PluginStateNote),      // состояние экземпляра на кнопке (подпись, картинка)
+    PluginRuntime(Vec<crate::plugin_host::PluginRuntime>), // процессы плагинов: работают, на паузе
 }
 
 /// Куда отдавать события для окна (в программе - в Tauri, в тестах - никуда)
@@ -160,5 +162,13 @@ impl Hub {
 
     pub fn key(&self, k: u8, e: KeyEvent, p: u8) {
         (self.ui)(UiEvent::Key(KeyNote { k, e, p }));
+    }
+
+    pub fn plugin_state(&self, n: crate::plugin_host::PluginStateNote) {
+        (self.ui)(UiEvent::PluginState(n));
+    }
+
+    pub fn plugin_runtime(&self, list: Vec<crate::plugin_host::PluginRuntime>) {
+        (self.ui)(UiEvent::PluginRuntime(list));
     }
 }

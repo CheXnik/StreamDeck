@@ -90,6 +90,8 @@ export interface DescribeCtx {
   plugin?: (id: string) => PluginInfo | undefined;
   /** включён ли плагин (настройки) */
   pluginOn?: (id: string) => boolean;
+  /** название пункта из списка, который построил код плагина (если окно его уже получало) */
+  optionLabel?: (plugin: string, list: string, value: string) => string | undefined;
 }
 
 /** Действие плагина: что о нём сказать, если с ним что-то не так ('' - всё хорошо) */
@@ -129,7 +131,7 @@ export function describe(a: Action, ctx: DescribeCtx, mac = MAC): string {
       const p = ctx.plugin?.(a.plugin), bad = pluginTrouble(a, ctx);
       if (bad) return bad;
       const act = p!.actions.find(x => x.id === a.action)!, empty = missing(act.fields, a.settings);
-      return empty.length ? 'заполни: ' + empty.map(f => f.label).join(', ') : pluginSummary(a, act, p!);
+      return empty.length ? 'заполни: ' + empty.map(f => f.label).join(', ') : pluginSummary(a, act, p!, ctx.optionLabel);
     }
   }
   return '?';

@@ -560,8 +560,12 @@ export type SdErrorCode =
   /** Anything else; the message says what. */
   | 'failed';
 
-/** Every `sd` call rejects with this. Its message is written for people and may be shown in the window as is. */
+/**
+ * Every `sd` call rejects with this. Its message is written for people and may be shown in the window as is.
+ * Plugin code may throw its own: `throw new SdError('Sign in first', 'permission')`; `code` is `failed` if left out.
+ */
 export declare class SdError extends Error {
+  constructor(message: string, code?: SdErrorCode);
   readonly code: SdErrorCode;
 }
 

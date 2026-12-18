@@ -52,6 +52,7 @@ pub enum DeckMsg {
     Flashed(Result<(), String>),       // поток прошивки закончил
     BoardLog(Sender<Result<BoardLog, String>>), // забрать журнал платы; ответ - когда заберётся весь
     Sleep(Sender<Result<(), String>>), // усыпить плату (до нажатия любой кнопки); ответ - команда ушла или отказ
+    PluginLeds([Option<Look>; crate::config::NUM_LEDS]), // слой ленты «плагины» целиком (plugin_host.rs)
 }
 
 /// Журнал платы забирается: что уже пришло, кому ответить, когда ждали последний кусок
@@ -69,12 +70,14 @@ pub fn channel() -> (Sender<DeckMsg>, Receiver<DeckMsg>) {
 type Opener = Box<dyn FnMut(&str) -> Result<Box<dyn SerialPort>, String> + Send>;
 /// Как прошить плату на порту. В программе - flash::flash, в тестах - ненастоящая прошивка
 type FlashFn = Arc<dyn Fn(&str, &mut dyn FnMut(FlashState)) -> Result<(), String> + Send + Sync>;
+/// Кому сказать, какая страница на плате (None - платы нет): видимость действий плагинов (plugin_host.rs)
+pub type BoardView = Box<dyn FnMut(Option<u8>) + Send>;
 
-pub fn spawn(hub: Hub, jobs: Sender<Job>, tx: Sender<DeckMsg>, rx: Receiver<DeckMsg>) {
-    spawn_with(hub, jobs, tx, rx, Box::new(open), Arc::new(crate::flash::flash));
+pub fn spawn(hub: Hub, jobs: Sender<Job>, tx: Sender<DeckMsg>, rx: Receiver<DeckMsg>, view: BoardView) {
+    spawn_with(hub, jobs, tx, rx, Box::new(open), Arc::new(crate::flash::flash), view);
 }
 
-fn spawn_with(hub: Hub, jobs: Sender<Job>, tx: Sender<DeckMsg>, rx: Receiver<DeckMsg>, opener: Opener, flasher: FlashFn) {
+fn spawn_with(hub: Hub, jobs: Sender<Job>, tx: Sender<DeckMsg>, rx: Receiver<DeckMsg>, opener: Opener, flasher: FlashFn, view: BoardView) {
     let session = Session::new(&hub.config());
     let deck = Deck {
         hub,
@@ -82,6 +85,7 @@ fn spawn_with(hub: Hub, jobs: Sender<Job>, tx: Sender<DeckMsg>, rx: Receiver<Dec
         tx,
         opener,
         flasher,
+        view,
         flashing: None,
         dumping: None,
         sleeping: None,
@@ -119,6 +123,7 @@ struct Deck {
     tx: Sender<DeckMsg>,
     opener: Opener,
     flasher: FlashFn,
+    view: BoardView,
     flashing: Option<Sender<Result<(), String>>>, // плата прошивается: кому ответить, когда закончится
     dumping: Option<Dumping>,                      // журнал платы забирается
     sleeping: Option<(Instant, u64)>,              // плату усыпили: когда и на каком подключении. Нет её - значит, спит
@@ -226,13 +231,15 @@ impl Deck {
             DeckMsg::Flashed(result) => return self.flashed(result),
             DeckMsg::BoardLog(reply) => return self.start_dump(reply),
             DeckMsg::Sleep(reply) => return self.start_sleep(reply),
+            DeckMsg::PluginLeds(leds) => self.session.set_plugin_leds(leds, &cfg),
         };
         self.sync_status(); // окно узнаёт раньше, чем уйдут команды плате
         self.apply(outs);
     }
 
-    // Состояние для окна - из того, что знает Session
-    fn sync_status(&self) {
+    // Состояние для окна - из того, что знает Session; плагинам - страница платы (их действия видны на ней)
+    fn sync_status(&mut self) {
+        (self.view)(self.session.device.as_ref().map(|_| self.session.page));
         let cfg = self.hub.config();
         let s = &self.session;
         let info = s.device.as_ref().map(|d| DeviceInfo { name: d.name.clone(), id: d.id.clone(), proto: d.proto, max: d.max, fw: d.fw.clone() });
@@ -686,7 +693,7 @@ mod tests {
         let hub = Hub::new(cfg, Arc::new(|_| {}));
         let (jobs_tx, jobs_rx) = mpsc::channel();
         let (tx, rx) = channel();
-        spawn_with(hub.clone(), jobs_tx, tx.clone(), rx, opener, Arc::new(|_, _| Err("не нужна".into())));
+        spawn_with(hub.clone(), jobs_tx, tx.clone(), rx, opener, Arc::new(|_, _| Err("не нужна".into())), Box::new(|_| {}));
 
         assert_eq!(read_line(&mut fake)["t"], "hello");
         // плата с другими настройками (яркость 10) -> программа шлёт свои
@@ -759,7 +766,7 @@ mod tests {
         let hub = Hub::new(cfg, Arc::new(|_| {}));
         let (jobs_tx, _jobs) = mpsc::channel();
         let (tx, rx) = channel();
-        spawn_with(hub.clone(), jobs_tx, tx.clone(), rx, opener, Arc::new(|_, _| Err("не нужна".into())));
+        spawn_with(hub.clone(), jobs_tx, tx.clone(), rx, opener, Arc::new(|_, _| Err("не нужна".into())), Box::new(|_| {}));
 
         assert_eq!(read_line(&mut fake)["t"], "hello");
         let state = r#"{"t":"state","name":"StreamDeck","id":"X","proto":5,"keys":6,"leds":5,"max":8,"p":0,"set":{}}"#;
@@ -804,7 +811,7 @@ mod tests {
         let hub = Hub::new(cfg, Arc::new(|_| {}));
         let (jobs_tx, _jobs) = mpsc::channel();
         let (tx, rx) = channel();
-        spawn_with(hub.clone(), jobs_tx, tx.clone(), rx, opener, Arc::new(|_, _| Err("не нужна".into())));
+        spawn_with(hub.clone(), jobs_tx, tx.clone(), rx, opener, Arc::new(|_, _| Err("не нужна".into())), Box::new(|_| {}));
 
         // «плата» всё время читает порт (иначе отправка встанет на tcdrain) и отдаёт тесту, что ей прислали.
         // Получив sleep, перестаёт: дальше она спит
@@ -885,7 +892,7 @@ mod tests {
         let hub = Hub::new(cfg, Arc::new(|_| {}));
         let (jobs_tx, _jobs) = mpsc::channel();
         let (tx, rx) = channel();
-        spawn_with(hub.clone(), jobs_tx, tx, rx, opener, Arc::new(|_, _| Err("не нужна".into())));
+        spawn_with(hub.clone(), jobs_tx, tx, rx, opener, Arc::new(|_, _| Err("не нужна".into())), Box::new(|_| {}));
 
         // «плата» читает порт, пока его не закроют: иначе отправка встанет на tcdrain
         let mut port = board.try_clone_native().unwrap();
@@ -958,7 +965,7 @@ mod tests {
         let hub = Hub::new(cfg, ui);
         let (jobs_tx, _jobs_rx) = mpsc::channel();
         let (tx, rx) = channel();
-        spawn_with(hub.clone(), jobs_tx, tx.clone(), rx, opener, flasher);
+        spawn_with(hub.clone(), jobs_tx, tx.clone(), rx, opener, flasher, Box::new(|_| {}));
 
         assert_eq!(read_line(&mut fake)["t"], "hello");
         let state = r#"{"t":"state","name":"StreamDeck","id":"X","proto":4,"fw":"0011223344556677","keys":6,"leds":5,"max":8,"p":0,"set":{}}"#;

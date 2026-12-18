@@ -7,6 +7,7 @@
 // (.KEEP) удаляется. Последние RING строк - ещё и в памяти: «Сохранить журнал платы» кладёт их рядом с событиями платы.
 // Журнал в окне - другое: коротко и по-русски, для человека. Его строки сюда тоже попадают (цель ui).
 use crate::boardlog::Clock;
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -52,7 +53,7 @@ impl From<crate::state::Level> for Lvl {
 pub struct Line {
     pub at: u64, // мс с 1970
     pub lvl: Lvl,
-    pub target: &'static str, // кто пишет: app, deck, wire, key, job, action, hold, claude, ui...
+    pub target: Cow<'static, str>, // кто пишет: app, deck, wire, key, job, action, hold, claude, ui, plugin:<id>...
     pub text: String,
 }
 
@@ -82,9 +83,9 @@ pub fn init(dir: &Path) {
     diag().file = Some(Rolling::new(dir.join("streamdeck.log"), MAX_FILE, KEEP));
 }
 
-pub fn log(lvl: Lvl, target: &'static str, text: impl Into<String>) {
+pub fn log(lvl: Lvl, target: impl Into<Cow<'static, str>>, text: impl Into<String>) {
     let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-    let line = Line { at, lvl, target, text: text.into() };
+    let line = Line { at, lvl, target: target.into(), text: text.into() };
     let mut d = diag();
     if let Some(f) = d.file.as_mut() {
         f.write(&(line.format(Clock::local(), true) + "\n"));
@@ -95,16 +96,16 @@ pub fn log(lvl: Lvl, target: &'static str, text: impl Into<String>) {
     d.ring.push_back(line);
 }
 
-pub fn debug(target: &'static str, text: impl Into<String>) {
+pub fn debug(target: impl Into<Cow<'static, str>>, text: impl Into<String>) {
     log(Lvl::Debug, target, text)
 }
-pub fn info(target: &'static str, text: impl Into<String>) {
+pub fn info(target: impl Into<Cow<'static, str>>, text: impl Into<String>) {
     log(Lvl::Info, target, text)
 }
-pub fn warn(target: &'static str, text: impl Into<String>) {
+pub fn warn(target: impl Into<Cow<'static, str>>, text: impl Into<String>) {
     log(Lvl::Warn, target, text)
 }
-pub fn error(target: &'static str, text: impl Into<String>) {
+pub fn error(target: impl Into<Cow<'static, str>>, text: impl Into<String>) {
     log(Lvl::Error, target, text)
 }
 
@@ -242,7 +243,7 @@ mod tests {
         assert!(!lines().iter().any(|l| l.text.contains("\"probe\":1")));
         wire(false, &format!("{{\"t\":\"state\",\"probe\":2,\"x\":\"{}\"}}", "a".repeat(400)));
         let last = lines().into_iter().rev().find(|l| l.text.contains("\"probe\":2")).unwrap();
-        assert_eq!((last.lvl, last.target), (Lvl::Debug, "wire"));
+        assert_eq!((last.lvl, last.target.as_ref()), (Lvl::Debug, "wire"));
         assert!(last.text.starts_with("< {\"t\":\"state\"") && last.text.ends_with('…'));
         assert_eq!(last.text.chars().count(), 2 + WIRE_TEXT + 1);
     }

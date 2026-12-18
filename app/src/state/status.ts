@@ -1,5 +1,5 @@
 // ================================================ // СОБЫТИЯ ОТ ПРОГРАММЫ И ЗАПУСК ОКНА
-// status - связь с платой, key - нажатия на плате, log - журнал программы
+// status - связь с платой, key - нажатия на плате, log - журнал программы, plugin_state и plugin_runtime - плагины с кодом
 import { inApp, invoke, listen } from '../api/tauri';
 import type { KeyNote } from '../gen/KeyNote';
 import type { LogLine } from '../gen/LogLine';
@@ -13,7 +13,7 @@ import { readBoard } from './boardlog';
 import { fixUids } from '../lib/plugins';
 import { save, startHistory } from './config';
 import { applyBlur, applyGlass, glassMode } from './glass';
-import { setPlugins } from './plugins';
+import { onPluginState, pluginRuntime, setPluginStates, setPlugins } from './plugins';
 import { selectKey, typing } from './nav';
 import { key, logTab, openAct, sel, tab } from './ui';
 
@@ -63,6 +63,8 @@ export async function start(): Promise<void> {
   await listen('status', onStatus);
   await listen('key', onKey);
   await listen('log', onLog);
+  await listen('plugin_state', onPluginState);
+  await listen('plugin_runtime', r => { pluginRuntime.value = r; });
   const st = await invoke('get_state');
   // у каждого действия плагина - свой uid (файл правили руками, старая копия кнопки): поправить до начала истории
   // правок, иначе ⌘Z вернул бы пустые; поправили - сохранить
@@ -87,6 +89,8 @@ export async function start(): Promise<void> {
   const k = store.get('key') === '' ? 1 : +store.get('key') || 0;   // последняя открытая кнопка; первый запуск - первая
   key.value = k > NUM_KEYS ? 1 : k;
   setPlugins(st.plugins);
+  setPluginStates(st.pluginStates || []);
+  pluginRuntime.value = st.pluginRuntime || [];
   config.value = st.config;            // окно рисует настройки с этого момента
   if (fixed) save();
   loadView();

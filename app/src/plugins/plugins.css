@@ -65,3 +65,14 @@ input[type=number]:focus{outline:none;box-shadow:inset 0 0 0 .5px rgba(255,255,2
 .sheetbtns{display:flex;justify-content:flex-end;gap:8px;padding-top:4px}
 .sheetbtns .btn{min-width:96px;min-height:28px}
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.sheet{background:rgba(44,44,48,.98)}}
+
+/* форма плагина: список из кода плагина (и что с ним), вход в аккаунт и секреты на карточке */
+p.hint.warn{color:var(--warn)}
+.plgsecret,.plgacct{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.plgsecret input{flex:1;min-width:120px}
+.plgacct .who{flex:1;min-width:0;color:var(--muted)}
+.plgacct .who b{color:var(--text);font-weight:550}
+.plgacct .who.ok b{color:var(--ok)}
+.plgredir{display:flex;align-items:center;gap:6px;margin-top:6px}
+.plgredir code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:3px 7px;border-radius:5px;background:var(--well);font-size:12px;user-select:all;-webkit-user-select:all}
+.plgrun{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%}

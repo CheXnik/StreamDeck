@@ -1,9 +1,12 @@
 // ================================================ // ДЕЙСТВИЕ ПЛАГИНА
 // Форма из fields манифеста: текст, число, переключатель, список, папка, файл, цвет, сочетание, светодиод.
 // Значения - в settings действия как есть (JSON); не тронутое поле показывает default, и программа берёт его же.
-// Плагина нет, он выключен или действие не для этой системы - вместо формы объяснение и путь на вкладку «Плагины»
+// Список из кода плагина (select { list }) окно просит у программы (plugin_list): та запускает процесс плагина.
+// Действие-индикатор (indicator) получает от окна своё поле «Светодиод» - какой светодиод зажигает его код (led).
+// Плагина нет, он выключен или действие не для этой системы - вместо формы объяснение и путь на вкладку «Плагины».
+// PluginInput - поле формы; его же рисует карточка плагина для общих настроек
 import type { ComponentChildren } from 'preact';
-import { useRef } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { invoke } from '../../api/tauri';
 import type { PluginField } from '../../gen/PluginField';
 import type { JsonValue } from '../../gen/serde_json/JsonValue';
@@ -11,10 +14,13 @@ import { MAC } from '../../lib/platform';
 import { fieldValue, missing, type PluginStep } from '../../lib/plugins';
 import { troubleA } from '../../state/catalogs';
 import { showTab } from '../../state/nav';
-import { pluginById, selectPlugin } from '../../state/plugins';
-import { ColorField, Hint, Select, Seg, Slider, Toggle } from '../../ui/controls';
+import { listKey, lists, loadList, pluginById, selectPlugin } from '../../state/plugins';
+import { ColorField, Field, Hint, Select, Seg, Slider, Toggle } from '../../ui/controls';
+import { Icon } from '../../ui/Icon';
 import { CodeInput } from '../CodeInput';
 import { Combo, RecordButton, useRecorder } from '../Recorder';
+
+type Values = PluginStep['settings'];
 
 export function PluginBody({ a, changed }: { a: PluginStep; changed: () => void }) {
   const bad = troubleA(a), p = pluginById(a.plugin);
@@ -29,11 +35,17 @@ export function PluginBody({ a, changed }: { a: PluginStep; changed: () => void 
   const act = p!.actions.find(x => x.id === a.action)!;
   const set = (k: string, v: JsonValue) => { a.settings[k] = v; changed(); };
   const empty = new Set(missing(act.fields, a.settings).map(f => f.key));
+  const list = { plugin: a.plugin, action: a.action, values: a.settings };
   return (
     <>
       {act.description && <Hint>{act.description}</Hint>}
-      {act.fields.map(f => <PluginInput key={a.uid + f.key} f={f} value={fieldValue(f, a.settings)} set={v => set(f.key, v)} empty={empty.has(f.key)} />)}
-      {!act.fields.length && <Hint>Настраивать нечего: действие просто выполняется.</Hint>}
+      {act.fields.map(f => <PluginInput key={a.uid + f.key} f={f} value={fieldValue(f, a.settings)} set={v => set(f.key, v)} empty={empty.has(f.key)} list={list} />)}
+      {act.indicator && (
+        <Field label="Светодиод" hint="Горит, пока плагин говорит «вкл» и кнопку видно: её страница открыта на плате или в окне">
+          <Seg opts={[[0, 'Нет'], [1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5']]} value={a.led ?? 0} onChange={v => { a.led = v; changed(); }} />
+        </Field>
+      )}
+      {!act.fields.length && !act.indicator && <Hint>Настраивать нечего: действие просто выполняется.</Hint>}
     </>
   );
 }
@@ -43,14 +55,18 @@ function Label({ f }: { f: PluginField }) {
   return <>{f.label}{f.required && <span class="req">обязательно</span>}</>;
 }
 
-function PluginInput({ f, value, set, empty }: { f: PluginField; value: JsonValue | undefined; set: (v: JsonValue) => void; empty: boolean }) {
+/** Откуда спрашивать список (select { list }): плагин, действие (null - общие настройки) и значения формы как сейчас */
+export interface ListFrom { plugin: string; action: string | null; values: Values }
+
+export function PluginInput({ f, value, set, empty, list }: { f: PluginField; value: JsonValue | undefined; set: (v: JsonValue) => void; empty: boolean; list?: ListFrom }) {
   const hint = f.hint || undefined;
   const text = value === undefined || value === null ? '' : String(value);
   // как Field (ui/controls), но с пометкой незаполненного
-  const wrap = (body: ComponentChildren) => (
+  const wrap = (body: ComponentChildren, under?: ComponentChildren) => (
     <div class={'f' + (empty ? ' miss' : '')}>
       <div class="lab"><span><Label f={f} /></span></div>
       {body}
+      {under}
       {hint && <p class="hint">{hint}</p>}
     </div>
   );
@@ -70,6 +86,7 @@ function PluginInput({ f, value, set, empty }: { f: PluginField; value: JsonValu
     case 'toggle':
       return <Toggle label={f.label} hint={f.hint || undefined} value={value === true} onChange={set} />;
     case 'select': {
+      if (f.list && list) return <ListInput f={f} text={text} set={set} from={list} wrap={wrap} />;
       if (f.custom || !f.options.length) {
         const id = 'opts-' + f.key;
         return wrap(<>
@@ -102,6 +119,51 @@ function PluginInput({ f, value, set, empty }: { f: PluginField; value: JsonValu
   }
   // поле, которого это окно не знает (плагин новее): текстом
   return wrap(<CodeInput value={text} placeholder="" label={f.label} onValue={set} />);
+}
+
+const OWN = '\u0000own';   // пункт «Своё значение…» в списке
+
+/** Список из кода плагина: выбрать из него; с custom - или вписать своё (ссылку, путь). Пока грузится или не вышло -
+ *  поле для своего значения и что случилось */
+function ListInput({ f, text, set, from, wrap }: {
+  f: PluginField; text: string; set: (v: JsonValue) => void; from: ListFrom; wrap: (body: ComponentChildren, under?: ComponentChildren) => ComponentChildren;
+}) {
+  // список может зависеть от других полей формы - но не от своего значения
+  const values = Object.fromEntries(Object.entries(from.values).filter(([k]) => k !== f.key));
+  const k = listKey(from.plugin, f.list!, values), st = lists.value[k];
+  const deps = JSON.stringify(values);
+  useEffect(() => {
+    const t = setTimeout(() => loadList(from.plugin, f.list!, from.action, values), 300);   // пока печатают в другом поле - не дёргать
+    return () => clearTimeout(t);
+  }, [from.plugin, f.list, deps]);
+  const items = st?.items || [];
+  const loading = !st || !!st.loading;   // ещё не спрашивали (ждём 300 мс) - тоже «загружается»
+  const known = items.some(o => o.value === text);
+  const [own, setOwn] = useState(false);
+  const showOwn = f.custom && (own || (!!text && !known && !loading) || (!items.length && !loading));
+  const reload = <button class="ib" title="Обновить список" aria-label="Обновить список" onClick={() => loadList(from.plugin, f.list!, from.action, values, true)}><Icon name="refresh" /></button>;
+  const opts: [string, string][] = items.map(o => [o.value, o.hint ? `${o.label} — ${o.hint}` : o.label]);
+  if (!text && !showOwn) opts.unshift(['', loading ? 'Загружаю…' : 'Выбери…']);
+  if (text && !known && !f.custom) opts.unshift([text, text + ' (нет в списке)']);
+  if (f.custom && items.length) opts.push([OWN, 'Своё значение…']);
+  const note = loading ? <p class="hint">Спрашиваю у плагина…</p> : st?.error ? <p class="hint warn">{st.error}</p> : null;
+  return wrap(
+    <>
+      {(items.length > 0 || (loading && !text)) && (
+        <div class="row">
+          <Select opts={opts} value={showOwn ? OWN : text} aria-label={f.label} onChange={v => { if (v === OWN) setOwn(true); else { setOwn(false); set(v); } }} />
+          {reload}
+        </div>
+      )}
+      {(showOwn || (!items.length && !(loading && !text))) && (
+        <div class="row">
+          <CodeInput value={text} placeholder={f.placeholder || ''} label={f.label} onValue={set} />
+          {!items.length && reload}
+        </div>
+      )}
+    </>,
+    note,
+  );
 }
 
 function HotkeyInput({ f, value, set }: { f: PluginField; value: string; set: (v: string) => void }) {

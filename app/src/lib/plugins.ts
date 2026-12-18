@@ -7,6 +7,7 @@ import type { Config } from '../gen/Config';
 import type { PluginActionInfo } from '../gen/PluginActionInfo';
 import type { PluginField } from '../gen/PluginField';
 import type { PluginInfo } from '../gen/PluginInfo';
+import type { PluginKeyState } from '../gen/PluginKeyState';
 import type { JsonValue } from '../gen/serde_json/JsonValue';
 import { short } from './format';
 
@@ -77,11 +78,12 @@ export function trouble(a: PluginStep, p: PluginInfo | undefined, on: boolean): 
 }
 
 /** Коротко, что делает: первое заполненное текстовое поле или выбор, иначе название плагина */
-export function pluginSummary(a: PluginStep, act: PluginActionInfo | undefined, p: PluginInfo): string {
+export function pluginSummary(a: PluginStep, act: PluginActionInfo | undefined, p: PluginInfo,
+  optionLabel?: (plugin: string, list: string, value: string) => string | undefined): string {
   for (const f of act?.fields || []) {
     const v = fieldValue(f, a.settings);
     if (blank(v) || f.type === 'toggle' || f.type === 'color' || f.type === 'led') continue;
-    const label = f.type === 'select' ? f.options.find(o => o.value === v)?.label : undefined;
+    const label = f.type !== 'select' ? undefined : f.list ? optionLabel?.(p.id, f.list, String(v)) : f.options.find(o => o.value === v)?.label;
     const text = label || (f.type === 'folder' || f.type === 'file' ? String(v).replace(/[\\/]+$/, '').split(/[\\/]/).pop() : String(v));
     return p.name + ' · ' + short(text || '', 24);
   }
@@ -105,3 +107,13 @@ export const isOn = (c: Config, id: string): boolean => c.plugins[id]?.enabled !
 
 /** Системы словами: «macOS и Windows» */
 export const osNames = (os: string[]): string => os.map(o => (o === 'mac' ? 'macOS' : o === 'windows' ? 'Windows' : o)).join(' и ');
+
+/** Состояние на колпачке: первого действия плагина на кнопке (нажатие, короткое, удержание, отпускание), у которого
+ *  код показал подпись или картинку (setState) */
+export function stateOf(b: Binding, states: Record<string, PluginKeyState>): PluginKeyState | undefined {
+  for (const l of lists(b)) for (const a of l) {
+    const s = a.type === 'plugin' && a.uid ? states[a.uid] : undefined;
+    if (s && (s.title || s.image)) return s;
+  }
+  return undefined;
+}

@@ -3,19 +3,19 @@ import type { Config } from '../gen/Config';
 import type { PluginField } from '../gen/PluginField';
 import type { PluginInfo } from '../gen/PluginInfo';
 import { emptyBinding } from './actions';
-import { fieldValue, fixUids, missing, newPluginAction, newUid, pluginSummary, renewUids, trouble, usages, type PluginStep } from './plugins';
+import { fieldValue, fixUids, missing, newPluginAction, newUid, pluginSummary, renewUids, stateOf, trouble, usages, type PluginStep } from './plugins';
 
 const field = (key: string, type: string, extra: Partial<PluginField> = {}): PluginField => ({
   key, type, label: key, hint: null, required: false, default: null, placeholder: null, multiline: false, min: null, max: null, step: null, unit: null,
-  options: [], custom: false, extensions: [], ...extra,
+  options: [], list: null, custom: false, extensions: [], redirect: null, ...extra,
 });
 
 const OBS: PluginInfo = {
   id: 'deckling.obsidian', name: 'Obsidian', version: '1.0.0', description: null, author: null, homepage: null, color: null, icon: '', os: ['mac', 'windows'],
-  app: 'Obsidian', permissions: [], problem: null,
-  actions: [{ id: 'open', name: 'Открыть заметку', description: null, icon: null, here: true, keyboard: false,
+  app: 'Obsidian', permissions: [], problem: null, settings: [], code: false,
+  actions: [{ id: 'open', name: 'Открыть заметку', description: null, icon: null, here: true, keyboard: false, indicator: false,
     fields: [field('vault', 'text', { required: true }), field('file', 'text', { default: 'Inbox' })] },
-  { id: 'mac', name: 'Только Mac', description: null, icon: null, here: false, keyboard: false, fields: [] }],
+  { id: 'mac', name: 'Только Mac', description: null, icon: null, here: false, keyboard: false, indicator: false, fields: [] }],
 };
 
 // числа по очереди - предсказуемые uid
@@ -90,5 +90,20 @@ group('описание действия плагина', () => {
     c.pages[1]!.keys[0]!.hold.push(a());
     expect(usages(c, 'deckling.obsidian')).toEqual([{ page: 0, key: 2, text: 'Медиа · кнопка 2' }, { page: 1, key: 1, text: 'Страница 2 · кнопка 1' }]);
     expect(usages(c, 'deckling.spotify')).toEqual([]);
+  });
+});
+
+group('состояние на колпачке', () => {
+  it('первое действие плагина с подписью или картинкой', () => {
+    const b = emptyBinding();
+    const st = (title: string | null, image: string | null = null) => ({ title, image, on: false, color: null, pattern: null });
+    b.tap = [newPluginAction('x', 'a', seq(0.1)), newPluginAction('x', 'b', seq(0.2))];
+    b.hold = [newPluginAction('x', 'c', seq(0.3))];
+    const [u1, u2] = [b.tap[0], b.tap[1]].map(a => (a as PluginStep).uid);
+    const u3 = (b.hold[0] as PluginStep).uid;
+    expect(stateOf(b, {})).toBeUndefined();
+    expect(stateOf(b, { [u3!]: st('Hold') })?.title).toBe('Hold');
+    expect(stateOf(b, { [u1!]: st(null), [u2!]: st('Song 2'), [u3!]: st('Hold') })?.title).toBe('Song 2');   // пустое - не в счёт
+    expect(stateOf(b, { [u1!]: st(null, 'data:image/png;base64,AA') })?.image).toBe('data:image/png;base64,AA');
   });
 });

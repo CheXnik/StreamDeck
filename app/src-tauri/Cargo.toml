@@ -1,6 +1,6 @@
 [package]
 name = "streamdeck"
-version = "0.14.0"
+version = "0.15.0"
 description = "Программа для StreamDeck на ESP32-C3: бинды кнопок по страницам, подсветка"
 edition = "2021"
 
@@ -22,6 +22,11 @@ png = "0.18"                                          # скриншоты: PNG 
 tauri-plugin-dialog = "2"                             # окно: выбрать папку скриншотов и файл звука
 tauri-plugin-clipboard-manager = "2"                  # скриншот в буфер обмена
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }   # плагины .deckling - zip; flate2 с zlib-rs уже был в сборке
+rquickjs = { version = "0.15", features = ["loader"] }  # код плагинов (plugin.js) - QuickJS в процессе --plugin-host (host/)
+ureq = { version = "3", default-features = false, features = ["native-tls"] }   # sd.fetch и вход OAuth: HTTPS системным TLS (Security.framework, SChannel)
+url = "2.5.9"                                         # адреса sd.fetch и OAuth (уже был в сборке через Tauri)
+sha2 = "0.11.3"                                       # OAuth PKCE: S256 (уже был в сборке)
+getrandom = "0.3"                                     # OAuth PKCE, crypto.getRandomValues в плагинах (уже был в сборке)
 
 [dev-dependencies]
 jsonschema = { version = "0.66", default-features = false }   # тест: проверка манифеста в plugins.rs согласна с sdk/manifest.schema.json
@@ -37,6 +42,7 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Gdi",
     "Win32_Devices_Display",
     "Win32_Media_Multimedia",
+    "Win32_Security_Credentials",
     "Win32_System_SystemInformation",
     "Win32_UI_HiDpi",
     "Win32_UI_WindowsAndMessaging",
@@ -57,3 +63,4 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 objc2-screen-capture-kit = { version = "0.3", default-features = false, features = [
     "std", "SCScreenshotManager", "SCShareableContent", "SCStream", "block2", "objc2-core-foundation", "objc2-core-graphics",
 ] }
+security-framework = "3.7.0"                          # секреты и токены плагинов - в Связке ключей (его же берёт native-tls)

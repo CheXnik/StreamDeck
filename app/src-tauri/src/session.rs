@@ -6,18 +6,20 @@
 // из нажатия: пока кнопку держат, страницу могли переключить (PROTOCOL.md).
 // Удержание действует, пока кнопку держат (actions.rs): отпустили - Session шлёт конец удержания.
 //
-// Лента - четыре слоя, верхний закрывает нижние:
+// Лента - пять слоёв, верхний закрывает нижние:
 //   1. заливка из окна, пока настраивают цвета: белым (баланс белого) или палитрой (выравнивание цветов).
 //      Снимается в окне или сменой страницы;
 //   2. светодиоды удержания - горят, пока держат кнопку;
 //   3. индикаторы - светодиоды, зажжённые действиями «Светодиод». Горят на всех страницах, пока их не погасят:
 //      повторным нажатием (режим вкл/выкл), действием «погасить» или «погасить все индикаторы».
 //      Изменил или удалил такое действие в настройках - его индикаторы гаснут сами;
-//   4. подсветка страницы - своя у страницы или точки с номером страницы.
-// Если нет ни заливки, ни удержания, ни индикаторов, ни своей подсветки - ленту рисует плата сама (команда auto): так она
+//   4. плагины - светодиоды действий-индикаторов плагинов (setState { on }), пока их экземпляр видим
+//      (plugin_host.rs считает слой целиком и присылает его);
+//   5. подсветка страницы - своя у страницы или точки с номером страницы.
+// Если нет ни заливки, ни удержания, ни индикаторов, ни плагинов, ни своей подсветки - ленту рисует плата сама (команда auto): так она
 // меняет точки страниц мгновенно, не дожидаясь программы. Иначе программа шлёт все 5 светодиодов, а точки
 // страниц рисует так же, как плата.
-use crate::actions::{Hold, Job};
+use crate::actions::{At, Hold, Job, Reply, Trigger};
 use crate::config::{color, Action, Config, Led, LedMode, MAX_PAGES, NUM_KEYS, NUM_LEDS};
 use crate::protocol::{self, DeckState, FromDeck, KeyEvent, PROTOCOL_VERSION};
 use crate::state::Level;
@@ -75,6 +77,7 @@ pub struct Session {
     pub fill: Fill,                      // лента залита из окна (настройка цветов)
     pub bt: bool,                        // плата подключена к компьютеру как Bluetooth-клавиатура
     overlay: [Option<Look>; NUM_LEDS],   // индикаторы
+    plugins: [Option<Look>; NUM_LEDS],   // светодиоды плагинов (видимые индикаторы)
     held_leds: Vec<(u8, [Option<Look>; NUM_LEDS])>, // светодиоды удержания: кнопка и её светодиоды, последняя - сверху
     awaiting_set: bool,                  // отправили set, ждём state в ответ
     press_page: [Option<u8>; NUM_KEYS], // на какой странице нажали кнопку
@@ -91,6 +94,7 @@ impl Session {
             fill: Fill::Off,
             bt: false,
             overlay: [None; NUM_LEDS],
+            plugins: [None; NUM_LEDS],
             held_leds: vec![],
             awaiting_set: false,
             press_page: [None; NUM_KEYS],
@@ -113,7 +117,10 @@ impl Session {
 
     fn end_hold(&mut self, i: usize) -> Option<Out> {
         std::mem::take(&mut self.holding[i])
-            .then(|| Out::Run(Job { actions: vec![], what: format!("Кнопка {}: удержание закончилось", i + 1), hold: Hold::End(i as u8 + 1) }))
+            .then(|| {
+                let what = format!("Кнопка {}: удержание закончилось", i + 1);
+                Out::Run(Job { actions: vec![], what, hold: Hold::End(i as u8 + 1), at: At::default(), reply: Reply::default() })
+            })
     }
 
     pub fn on_message(&mut self, msg: FromDeck, cfg: &Config) -> Vec<Out> {
@@ -261,6 +268,12 @@ impl Session {
         self.refresh(cfg, false)
     }
 
+    /// Слой плагинов целиком (plugin_host.rs): светодиоды видимых индикаторов
+    pub fn set_plugin_leds(&mut self, leds: [Option<Look>; NUM_LEDS], cfg: &Config) -> Vec<Out> {
+        self.plugins = leds;
+        self.refresh(cfg, false)
+    }
+
     /// «Залить ленту белым» / «Показать палитру» из окна
     pub fn set_fill(&mut self, fill: Fill, cfg: &Config) -> Vec<Out> {
         self.fill = fill;
@@ -292,7 +305,8 @@ impl Session {
             Fill::Off => {}
         }
         let custom = cfg.pages.get(self.page as usize).and_then(|p| p.leds.as_ref());
-        if custom.is_none() && self.overlay.iter().all(Option::is_none) && self.held_leds.is_empty() {
+        let nothing = |l: &[Option<Look>; NUM_LEDS]| l.iter().all(Option::is_none);
+        if custom.is_none() && nothing(&self.overlay) && nothing(&self.plugins) && self.held_leds.is_empty() {
             return None;
         }
         let dots = page_dots(cfg, self.page, self.max_pages());
@@ -302,6 +316,7 @@ impl Session {
                 .rev()
                 .find_map(|(_, l)| l[i])
                 .or(self.overlay[i])
+                .or(self.plugins[i])
                 .or_else(|| custom.and_then(|l| l.get(i)).map(Look::from_led))
                 .unwrap_or(Look::solid(dots[i]))
         }))
@@ -361,16 +376,17 @@ impl Session {
         let Some(b) = cfg.binding(page as usize, i) else { return out };
         let page_name = &cfg.pages[page as usize].name;
         let place = format!("Кнопка {k} · {page_name}");
+        let at = |trigger| At { key: k, page: page + 1, trigger };
 
         match e {
             KeyEvent::Down => {
                 if b.is_empty() {
                     out.push(Out::Log(Level::Info, format!("{place}: ничего не назначено")));
                 }
-                out.extend(job(&b.press, &place, "нажатие"));
+                out.extend(job(&b.press, &place, "нажатие", at(Trigger::Press)));
             }
             KeyEvent::Hold => {
-                if let Some(Out::Run(mut j)) = job(&b.hold, &place, "удержание") {
+                if let Some(Out::Run(mut j)) = job(&b.hold, &place, "удержание", at(Trigger::Hold)) {
                     j.hold = Hold::Start(k);
                     self.holding[i] = true;
                     out.push(Out::Run(j));
@@ -379,9 +395,9 @@ impl Session {
             KeyEvent::Up => {
                 // удержания на кнопке нет - долгое нажатие тоже считается коротким, иначе оно просто потеряется
                 if !held || b.hold.is_empty() {
-                    out.extend(job(&b.tap, &place, "короткое нажатие"));
+                    out.extend(job(&b.tap, &place, "короткое нажатие", at(Trigger::Tap)));
                 }
-                out.extend(job(&b.release, &place, "отпускание"));
+                out.extend(job(&b.release, &place, "отпускание", at(Trigger::Release)));
             }
         }
         out
@@ -402,8 +418,8 @@ impl Session {
     }
 }
 
-fn job(list: &[Action], place: &str, trigger: &str) -> Option<Out> {
-    (!list.is_empty()).then(|| Out::Run(Job { actions: list.to_vec(), what: format!("{place}: {trigger}"), hold: Hold::No }))
+fn job(list: &[Action], place: &str, trigger: &str, at: At) -> Option<Out> {
+    (!list.is_empty()).then(|| Out::Run(Job { actions: list.to_vec(), what: format!("{place}: {trigger}"), hold: Hold::No, at, reply: Reply::default() }))
 }
 
 /// led: 0 - все светодиоды, 1..5 - один
@@ -786,6 +802,26 @@ mod tests {
         s.reset(); // USB выдернули
         let sent = sends(&s.on_message(state(&cfg, 1), &cfg)); // и вставили
         assert_eq!(sent[0], led_cmd(0, PURPLE));
+    }
+
+    // Слой плагинов: выше точек страниц, ниже индикаторов; погас - ленту снова рисует плата
+    #[test]
+    fn plugin_leds_between_indicators_and_dots() {
+        let cfg = config();
+        let mut s = connected(&cfg);
+        let green = Look::solid(0x1DB954);
+        let mut layer = [None; NUM_LEDS];
+        layer[1] = Some(green);
+        let sent = sends(&s.set_plugin_leds(layer, &cfg));
+        assert_eq!(sent.len(), 5);
+        assert_eq!(sent[1], led_cmd(1, green));
+        assert_eq!(s.strip_colors(&cfg), vec![0x0060FF, 0x1DB954, 0, 0, 0]);
+        // индикатор «Светодиод» закрывает светодиод плагина, погас - плагин снова виден
+        s.led_action(2, PURPLE, LedMode::On, &cfg).unwrap();
+        assert_eq!(s.strip_colors(&cfg)[1], 0x8000FF);
+        s.led_action(2, PURPLE, LedMode::Off, &cfg).unwrap();
+        assert_eq!(s.strip_colors(&cfg)[1], 0x1DB954);
+        assert_eq!(sends(&s.set_plugin_leds([None; NUM_LEDS], &cfg)), vec![protocol::auto()]);
     }
 
     // Удалил или поменял действие «Светодиод» - его индикатор не должен остаться гореть

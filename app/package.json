@@ -1,7 +1,7 @@
 {
   "name": "streamdeck-app",
   "private": true,
-  "version": "0.14.0",
+  "version": "0.15.0",
   "type": "module",
   "scripts": {
     "tauri": "tauri",
@@ -11,7 +11,7 @@
     "web:build": "npm run check && vite build",
     "demo": "vite --mode demo",
     "demo:build": "vite build --mode demo --outDir dist-demo",
-    "check": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json && tsc --noEmit -p tsconfig.node.json",
+    "check": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p ../plugins",
     "test": "vitest run",
     "firmware": "tsx scripts/firmware.ts",
     "plugins": "tsx scripts/plugins.ts",
@@ -31,6 +31,7 @@
     "@tauri-apps/cli": "^2.13.0",
     "@types/node": "^20.19.0",
     "@types/three": "0.187.0",
+    "esbuild": "^0.28.2",
     "fflate": "^0.8.4",
     "playwright-core": "^1.66.1",
     "tsx": "^4.23.16",

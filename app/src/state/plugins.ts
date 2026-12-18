@@ -1,16 +1,25 @@
 // ================================================ // ПЛАГИНЫ: СОСТОЯНИЕ
 // Установленные плагины - от программы (get_state, потом list_plugins после каждой установки и удаления).
-// Включён ли плагин - в настройках (config.plugins: нет записи - включён), его правит окно, как всё остальное.
-// Установка из файла: выбрать .deckling → read_plugin (что в нём, какие разрешения) → окно установки → install_plugin
+// Включён ли плагин и его общие настройки - в настройках (config.plugins: нет записи - включён), их правит окно, как всё
+// остальное; программа перезапускает процесс плагина, когда его настройки поменялись.
+// Установка из файла: выбрать .deckling → read_plugin (что в нём, какие разрешения) → окно установки → install_plugin.
+// Плагины с кодом (0.15.0): состояние экземпляров на колпачках (plugin_state), их процессы (plugin_runtime), секреты
+// и вход в аккаунт (в Связке ключей - окно знает только, заполнено ли), списки для полей select { list }
 import { signal } from '@preact/signals';
 import { invoke } from '../api/tauri';
 import type { PluginInfo } from '../gen/PluginInfo';
+import type { PluginKeyState } from '../gen/PluginKeyState';
+import type { PluginOption } from '../gen/PluginOption';
 import type { PluginPreview } from '../gen/PluginPreview';
+import type { PluginRuntime } from '../gen/PluginRuntime';
+import type { PluginSecrets } from '../gen/PluginSecrets';
+import type { PluginStateNote } from '../gen/PluginStateNote';
+import type { JsonValue } from '../gen/serde_json/JsonValue';
 import { imgKey, isOn } from '../lib/plugins';
 import { store } from '../lib/platform';
 import { toast } from '../ui/toast';
 import { C } from './app';
-import { save } from './config';
+import { save, saveNow } from './config';
 import { appImgs } from './logos';
 import { plugSel } from './ui';
 
@@ -126,4 +135,137 @@ export async function removePlugin(id: string): Promise<void> {
   } finally {
     pluginBusy.value = false;
   }
+}
+
+// ---------- состояние экземпляров: подпись и картинка на колпачке ----------
+/** uid экземпляра -> его состояние (setState в коде плагина) */
+export const pluginStates = signal<Record<string, PluginKeyState>>({});
+/** Картинки состояний (data:), загруженные в <img> - их рисуют колпачки 3D и плитки */
+export const stateImgs = signal<Record<string, HTMLImageElement>>({});
+
+export function setPluginStates(list: PluginStateNote[]): void {
+  pluginStates.value = Object.fromEntries(list.filter(n => n.state).map(n => [n.uid, n.state!]));
+  for (const n of list) if (n.state?.image) loadStateImage(n.state.image);
+}
+
+export function onPluginState(n: PluginStateNote): void {
+  const m = { ...pluginStates.peek() };
+  if (n.state) m[n.uid] = n.state; else delete m[n.uid];
+  pluginStates.value = m;
+  if (n.state?.image) loadStateImage(n.state.image);
+}
+
+function loadStateImage(src: string): void {
+  if (stateImgs.peek()[src]) return;
+  const im = new Image();
+  im.onload = () => {
+    // те, что больше никто не показывает (прошлые обложки), - выбросить
+    const used = new Set(Object.values(pluginStates.peek()).map(s => s.image));
+    const imgs = Object.fromEntries(Object.entries(stateImgs.peek()).filter(([k]) => used.has(k)));
+    imgs[src] = im;
+    stateImgs.value = imgs;
+  };
+  im.src = src;
+}
+
+// ---------- процессы ----------
+export const pluginRuntime = signal<PluginRuntime[]>([]);
+export const runtimeOf = (id: string): PluginRuntime | undefined => pluginRuntime.value.find(r => r.id === id);
+
+/** «Перезапустить» на карточке: снять паузу после падений */
+export function restartPlugin(id: string): void {
+  invoke('restart_plugin', { id }).catch(e => toast(String(e)));
+}
+
+// ---------- общие настройки плагина ----------
+type Values = { [key: string]: JsonValue };
+
+/** Значения общих настроек плагина (без секретов и входов - они в Связке ключей) */
+export const pluginSettings = (id: string): Values => C().plugins[id]?.settings || {};
+
+export function setPluginSetting(id: string, key: string, v: JsonValue): void {
+  const c = C();
+  const e = (c.plugins[id] ||= { enabled: true, settings: {} });
+  e.settings[key] = v;
+  save();
+}
+
+// ---------- секреты и вход ----------
+/** id плагина -> какие secret заполнены и в какие oauth вошли */
+export const secrets = signal<Record<string, PluginSecrets>>({});
+/** Вход, который идёт: "плагин/поле" */
+export const signingIn = signal('');
+
+export async function loadSecrets(id: string): Promise<void> {
+  try {
+    secrets.value = { ...secrets.peek(), [id]: await invoke('plugin_secrets', { id }) };
+  } catch (e) {
+    toast(String(e));
+  }
+}
+
+export async function saveSecret(id: string, key: string, value: string | null): Promise<void> {
+  try {
+    await invoke('set_plugin_secret', { id, key, value });
+    toast(value ? 'Сохранено в Связке ключей' : 'Удалено из Связки ключей');
+  } catch (e) {
+    toast(String(e));
+  }
+  await loadSecrets(id);
+}
+
+/** «Войти»: настройки (Client ID) - программе сразу, потом браузер; ответ придёт, когда человек войдёт */
+export async function signIn(id: string, key: string): Promise<void> {
+  if (signingIn.peek()) return;
+  await saveNow();
+  signingIn.value = id + '/' + key;
+  try {
+    await invoke('plugin_sign_in', { id, key });
+    toast('Вход выполнен');
+  } catch (e) {
+    toast(String(e));
+  } finally {
+    signingIn.value = '';
+    await loadSecrets(id);
+  }
+}
+
+export async function signOut(id: string, key: string): Promise<void> {
+  try {
+    await invoke('plugin_sign_out', { id, key });
+  } catch (e) {
+    toast(String(e));
+  }
+  await loadSecrets(id);
+}
+
+// ---------- списки для полей ----------
+/** Список из кода плагина: пункты, ошибка или «загружается». Ключ - listKey */
+export interface ListState { items?: PluginOption[]; error?: string; loading?: boolean }
+export const lists = signal<Record<string, ListState>>({});
+export const listKey = (plugin: string, list: string, values: Values): string => plugin + '\n' + list + '\n' + JSON.stringify(values);
+
+/** Попросить список у плагина (запустит его процесс). Уже есть или грузится - не просить снова, если не again */
+export async function loadList(plugin: string, list: string, action: string | null, values: Values, again = false): Promise<void> {
+  const k = listKey(plugin, list, values), cur = lists.peek()[k];
+  if (cur && (cur.loading || !again)) return;
+  const set = (v: ListState) => { lists.value = { ...lists.peek(), [k]: v }; };
+  set({ loading: true, items: cur?.items });
+  try {
+    set({ items: await invoke('plugin_list', { plugin, list, action, settings: values }) });
+  } catch (e) {
+    set({ error: String(e) });
+  }
+}
+
+/** Название пункта списка по значению - из любого уже полученного списка этого плагина (сводка действия: имя плейлиста
+ *  вместо ссылки spotify:…) */
+export function optionLabel(plugin: string, list: string, value: string): string | undefined {
+  const head = plugin + '\n' + list + '\n';
+  for (const [k, st] of Object.entries(lists.value)) {
+    if (!k.startsWith(head)) continue;
+    const o = st.items?.find(i => i.value === value);
+    if (o) return o.label;
+  }
+  return undefined;
 }
