@@ -188,6 +188,7 @@ scripts/signing-cert.sh   # создаст сертификат и спроси�
 | `src-tauri/src/main.rs` | окно, трей, команды окна |
 | `src-tauri/src/window_win.rs`, `glass_win.rs` | Windows: когда окно создавать и выгружать; стекло и размытие |
 | `src-tauri/src/deck.rs` | связь с платой: поиск порта, переподключение, пинг |
+| `src-tauri/src/port_win.rs` | Windows: порт платы, в котором чтение и запись не ждут друг друга |
 | `src-tauri/src/session.rs` | что ответить плате и что выполнить на её сообщения (бинды) |
 | `src-tauri/src/actions.rs` | выполнение действий: клавиши, программы, команды, медиа |
 | `src-tauri/src/hotkey.rs` | разбор `cmd+shift+4`, коды клавиш macOS и Windows |

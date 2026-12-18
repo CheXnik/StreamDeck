@@ -47,6 +47,7 @@ cargo test real_music -- --ignored --nocapture     # настоящий звук
 cargo test packed_plugins -- --ignored --nocapture # файлы из npm run plugins открываются и проходят установку, как от человека
 cargo test official_plugins_run -- --ignored --nocapture   # код своих плагинов (после npm run plugins) в настоящем QuickJS: ежедневная заметка Obsidian, Spotify без входа, команды Raycast этого компьютера
 python3 -I ../claude-docs/raycast-builtins.py      # встроенные команды Raycast из его кода -> константа RAYCAST в ../plugins/raycast/src/builtins.ts
+cargo test real_port -- --ignored --nocapture      # Windows: за сколько пинг уходит настоящей плате, старым портом и новым. Программу закрыть (трей → Выход)
 # с Windows: проверить, что код для Mac компилируется (запустить нельзя). Нужно: rustup target add aarch64-apple-darwin.
 # --config подменяет сборку кусочка на Objective-C (для неё нужен SDK Apple) - при проверке типов он не нужен
 cargo check --target aarch64-apple-darwin --all-targets --config 'target.aarch64-apple-darwin.objc2_exception_helper_0_1.rustc-link-search=[]'
@@ -84,6 +85,7 @@ swift scripts/dmg-background.swift [предпросмотр.png]   # фон о�
 | `thumb.rs` | уменьшить PNG до 64 px: значки пунктов списков из кода плагинов (раньше — значки расширений Raycast) |
 | `glass_win.rs` | стекло на Windows 11: размытие того, что за окном, слоем Windows.UI.Composition; слежение за «Эффектами прозрачности» |
 | `window_win.rs` | окно на Windows: создать, держать наготове, уничтожить; место окна, что страница сохранила |
+| `port_win.rs` | порт платы на Windows: чтение и запись не ждут друг друга |
 | `hotkey.rs` | разбор `cmd+shift+4` → модификаторы + клавиша, коды клавиш macOS, Windows и HID (не зависят от раскладки) |
 | `lang.rs` | языки ввода macOS (Carbon TIS): список включённых, переключение |
 | `shot.rs` | скриншот: общее и проверяемое тестами (номера мониторов, имя файла, пиксели, поворот, PNG), местное время |
@@ -245,6 +247,10 @@ CSS у каждого компонента свой, собирает Vite. Ра
   RTS=false, затем DTR=false — иначе плата держится в сбросе.
 - `hello` при открытии и повторно раз в 2 с, пока нет `state`; через 6 с молчания — подсказка в окне.
 - Любая отправка держит связь; если 1 с ничего не слали — `ping` (плата отваливается через 3 с тишины).
+- **На Windows порт открывает `port_win.rs` (0.19.1), а не `serialport::new(…).open()`.** Тот открывает порт без
+  `FILE_FLAG_OVERLAPPED`, и Windows выполняет чтение и запись строго по очереди, даже через `try_clone`. `deck-read` почти
+  всё время ждёт данных, поэтому каждая команда ждала конца чтения (до 200 мс), а пинг иногда проигрывал очередь много раз
+  подряд, до 8 с, — синяя волна. Не возвращать. Тест — `port_win::tests::write_does_not_wait_for_read`.
 - Обрыв — переоткрывать раз в секунду. При потере связи `Session::reset()` заканчивает все удержания (иначе клавиши останутся зажатыми).
 - Плата засыпает, если не слышит программу `device.sleepSec` секунд (5–300, по умолчанию 10; «Настройки» → «Сон»; плате —
   полем `sleep` в `set`, с протокола 8), и уходит из USB, будит её только кнопка (любая). Поэтому «Плата не найдена»

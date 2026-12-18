@@ -30,6 +30,8 @@ mod net;
 mod oauth;
 mod plugin_host;
 mod plugins;
+#[cfg(windows)]
+mod port_win;
 mod protocol;
 mod raycast;
 mod secrets;

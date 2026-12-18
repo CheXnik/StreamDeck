@@ -611,10 +611,16 @@ fn find_deck() -> Result<String, String> {
         .ok_or_else(|| "Плата не найдена: подключи её по USB. Если подключена, она спит - нажми любую её кнопку".into())
 }
 
+// На Windows порт свой (port_win.rs): у обычного порта serialport пинг ждёт, пока закончится чтение
+#[cfg(windows)]
+use crate::port_win::open as open_port;
+#[cfg(not(windows))]
+fn open_port(path: &str, timeout: Duration) -> serialport::Result<Box<dyn SerialPort>> {
+    serialport::new(path, 115_200).timeout(timeout).open()
+}
+
 fn open(path: &str) -> Result<Box<dyn SerialPort>, String> {
-    let mut port = serialport::new(path, 115_200)
-        .timeout(READ_TIMEOUT)
-        .open()
+    let mut port = open_port(path, READ_TIMEOUT)
         .map_err(|e| format!("Порт {path} не открывается: {e}. Если он открыт в мониторе порта - закрой монитор"))?;
     // RTS=1 при DTR=0 держит плату в сбросе: сначала RTS, потом DTR (PROTOCOL.md).
     // Ошибки не страшны: у ненастоящих портов (тесты) этих линий нет
