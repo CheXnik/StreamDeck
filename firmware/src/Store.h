@@ -22,6 +22,7 @@ struct Settings {
   uint8_t pressFx = PRESS_FX;         // эффект нажатия (PressFx), 0 - нет
   CRGB pressColor = CRGB(PRESS_COLOR);
   uint16_t pressMs = PRESS_MS;
+  uint16_t sleepSec = SLEEP_SEC;      // столько секунд без программы - уснуть (sleepTick)
 };
 
 extern Settings cfg;

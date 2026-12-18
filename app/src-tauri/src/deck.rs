@@ -5,7 +5,7 @@
 // Прошить плату (flash.rs): порт отпускается, прошивка идёт в своём потоке, потом связь - заново, как после обрыва.
 // Журнал платы (boardlog.rs): забирается командой log кусками - следующий кусок просится, когда пришёл прошлый.
 // «Усыпить плату»: команда sleep - плата засыпает и уходит из USB, программа ждёт её, как после обрыва.
-// Так же плата засыпает сама, если 10 с не слышит программу.
+// Так же плата засыпает сама, если не слышит программу дольше device.sleepSec (по умолчанию 10 с).
 use crate::actions::Job;
 use crate::boardlog::{BoardLog, Dump};
 use crate::diag;
@@ -262,9 +262,9 @@ impl Deck {
         if matches!(msg, FromDeck::Sleep) {
             diag::info("deck", "board says it is going to sleep");
             if self.sleeping.is_none() {
-                // не просили: плата 10 с не слышала программу (та подвисла или порт молчал) и засыпает сама.
+                // не просили: плата sleepSec не слышала программу (та подвисла или порт молчал) и засыпает сама.
                 // Пропавший следом порт - тоже сон, а не обрыв
-                diag::warn("deck", "the board is going to sleep on its own: it did not hear the app for over 10 s");
+                diag::warn("deck", "the board is going to sleep on its own: it did not hear the app for too long (sleepSec)");
                 self.sleeping = Some((Instant::now(), self.conn.as_ref().map(|c| c.gen).unwrap_or_default()));
                 self.hub.update_status(|s| s.asleep = true);
             }
@@ -573,7 +573,7 @@ pub fn list_ports() -> Vec<PortInfo> {
         .collect()
 }
 
-// Спящая плата уходит из USB (10 с без программы или по команде) - для компьютера она выглядит выдернутой
+// Спящая плата уходит из USB (sleepSec без программы или по команде) - для компьютера она выглядит выдернутой
 fn find_deck() -> Result<String, String> {
     list_ports()
         .into_iter()
@@ -870,7 +870,7 @@ mod tests {
         assert!(!lines.iter().any(|l| l.text.starts_with("Связь с платой потеряна")), "сон - не обрыв связи");
     }
 
-    // Плата уснула сама (10 с не слышала программу), не дожидаясь команды: пропавший следом порт - тоже сон, а не обрыв
+    // Плата уснула сама (sleepSec не слышала программу), не дожидаясь команды: пропавший следом порт - тоже сон, а не обрыв
     #[test]
     fn board_sleeps_on_its_own() {
         let (mut board, mut slave) = TTYPort::pair().expect("псевдотерминал");

@@ -191,7 +191,7 @@ void showLeds() {
 
 // ================================================ // СОН
 // Плата засыпает в двух случаях:
-//   - программы нет SLEEP_MS подряд и кнопки не трогают (программа не запущена, компьютер спит или выключен, а USB
+//   - программы нет cfg.sleepSec секунд подряд (настройка sleep, по умолчанию SLEEP_SEC = 10) и кнопки не трогают (программа не запущена, компьютер спит или выключен, а USB
 //     по-прежнему даёт питание);
 //   - программа велела (команда sleep, кнопка «Усыпить плату»).
 // Перед сном лента гаснет, Bluetooth выключается целиком вместе с радио, плата уходит из USB (порт пропадает,
@@ -221,11 +221,11 @@ static void waitKeysUp() {
   }
 }
 
-// why - для журнала (LG_SLEEP): 0 - программы нет SLEEP_MS, 1 - команда программы. Не возвращается: после сна - перезагрузка
+// why - для журнала (LG_SLEEP): 0 - программы нет cfg.sleepSec, 1 - команда программы. Не возвращается: после сна - перезагрузка
 static void sleepNow(uint8_t why) {
-  logEv(LG_SLEEP, why);
+  logEv(LG_SLEEP, why, why ? 0 : cfg.sleepSec);
   hostSleep();
-  delay(20);                                 // чтобы строка успела уйти в программу или монитор порта
+  hostFlush(50);                             // чтобы строка успела уйти в программу или монитор порта
   storeFlush();
   fill_solid(leds, NUM_LEDS, CRGB::Black);
   showLeds();
@@ -268,14 +268,14 @@ void appSleep() {
   sleepNow(1);
 }
 
-// Причина не спать: программа на связи или кнопку держат. Отпустили - отсчёт SLEEP_MS заново
+// Причина не спать: программа на связи или кнопку держат. Отпустили - отсчёт cfg.sleepSec заново
 void sleepTick() {
-  if (!SLEEP_MS) return;
+  if (!SLEEP_SEC) return;
   uint32_t ms = millis();
   bool busy = hostConnected();
   for (const Key& k : keys) busy |= k.down();
   if (busy) awakeAt = ms;
-  else if (ms - awakeAt >= SLEEP_MS) sleepNow(0);
+  else if (ms - awakeAt >= cfg.sleepSec * 1000UL) sleepNow(0);
 }
 
 

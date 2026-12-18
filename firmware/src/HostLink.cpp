@@ -1,6 +1,7 @@
 #include "HostLink.h"
 #include <ArduinoJson.h>
 #include <esp_app_desc.h>
+#include <hal/usb_serial_jtag_ll.h>       // отправка прямо в FIFO порта (ОТПРАВКА)
 #include "App.h"
 #include "Effects.h"
 #include "Store.h"
@@ -21,22 +22,70 @@ static const char* const EVENTS[] = {"", "down", "hold", "up"};   // по пор
 
 
 // ================================================ // ОТПРАВКА
-// Строка уходит одной записью - сообщения не перемешиваются
+// Строки уходят в USB не через Serial.write, а прямо в FIFO порта (64 байта), из loop(), по мере того как компьютер
+// их забирает (txPump). Почему: ядро (HWCDC, Arduino-ESP32 3.1) отдаёт данные в USB из своего прерывания и только
+// пока считает USB подключённым, а решает это по кадрам USB раз в тик FreeRTOS: три тика без нового кадра - «выдернули».
+// Судя по всему, Bluetooth задерживает тики, потом они идут пачкой с одним и тем же кадром, и ядро на миг «теряло» USB: сообщение
+// лежало в его буфере, пока программа не пришлёт что-нибудь, а плата не напишет следующее. Нажатия приходили
+// в программу с опозданием до секунды (до её пинга), down и up - одной пачкой; началось вместе с Bluetooth-клавиатурой.
+// Принимает строки по-прежнему Serial: в эту сторону ошибки нет
+static uint8_t txq[TX_QUEUE];           // кольцо: что ещё не ушло в FIFO порта, целыми строками
+static uint16_t txHead = 0, txLen = 0;
+static uint32_t txStuck = 0;            // stamp(): с какого момента компьютер не забирает (0 - забирает)
+static bool txCut = false;              // выброшенное могло оставить в FIFO начало строки: следующую начать с '\n'
+
+static void txPump() {
+  while (txLen) {
+    if (!usb_serial_jtag_ll_txfifo_writable()) {
+      // Компьютер не забирает (порт закрыт, программы нет): старое не копим - открыв порт, программа получила бы
+      // давние нажатия. Начало строки могло остаться в FIFO - его отрежет '\n' перед следующей (программа его пропустит)
+      if (!txStuck) txStuck = stamp();
+      else if (millis() - txStuck >= TX_STALE_MS) { txLen = 0; txCut = true; txStuck = 0; }
+      return;
+    }
+    txStuck = 0;
+    // По 63 байта: неполный пакет уходит сразу, а полный (64) порт считает незаконченным и ждёт продолжения
+    uint16_t n = txLen < 63 ? txLen : 63;
+    if (n > TX_QUEUE - txHead) n = TX_QUEUE - txHead;   // до конца кольца, остальное - следующим пакетом
+    int w = usb_serial_jtag_ll_write_txfifo(txq + txHead, n);
+    if (w <= 0) return;
+    usb_serial_jtag_ll_txfifo_flush();
+    txHead = (txHead + w) % TX_QUEUE;
+    txLen -= w;
+  }
+  txStuck = 0;
+}
+
+// Строка - целиком в очередь и сразу в порт, сколько влезет. Не влезла - выбросить целиком: компьютер не забирает,
+// ждать нельзя - подвиснут кнопки и лента
+static bool txPut(const String& s) {
+  uint16_t len = s.length() + (txCut ? 1 : 0);
+  if (len > TX_QUEUE - txLen) return false;
+  auto put = [](uint8_t c) { txq[(txHead + txLen++) % TX_QUEUE] = c; };
+  if (txCut) { put('\n'); txCut = false; }
+  for (char c : s) put(c);
+  txPump();
+  return true;
+}
+
 static void send(JsonDocument& doc) {
   String s;
   serializeJson(doc, s);
   s += '\n';
-  Serial.write((const uint8_t*)s.c_str(), s.length());
+  txPut(s);
 }
 
-// Длинная строка (кусок журнала): подождать места в буфере порта, но не дольше 100 мс. Без ожидания при
-// setTxTimeoutMs(0) не влезший хвост выбросился бы, и программа получила бы обрезанный JSON
+// Длинная строка (кусок журнала): подождать места в очереди, но не дольше 100 мс - иначе она выбросилась бы
 static void sendWait(JsonDocument& doc) {
   String s;
   serializeJson(doc, s);
   s += '\n';
-  for (uint32_t t = millis(); Serial.availableForWrite() < (int)s.length() && millis() - t < 100;) delay(1);
-  Serial.write((const uint8_t*)s.c_str(), s.length());
+  for (uint32_t t = millis(); s.length() + 1 > TX_QUEUE - txLen && millis() - t < 100;) { txPump(); delay(1); }
+  txPut(s);
+}
+
+void hostFlush(uint32_t ms) {
+  for (uint32_t t = millis(); (txLen || !usb_serial_jtag_ll_txfifo_writable()) && millis() - t < ms;) { txPump(); delay(1); }
 }
 
 static void sendError(const char* e, const char* cmd = nullptr) {
@@ -242,13 +291,13 @@ void hostBegin() {
   for (uint8_t i = 0; i < FW_ID_BYTES; i++) sprintf(buildId + i * 2, "%02x", sha[i]);
 
   Serial.setRxBufferSize(1024);          // запас, если программа пришлёт пачку команд
-  Serial.setTxBufferSize(1024);
-  Serial.begin(115200);                  // у USB-порта скорость ни на что не влияет
-  Serial.setTxTimeoutMs(0);              // порт никто не читает - не ждать, а выбросить: иначе кнопки и лента подвиснут
+  Serial.begin(115200);                  // у USB-порта скорость ни на что не влияет. Serial только принимает: отправка - txPump
+  Serial.setTxTimeoutMs(0);              // на всякий случай: если что-то всё же напишет в Serial - не ждать
   hostState(LS_BOOT);
 }
 
 void hostTick() {
+  txPump();                              // что не влезло в порт с прошлого раза
   // строка за строкой. '\r' тоже конец строки: программа может слать "\r\n"
   while (Serial.available()) {
     char c = Serial.read();

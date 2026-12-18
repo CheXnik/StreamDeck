@@ -15,6 +15,7 @@ const KEY_X = [39.9509, 58.9509, 77.9509];         // столбцы кнопо�
 const KEY_Y = [38.9018, 19.9018];                  // ряд 1-2-3 (дальний), ряд 4-5-6 (у ленты)
 const KEY_TOP = 11.5333;                           // плоский верх колпачка (низ - 7.0)
 const TOP_SIZE = 15.0;                             // наклейка с подписью: верх колпачка 15.3 мм, углы R 1.9
+const LABEL_R = 58;                                // скругление рамки на холсте подписи 512×512 (как углы колпачка)
 const TRAVEL = 2.4;                                // насколько уходит нажатая кнопка
 const PLATE_TOP = 3.0;                             // верх корпуса под колпачками: дырки 14×14 мм под переключатели
 const LED_X = [44.9364, 51.9364, 58.9364, 65.9364, 72.9364]; // окошки ленты 5×5 мм, светодиод 1 слева
@@ -42,6 +43,12 @@ const DESK = { edge: 84, thick: 24, round: 2.5 };
 // Лампа над столом: где висит (мм, середина дна - начало), угол конуса, мягкость края, цвет света
 const LAMP = { at: new THREE.Vector3(-70, 262, -46), angle: 0.37, soft: 0.97, color: new THREE.Color('#ffe3c4') };
 const CALM = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+// Сколько пикселей холста видеокарта успевает рисовать: на Retina плотность 2, но в большом окне (5K во весь экран -
+// 14 млн пикселей) M2 давал 40-60 кадров вместо 72, а буферы сглаживания занимали сотни мегабайт. Больше MAX_PIXELS
+// на весь холст - плотность ниже: окно 1280×820 не трогает (4.2 млн), 2560×1380 → 1.3. При 8 млн ракурсы «сверху»
+// и «лента» в большом окне всё ещё проседали до 55 кадров (замерено в WKWebView на M2)
+const MAX_PIXELS = 6e6;
+const pixelRatio = (w, h) => Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(MAX_PIXELS / Math.max(1, w * h)));
 
 const ACCENT = new THREE.Color('#ff6a2b');
 const WHITE = new THREE.Color('#ffffff');
@@ -264,6 +271,33 @@ export async function createDeckView({ model, accent = '#ff6a2b', shot = '' } = 
   const switchMat = molded('#24272c', 0.5, true), stemMat = molded('#c8352e', 0.5);
 
   const keys = [];
+  // наклейка на плоском верху колпачка: холст 512×512 (цвета уже умножены на прозрачность). order - слой поверх подписи
+  const stickerTexture = () => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 512;
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.premultiplyAlpha = true;                       // иначе по краям букв и рамки проступает цвет прозрачных точек
+    return t;
+  };
+  const sticker = (map, i, order) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(TOP_SIZE, TOP_SIZE), new THREE.MeshBasicMaterial({
+      map, transparent: true, depthWrite: false, toneMapped: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+      polygonOffset: true, polygonOffsetFactor: -2 - order, polygonOffsetUnits: -2 - order,
+    }));
+    m.position.set(KEY_X[i % 3], KEY_Y[Math.floor(i / 3)], KEY_TOP + 0.02 + 0.01 * order);
+    m.renderOrder = order;
+    m.userData.k = i + 1;
+    return m;
+  };
+  const frameTex = stickerTexture();                 // рамка одна на все кнопки, цвет - у материала
+  {
+    const g = frameTex.image.getContext('2d');
+    g.strokeStyle = '#ffffff';
+    g.lineWidth = 20;
+    roundRect(g, 12, 12, 512 - 24, 512 - 24, LABEL_R - 12);
+    g.stroke();
+  }
   for (let i = 0; i < 6; i++) {
     const mesh = gltf.scene.getObjectByName('keycap_' + (i + 1));
     if (!mesh || !mesh.isMesh) throw new Error('в модели нет колпачка keycap_' + (i + 1));
@@ -280,19 +314,17 @@ export async function createDeckView({ model, accent = '#ff6a2b', shot = '' } = 
     stem.position.set(KEY_X[i % 3], KEY_Y[Math.floor(i / 3)], 0);
     stem.userData.k = i + 1;
     mesh.add(stem);
-    // наклейка с подписью - на плоском верху колпачка, едет вместе с ним
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 512;
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.premultiplyAlpha = true;                     // иначе по краям букв и рамки проступает цвет прозрачных точек
-    const decal = new THREE.Mesh(new THREE.PlaneGeometry(TOP_SIZE, TOP_SIZE), new THREE.MeshBasicMaterial({
-      map: tex, transparent: true, depthWrite: false, toneMapped: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-    }));
-    decal.position.set(KEY_X[i % 3], KEY_Y[Math.floor(i / 3)], KEY_TOP + 0.02);
-    decal.userData.k = i + 1;
-    mesh.add(decal);
-    keys.push({ mesh, decal, canvas, tex, info: null, drawn: '', travel: 0, glow: 0, hover: false });
+    // наклейка с подписью - на плоском верху колпачка, едет вместе с ним. Поверх - рамка выбранной (акцент) или
+    // удерживаемой (белая) кнопки и номер акцентом: отдельными наклейками, которые только включаются (paintMarks).
+    // Раньше они были нарисованы в самой подписи, и выбор кнопки (нажали другую на плате) перерисовывал две подписи
+    // 512×512 и заново грузил их в видеокарту прямо посреди хода колпачка - кадр 35 мс вместо 14
+    const tex = stickerTexture(), num = stickerTexture();
+    const decal = sticker(tex, i, 0);
+    const frame = sticker(frameTex, i, 1), mark = sticker(num, i, 1);
+    frame.visible = mark.visible = false;
+    mesh.add(decal, frame, mark);
+    keys.push({ mesh, decal, frame, mark, canvas: tex.image, tex, num, info: null, drawn: '', travel: 0, glow: 0, hover: false });
+    drawNumber(keys[i]);
   }
 
   // ---------- лента: за окошками - плотная белая бумага (рассеиватель), светодиоды светят сквозь неё ----------
@@ -464,7 +496,7 @@ export async function createDeckView({ model, accent = '#ff6a2b', shot = '' } = 
     const r = el.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) return;       // вкладка скрыта
     W = r.width; H = r.height;
-    renderer.setSize(W, H, false);
+    renderer.setDrawingBufferSize(W, H, pixelRatio(W, H));   // размер на экране задаёт CSS
     refit();
     // размер холста сбрасывает картинку: рисуем сразу, иначе при растягивании окна мелькает пустота
     cancelAnimationFrame(raf); raf = 0;
@@ -505,14 +537,15 @@ export async function createDeckView({ model, accent = '#ff6a2b', shot = '' } = 
     const on = ghost.value > 0;
     if (esp && esp.visible !== on) {
       esp.visible = on;
-      for (const m of plastics) { m.transparent = on; m.needsUpdate = true; }
+      for (const m of plastics) m.transparent = on;   // шейдер тот же (SEE_THROUGH): меняется только порядок отрисовки
     }
     // почти непрозрачный корпус обязан писать глубину, иначе сквозь стенку проступает нутро
     if (on || was) for (const m of plastics) m.depthWrite = ghost.value < 0.4;
     if (on || was) {
       for (const o of solid) o.castShadow = ghost.value < 0.5;
       const ink = 1 - 0.82 * ghost.value;              // цвет уже умножен на прозрачность - гасим и его
-      for (const k of keys) { k.decal.material.opacity = ink; k.decal.material.color.setScalar(Math.pow(ink, 2.2)); }
+      markInk = ink;
+      for (const k of keys) { k.decal.material.opacity = ink; k.decal.material.color.setScalar(Math.pow(ink, 2.2)); paintMarks(k); }
       espMat.opacity = ghost.value;
       espMat.emissiveIntensity = flashing ? 0.55 + 0.45 * Math.sin(t / 220) : 0;
     }
@@ -624,6 +657,10 @@ export async function createDeckView({ model, accent = '#ff6a2b', shot = '' } = 
     el,
     onPick: null,
     onSnapshot: null,
+    /** нужен ли снимок кадра сейчас (функция окна); нет - вид его и не снимает */
+    shotWanted: null,
+    /** снять кадр для следующего запуска сейчас (окно прячут), если он изменился - ответ придёт в onSnapshot */
+    snapshot() { snapshot(); },
     /** ракурс: home, top, strip, usb, inside (см. VIEWS) */
     setView(name, ms = 850) {
       if (!VIEWS[name]) name = 'home';
@@ -650,13 +687,14 @@ export async function createDeckView({ model, accent = '#ff6a2b', shot = '' } = 
     setPlugged(on) { plugged = !!on; invalidate(); },
     /** плату прошивают: на просвет она пульсирует */
     setFlashing(on) { flashing = !!on; invalidate(); },
-    /** кнопки 1..6: {n, title, icon, glyph, menu, empty, selected, down, held} */
+    /** кнопки 1..6: {n, title, icon, glyph, img, menu, empty, selected, down, held}; img - загруженный логотип программы */
     setKeys(list) {
       list.forEach((info, i) => {
         const k = keys[i];
         if (!k) return;
         k.info = info;
         drawLabel(k);
+        paintMarks(k);
       });
       invalidate();
     },
@@ -714,10 +752,10 @@ export async function createDeckView({ model, accent = '#ff6a2b', shot = '' } = 
     const s = k.info;
     if (!s) return;
     const light = luminance(k.mesh.material.color) > 0.3;
-    const sig = JSON.stringify([s.n, s.title, s.icon, s.glyph, s.menu, s.empty, s.selected, s.held, light]);
+    const sig = JSON.stringify([s.n, s.title, s.icon, s.glyph, s.img ? s.img.src.length + s.img.src.slice(-32) : '', s.menu, s.empty, light]);   // выбор и удержание - не здесь (paintMarks)
     if (sig === k.drawn) return;
     k.drawn = sig;
-    const ctx = k.canvas.getContext('2d'), S = 512, R = 58;
+    const ctx = k.canvas.getContext('2d'), S = 512, R = LABEL_R;
     const ink = light ? '20,22,24' : '255,255,255';
     ctx.clearRect(0, 0, S, S);
     if (s.menu) {                                    // кнопка меню - в косую полоску
@@ -729,15 +767,9 @@ export async function createDeckView({ model, accent = '#ff6a2b', shot = '' } = 
       for (let x = -S; x < S * 2; x += 64) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x - S, S); ctx.stroke(); }
       ctx.restore();
     }
-    if (s.selected || s.held) {
-      ctx.strokeStyle = s.held ? '#ffffff' : '#' + ACCENT.getHexString();
-      ctx.lineWidth = 20;
-      roundRect(ctx, 12, 12, S - 24, S - 24, R - 12);
-      ctx.stroke();
-    }
     ctx.textBaseline = 'alphabetic';
     ctx.textAlign = 'left';
-    ctx.fillStyle = s.selected && !s.held ? '#' + ACCENT.getHexString() : `rgba(${ink},.5)`;
+    ctx.fillStyle = `rgba(${ink},.5)`;              // у выбранной поверх - номер акцентом (mark)
     ctx.font = `700 60px ${FONT}`;
     ctx.fillText(String(s.n), 48, 98);
     if (s.empty) {                                   // пусто - тонкий плюс: сюда можно что-то назначить
@@ -761,6 +793,9 @@ export async function createDeckView({ model, accent = '#ff6a2b', shot = '' } = 
       let g = art * 0.92;
       do { ctx.font = `700 ${g}px ${FONT}`; g -= 6; } while (ctx.measureText(s.glyph).width > maxW && g > 50);
       ctx.fillText(s.glyph, S / 2, top + art / 2 + g * 0.36);
+    } else if (s.img) {                              // логотип программы (Raycast, Claude Code) - своим цветом
+      const z = art * 0.92;
+      ctx.drawImage(s.img, S / 2 - z / 2, top + art / 2 - z / 2, z, z);
     } else if (s.icon) {
       ctx.save();
       ctx.translate(S / 2 - art / 2, top);
@@ -774,24 +809,70 @@ export async function createDeckView({ model, accent = '#ff6a2b', shot = '' } = 
     lines.forEach((t, i) => ctx.fillText(t, S / 2, top + art + gap + lh * (i + 0.8)));
     k.tex.needsUpdate = true;
   }
-  fontLoading.then(() => { for (const k of keys) { k.drawn = ''; drawLabel(k); } invalidate(); });
+  // Номер кнопки акцентом - наклейка поверх подписи (mark), видна у выбранной. Рисуется раз (и после загрузки шрифта)
+  // и сразу уходит в видеокарту: иначе первый выбор каждой кнопки грузил бы её посреди нажатия
+  function drawNumber(k) {
+    const g = k.num.image.getContext('2d');
+    g.clearRect(0, 0, 512, 512);
+    g.textBaseline = 'alphabetic';
+    g.textAlign = 'left';
+    g.fillStyle = '#ffffff';                         // цвет - у материала
+    g.font = `700 60px ${FONT}`;
+    g.fillText(String(k.mesh.userData.k), 48, 98);   // там же, где номер на подписи
+    k.num.needsUpdate = true;
+  }
+  // Рамка и номер выбранной (акцент) или удерживаемой (белая рамка) кнопки: только включить и покрасить
+  let markInk = 1;                                   // на просвет наклейки бледнеют (stepGhost)
+  function paintMarks(k) {
+    const s = k.info || {}, fade = Math.pow(markInk, 2.2);   // цвет уже умножен на прозрачность - гасим и его
+    k.frame.visible = !!(s.selected || s.held);
+    k.mark.visible = !!(s.selected && !s.held);
+    k.frame.material.color.copy(s.held ? WHITE : ACCENT).multiplyScalar(fade);
+    k.mark.material.color.copy(ACCENT).multiplyScalar(fade);
+    k.frame.material.opacity = k.mark.material.opacity = markInk;
+  }
+  fontLoading.then(() => { for (const k of keys) { k.drawn = ''; drawLabel(k); drawNumber(k); renderer.initTexture(k.num); } invalidate(); });
 
-  // ---------- снимок для следующего запуска: через 1.5 с покоя, только общий вид, в размер элемента ----------
-  let shotTimer = 0;
+  // ---------- снимок для следующего запуска: только общий вид или «сверху» ----------
+  // Снимок - это чтение кадра с видеокарты и JPEG: 35-100 мс, окно на это время замирает. Раньше он снимался через
+  // 1.5 с покоя после каждой остановки камеры, на любой вкладке, - и окно дёргалось. Теперь: когда окно прячут
+  // (snapshot() из окна: его не видно - и рывка не видно), а в покое - только первый раз за запуск, чтобы снимок был,
+  // даже если окно так и не закроют. И только если он нужен окну (shotWanted) и картинка не та, что в прошлом снимке
+  let shotTimer = 0, shotSig = '';
+  const SHOT_MAX = 1600;                             // px по длинной стороне: это заглушка на долю секунды при запуске
+  const looks = () => [viewName, W, H, free.l, free.r, plugged, caseMat.color.getHex(),
+    ...keys.map(k => k.drawn + k.mesh.material.color.getHex() + (k.frame.visible ? (k.mark.visible ? 's' : 'h') : '')),
+    ...leds.map(l => l.sig)].join('|');
+  function snapshot() {
+    clearTimeout(shotTimer);
+    if (!api.onSnapshot || !now3 || W < 2 || H < 2 || touched || tween || !(viewName === 'home' || viewName === 'top')) return;
+    if (api.shotWanted && !api.shotWanted()) return;
+    const sig = looks();
+    if (sig === shotSig) return;                     // такой кадр уже снят
+    aim(cam, now3);
+    renderer.render(scene, cam);                     // и сразу снять: буфер кадра живёт только до конца этой задачи
+    const k = Math.min(1, SHOT_MAX / Math.max(W, H)), w = Math.round(W), h = Math.round(H);
+    const c = document.createElement('canvas');
+    c.width = Math.round(W * k);
+    c.height = Math.round(H * k);
+    const g = c.getContext('2d');
+    g.fillStyle = getComputedStyle(el).backgroundColor;   // JPEG без прозрачности: подложить цвет стола
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(renderer.domElement, 0, 0, c.width, c.height);
+    shotSig = sig;
+    const view = viewName, put = url => { try { api.onSnapshot(url, view, w, h); } catch (e) { /* нет места - обойдёмся без снимка */ } };
+    // JPEG - не в этой задаче, где можно: Chrome сжимает его в фоне, WebKit - не дольше, чем toDataURL
+    if (!c.toBlob) return put(c.toDataURL('image/jpeg', 0.86));
+    c.toBlob(b => {
+      if (!b) return;
+      const fr = new FileReader();
+      fr.onload = () => put(fr.result);
+      fr.readAsDataURL(b);
+    }, 'image/jpeg', 0.86);
+  }
   function snapshotLater() {
     clearTimeout(shotTimer);
-    shotTimer = setTimeout(() => {
-      if (!api.onSnapshot || W < 2 || H < 2 || touched || !(viewName === 'home' || viewName === 'top')) return;
-      renderer.render(scene, cam);                   // и сразу снять: буфер кадра живёт только до конца этой задачи
-      const c = document.createElement('canvas');
-      c.width = Math.round(W);
-      c.height = Math.round(H);
-      const g = c.getContext('2d');
-      g.fillStyle = getComputedStyle(el).backgroundColor;   // JPEG без прозрачности: подложить цвет стола
-      g.fillRect(0, 0, c.width, c.height);
-      g.drawImage(renderer.domElement, 0, 0, c.width, c.height);
-      try { api.onSnapshot(c.toDataURL('image/jpeg', 0.86), viewName, c.width, c.height); } catch (e) { /* нет места - обойдёмся без снимка */ }
-    }, 1500);
+    if (!shotSig) shotTimer = setTimeout(snapshot, 1500);
   }
 
   // Анизотропная фильтрация всем текстурам (подписи, бумага ленты, стол, оплётка провода): под углом они остаются
@@ -803,11 +884,26 @@ export async function createDeckView({ model, accent = '#ff6a2b', shot = '' } = 
       for (const k of ['map', 'emissiveMap', 'bumpMap', 'alphaMap']) if (m[k]) m[k].anisotropy = aniso;
     }
   });
+  // рамка и номера видны не сразу (у выбранной кнопки) - в видеокарту их сейчас, а не при первом выборе посреди нажатия
+  for (const t of [frameTex, ...keys.map(k => k.num)]) renderer.initTexture(t);
 
   // шейдеры - заранее, а не на первом кадре: окно открывается без рывка
   now3 = { ...VIEWS.home, size: 60, tx: 0, ty: 12, tz: 0, ox: 0, oy: 0 };
   aim(cam, now3);
+  // плата ESP32 видна только на просвет, а скрытое three.js не собирает: её шейдер - тоже сейчас, а не при первом
+  // щелчке по «Прошивке»
+  if (esp) esp.visible = true;
   try { await renderer.compileAsync(scene, cam); } catch (e) { /* соберутся на первом кадре */ }
+  // И по кадру на просвет и как обычно, пока холст ещё не в окне: плата, прозрачный проход и тени уходят в видеокарту
+  // сейчас. Иначе первый щелчок по «Прошивке» дёргал окно
+  const xray = on => {
+    ghost.value = on ? 1 : 0;
+    if (esp) esp.visible = on;
+    for (const m of plastics) { m.transparent = on; m.depthWrite = !on; }
+    for (const o of solid) o.castShadow = !on;
+    renderer.render(scene, cam);
+  };
+  for (const on of [true, false]) try { xray(on); } catch (e) { /* не вышло - нарисуется при показе; вид всё равно вернётся в обычный */ }
   now3 = null;
   return api;
 }
@@ -974,8 +1070,14 @@ const SHADE_APPLY = `
   reflectedLight.directDiffuse *= mix(1.0, ao, 0.85);
   reflectedLight.directSpecular *= ao;
 }`;
+// Смешивание - сразу то же, что у прозрачного (NormalBlending), но заданное вручную (CustomBlending). Тогда переход
+// на просвет (transparent) не меняет шейдер: three.js для обычного NormalBlending собирает две программы, непрозрачную
+// и прозрачную, и вторая собиралась прямо в момент щелчка - окно замирало на секунду-две (WKWebView, холодный кэш).
+// Непрозрачный пластик даёт альфу 1, и картинка та же
+const SEE_THROUGH = { blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+  blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor };
 function plasticMaterial(color, ghost, roughness, grain, shade = false) {
-  const m = new THREE.MeshStandardMaterial({ color, roughness, metalness: 0 });
+  const m = new THREE.MeshStandardMaterial({ color, roughness, metalness: 0, ...SEE_THROUGH });
   m.onBeforeCompile = sh => {
     sh.uniforms.uGhost = ghost;
     sh.vertexShader = sh.vertexShader

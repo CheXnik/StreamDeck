@@ -18,13 +18,34 @@
 <link rel="preload" href="./model/streamdeck.glb" as="fetch" crossorigin>
 <link rel="preload" href="./rug.jpg" as="image" crossorigin>
 <link rel="preload" href="./fonts/onest-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+<script>
+// Прозрачное ли окно - запомнено с прошлого раза (applyGlass): класс сразу, до первой отрисовки, иначе панели мигнут
+try {
+  const d = document.documentElement, m = localStorage.getItem('glassMode'), s = localStorage.getItem('see');
+  if (localStorage.getItem('tl') === '1') d.classList.add('tl');       // кнопки окна macOS поверх окна (start)
+  if (localStorage.getItem('fake') === '1') d.classList.add('fake');
+  if (m === 'native' || m === 'demo') {
+    const v = s === null ? 70 : +s;
+    d.classList.add(m);
+    if (v > 0) d.style.setProperty('--ga', (1 - v / 100).toFixed(3)); else d.classList.add('solid');
+    const bp = localStorage.getItem('blurPx');                         // сила размытия (applyBlur)
+    if (bp !== null) d.style.setProperty('--blur', +bp ? 'blur(' + +bp + 'px) saturate(150%)' : 'none');
+  }
+} catch (e) {}
+</script>
 <style>
 @font-face{font-family:Onest;font-weight:100 900;font-display:swap;src:url(./fonts/onest-cyrillic.woff2) format("woff2");unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
 @font-face{font-family:Onest;font-weight:100 900;font-display:swap;src:url(./fonts/onest-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2212}
 :root{
   color-scheme:dark;
   --stage:#0b0a09;                      /* темнота вокруг пятна лампы */
-  --dock:#121314;--up:#1e2022;--well:#0a0b0c;--line:#292c2f;--hover:#24272a;
+  --dock:#121314;                       /* сплошной фон: только где под панелью нет сцены (узкое окно) */
+  /* стекло как в macOS Sonoma: полупрозрачная подложка, сильное размытие и чуть больше насыщенности того, что под ней */
+  /* Окно прозрачное (класс native или demo): сквозь шапку и панели видно то, что за окном - обои или другие окна,
+     размытые самой системой. --ga - плотность подложки, ставит окно: «Плата» → «Оформление» (applyGlass) */
+  --glass:rgba(24,24,27,var(--ga,.97));--hud:rgba(36,36,40,.52);--blur:blur(28px) saturate(180%);--edge:rgba(255,255,255,.1);
+  --up:rgba(255,255,255,.075);--raise:rgba(255,255,255,.13);--sel:rgba(255,255,255,.11);--hover:rgba(255,255,255,.055);
+  --well:rgba(0,0,0,.24);--line:rgba(255,255,255,.09);
   --text:#f4f4f2;--muted:#a8adb0;--faint:#82888b;
   --acc:#ff6a2b;--ink:#1c0d04;--soft:rgba(255,106,43,.14);
   --ok:#5bd68f;--bad:#ff8272;--warn:#f0c24f;
@@ -33,6 +54,9 @@
 }
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:var(--stage);color:var(--text);font:400 14px/1.45 var(--sans)}
+:root.native,:root.native body,:root.demo body{background:transparent}
+/* демо в браузере: обоев не видно - за окном нарисованные */
+:root.demo{--glass:rgba(24,24,27,calc(var(--ga,.97) * .65 + .35));--blur:blur(28px) saturate(150%);background:radial-gradient(55% 65% at 10% 12%,#b8643a 0%,rgba(184,100,58,0) 62%),radial-gradient(50% 60% at 92% 6%,#5446a8 0%,rgba(84,70,168,0) 64%),radial-gradient(65% 70% at 90% 98%,#1d7a72 0%,rgba(29,122,114,0) 62%),radial-gradient(55% 60% at 4% 100%,#8f3a5e 0%,rgba(143,58,94,0) 62%),linear-gradient(165deg,#1c2457,#10142e)}
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer;background:none;border:0;padding:0;text-align:inherit}
 button:disabled{cursor:default}
@@ -49,17 +73,23 @@ svg.i{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .app{height:100%;display:grid;grid-template:var(--bar) minmax(0,1fr)/var(--left) minmax(0,1fr) var(--right);overflow:hidden}
 .app[data-tab=dev]{--left:264px;--right:444px}
 .app[data-tab=log]{--left:0px;--right:clamp(540px,56%,980px)}
-.bar{grid-area:1/1/2/4;position:relative;z-index:6;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:16px;padding:0 14px 0 20px;background:#0c0d0e}
-.stage{grid-area:2/1/3/4;position:relative;overflow:hidden;background:radial-gradient(52% 58% at 50% 50%,#4b3120 0%,#1c130c 60%,var(--stage) 100%);user-select:none}
-.dock{position:relative;z-index:2;background:var(--dock);overflow:hidden}
+.bar{grid-area:1/1/2/4;position:relative;z-index:6;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:16px;padding:0 14px 0 20px;background:var(--glass);box-shadow:inset 0 -1px 0 var(--edge)}
+/* 3D - только между панелями: холст на всю ширину, но рисует лишь середину (scissor в deck3d.js), по бокам он прозрачный */
+.stage{grid-area:2/1/3/4;position:relative;overflow:hidden;user-select:none}
+.stage::before{content:"";position:absolute;inset:0 var(--right) 0 var(--left);background:radial-gradient(52% 58% at 50% 50%,#4b3120 0%,#1c130c 60%,var(--stage) 100%)}
+.dock{position:relative;z-index:2;background:var(--glass);overflow:hidden}
+/* в программе размывает система (windowEffects), в демо - сам браузер */
+:root.demo:not(.solid) .dock,:root.demo:not(.solid) .bar{-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)}
+.left{box-shadow:inset -1px 0 0 var(--edge)}.right{box-shadow:inset 1px 0 0 var(--edge)}
+option{background:#252528;color:var(--text)}
 .left{grid-area:2/1/3/2}.right{grid-area:2/3/3/4}
 .mid{grid-area:2/2/3/3;position:relative;z-index:3;pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:10px;padding:14px 16px}
 .mid>*{pointer-events:auto}
 .dock>section{height:100%;display:flex;flex-direction:column}
-.scroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#3b3f42 transparent}
+.scroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.2) transparent}
 
 .brand{display:flex;align-items:center;gap:11px;font-size:17px;font-weight:700;letter-spacing:-.01em;white-space:nowrap}
-.glyph{display:grid;grid-template-columns:repeat(3,7px);gap:2px;padding:4px;border-radius:6px;background:#212426}
+.glyph{display:grid;grid-template-columns:repeat(3,7px);gap:2px;padding:4px;border-radius:6px;background:rgba(255,255,255,.1)}
 .glyph i{height:7px;border-radius:2px;background:#c6c9ca}.glyph i:nth-child(2){background:var(--acc)}
 .hist{display:flex;gap:2px;margin-left:8px}
 nav.tabs{display:flex;gap:4px;height:100%}
@@ -77,7 +107,7 @@ nav.tabs{display:flex;gap:4px;height:100%}
 
 /* ================= элементы ================= */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:38px;padding:7px 14px;border-radius:8px;background:var(--up);font-weight:550;white-space:nowrap}
-.btn:hover:not(:disabled){background:#2b2e31}
+.btn:hover:not(:disabled){background:var(--raise)}
 .btn.acc{background:var(--acc);color:var(--ink);font-weight:650}
 .btn.acc:hover:not(:disabled){background:#ff8048}
 .btn.ghost{background:none;color:var(--muted)}.btn.ghost:hover:not(:disabled){background:var(--up);color:var(--text)}
@@ -99,21 +129,21 @@ input[type=text]:focus,input[type=search]:focus,select:focus,textarea:focus{outl
 textarea{resize:vertical;display:block;line-height:1.45}
 select{-webkit-appearance:none;appearance:none;padding-right:32px;text-overflow:ellipsis;background:var(--well) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23adb1b3' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E") no-repeat right 10px center}
 input[type=range]{-webkit-appearance:none;appearance:none;display:block;width:100%;height:24px;margin:0;background:none;cursor:pointer}
-input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--tc,var(--acc)) var(--p,50%),#363a3d var(--p,50%))}
-input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--tc,var(--acc)) var(--p,50%),#363a3d var(--p,50%))}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--tc,var(--acc)) var(--p,50%),rgba(255,255,255,.17) var(--p,50%))}
+input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--tc,var(--acc)) var(--p,50%),rgba(255,255,255,.17) var(--p,50%))}
 input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;margin-top:-6px;border-radius:5px;background:#f4f4f2;box-shadow:0 1px 4px rgba(0,0,0,.5)}
 input[type=range]::-moz-range-thumb{width:18px;height:18px;border:0;border-radius:5px;background:#f4f4f2}
 .sw{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;cursor:pointer}
 .sw>span{font-weight:550}.sw small{display:block;margin-top:2px;color:var(--muted);font-size:13px;font-weight:400;line-height:1.45}
 .sw input{position:absolute;opacity:0;pointer-events:none}
-.sw i{flex:none;width:42px;height:24px;border-radius:7px;background:#3b3f42;position:relative;transition:background .16s}
+.sw i{flex:none;width:42px;height:24px;border-radius:7px;background:rgba(255,255,255,.18);position:relative;transition:background .16s}
 .sw i::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:5px;background:#f4f4f2;transition:transform .16s}
 .sw input:checked+i{background:var(--acc)}.sw input:checked+i::after{transform:translateX(18px)}
 .sw input:focus-visible+i{outline:2px solid var(--acc);outline-offset:2px}
 .seg{display:flex;gap:2px;padding:3px;border-radius:9px;background:var(--well);box-shadow:inset 0 0 0 1px var(--line)}
 .seg button{flex:1;min-height:32px;padding:4px 8px;border-radius:6px;text-align:center;font-size:13.5px;font-weight:500;color:var(--muted)}
 .seg button:hover{color:var(--text)}
-.seg button.on{background:#313538;color:var(--text)}
+.seg button.on{background:var(--raise);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.25)}
 details.more summary{display:inline-flex;align-items:center;gap:5px;list-style:none;cursor:pointer;color:var(--muted);font-size:13px;font-weight:500;border-radius:4px}
 details.more summary::-webkit-details-marker{display:none}
 details.more summary:hover{color:var(--text)}
@@ -133,7 +163,7 @@ input[type=color]::-moz-color-swatch{border:0;border-radius:7px}
 /* раскладка кнопок 3×2: в редакторе, в списке страниц, в настройках */
 .pad{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
 .pad button{display:flex;align-items:center;justify-content:center;height:36px;border-radius:7px;background:var(--up);font-size:13.5px;font-weight:600;color:var(--text)}
-.pad button:hover{background:#2b2e31}
+.pad button:hover{background:var(--raise)}
 .pad button.empty{background:none;box-shadow:inset 0 0 0 1px var(--line);color:var(--faint)}
 .pad button.on{background:var(--soft);box-shadow:inset 0 0 0 2px var(--acc);color:#ffb08c}
 .pad button.down{background:var(--acc);color:var(--ink)}
@@ -143,18 +173,18 @@ input[type=color]::-moz-color-swatch{border:0;border-radius:7px}
 .head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:18px 20px 10px}
 .plist{display:flex;flex-direction:column;gap:2px;padding:0 10px}
 .pg{position:relative;display:grid;grid-template-columns:auto 1fr auto;gap:13px;align-items:center;width:100%;padding:10px;border-radius:10px;touch-action:pan-y}
-.pg:hover{background:#191b1d}
-.pg.on{background:var(--up)}
+.pg:hover{background:var(--hover)}
+.pg.on{background:var(--sel)}
 .pg b{display:block;font-size:15px;font-weight:600;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pg small{color:var(--muted);font-size:13px}
 .map{display:grid;grid-template-columns:repeat(3,11px);gap:2.5px;padding:5px;border-radius:7px;background:var(--well)}
-.map i{height:11px;border-radius:2.5px;box-shadow:inset 0 0 0 1px #3b3f42}
+.map i{height:11px;border-radius:2.5px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.2)}
 .map i.f{background:#c9cccd;box-shadow:none}
-.map i.m{background:repeating-linear-gradient(135deg,#c9cccd 0 2px,#45494c 2px 4px);box-shadow:none}
+.map i.m{background:repeating-linear-gradient(135deg,#c9cccd 0 2px,rgba(255,255,255,.2) 2px 4px);box-shadow:none}
 .pg .led{margin-right:6px}
-.drag{z-index:3;background:#2b2e31!important;box-shadow:0 10px 26px rgba(0,0,0,.45)}
+.drag{z-index:3;background:rgba(68,68,74,.92)!important;box-shadow:0 10px 26px rgba(0,0,0,.45)}
 .addpg{margin:4px 10px 0;padding:9px 10px;width:calc(100% - 20px);border-radius:10px;display:flex;align-items:center;gap:12px;color:var(--muted);font-weight:550}
-.addpg:hover:not(:disabled){background:#191b1d;color:var(--text)}.addpg:disabled{opacity:.4}
+.addpg:hover:not(:disabled){background:var(--hover);color:var(--text)}.addpg:disabled{opacity:.4}
 .addpg svg{margin:0 15px 0 14px}
 #pageCard{display:flex;flex-direction:column;gap:18px;margin-top:16px;padding:18px 20px 24px;border-top:1px solid var(--line)}
 #pageCard .head{padding:0}
@@ -179,7 +209,7 @@ input[type=color]::-moz-color-swatch{border:0;border-radius:7px}
 .wtabs{display:grid;grid-template-columns:repeat(4,auto);gap:2px;padding:0 4px 4px}
 .wtabs button{position:relative;display:flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:4px 5px;border-radius:7px;font-size:13.5px;font-weight:550;color:var(--muted);white-space:nowrap}
 .wtabs button:hover{color:var(--text)}
-.wtabs button.on{background:#313538;color:var(--text)}
+.wtabs button.on{background:var(--raise);color:var(--text)}
 .wtabs em{position:absolute;top:4px;right:4px;width:7px;height:7px;border-radius:1.5px;background:var(--acc)}
 .acts{display:flex;flex-direction:column;gap:6px}
 .act{border-radius:10px;background:var(--up)}
@@ -187,28 +217,41 @@ input[type=color]::-moz-color-swatch{border:0;border-radius:7px}
 .grip{display:flex;align-items:center;justify-content:center;width:22px;height:38px;color:#6d7275;cursor:grab;touch-action:none}
 .grip svg{width:16px;height:16px}
 .at{display:grid;grid-template-columns:34px minmax(0,1fr);gap:11px;align-items:center;padding:5px 4px;border-radius:7px}
-.at>span:first-child{display:flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:7px;background:#2c3033}
+.at>span:first-child{display:flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:7px;background:rgba(255,255,255,.08)}
 .at b{display:block;font-weight:600;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .at small{display:block;color:var(--muted);font-size:13px;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.act .btn{background:#2c3033}.act .btn:hover:not(:disabled){background:#3b3f42}
+.act .btn{background:rgba(255,255,255,.09)}.act .btn:hover:not(:disabled){background:rgba(255,255,255,.15)}
 .act.solo .ah{grid-template-columns:minmax(0,1fr) auto;padding-left:9px}
-.act .ib:hover:not(:disabled){background:#2c3033}
+.act .ib:hover:not(:disabled){background:rgba(255,255,255,.09)}
 .act .chev svg{transition:transform .15s}.act.open .chev svg{transform:rotate(180deg)}
 .ab{display:flex;flex-direction:column;gap:14px;padding:6px 14px 16px}
-.act .seg,.act .keycap{--line:#24272a}
+.act .seg,.act .keycap{--line:rgba(255,255,255,.07)}
 /* выбор действия */
-.pick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
-.pick button{display:flex;align-items:center;gap:11px;min-height:46px;padding:6px 12px;border-radius:9px;background:var(--up);font-weight:550;line-height:1.25}
-.pick button:hover{background:#2b2e31}
-.pick svg{color:#ffa27a}
-.pickhead{display:flex;justify-content:space-between;align-items:center;min-height:34px;margin-bottom:8px}
+/* Raycast: выбранная команда и список команд с поиском; заголовок группы липкий - подложка стеклянная,
+   поэтому строки под ним размыты, а не просвечивают */
+.rccur{display:grid;grid-template-columns:34px minmax(0,1fr) 18px;gap:11px;align-items:center;width:100%;min-height:52px;padding:7px 12px 7px 9px;border-radius:9px;background:var(--well);box-shadow:inset 0 0 0 1px var(--line)}
+.rccur:hover,.rccur.on{box-shadow:inset 0 0 0 1px #5b5f62}
+.rccur b{display:block;font-weight:600;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rccur small{display:block;color:var(--muted);font-size:13px;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rccur>svg{color:var(--muted);transition:transform .15s}.rccur.on>svg{transform:rotate(180deg)}
+.rci{display:flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:7px;background:rgba(255,255,255,.08);color:#ffa27a}
+.rci img{width:22px;height:22px}
+.rcpick{display:flex;flex-direction:column;gap:8px}
+.rclist{position:relative;max-height:300px;overflow:auto;padding-bottom:4px;border-radius:9px;background:var(--well);box-shadow:inset 0 0 0 1px var(--line)}
+.rclist h4{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:7px;margin:0;padding:9px 12px 5px;background:rgba(24,24,27,.62);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);color:var(--muted);font-size:12px;font-weight:600}
+.rclist h4 svg,.rclist h4 img{width:15px;height:15px}
+.rclist button{display:flex;align-items:baseline;gap:8px;width:100%;padding:6px 12px 6px 34px;line-height:1.3}
+.rclist button:hover{background:var(--hover)}
+.rclist button.on{background:var(--soft);box-shadow:inset 2px 0 0 var(--acc)}
+.rclist button b{flex:none;font-weight:500}
+.rclist button small{color:var(--faint);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* сочетание клавиш - клавишами */
-.combo{display:flex;align-items:center;gap:6px;flex-wrap:wrap;width:100%;min-height:58px;padding:9px 12px;border-radius:9px;background:var(--well);box-shadow:inset 0 0 0 1px #24272a}
+.combo{display:flex;align-items:center;gap:6px;flex-wrap:wrap;width:100%;min-height:58px;padding:9px 12px;border-radius:9px;background:var(--well);box-shadow:inset 0 0 0 1px var(--line)}
 .combo{cursor:text}.combo:hover{box-shadow:inset 0 0 0 1px #5b5f62}
 .combo .go{color:var(--muted);font-size:13px;font-weight:500}
 .combo.rec{cursor:default;box-shadow:inset 0 0 0 2px var(--acc)}.combo.rec .go{color:#ffa27a}
 .act .btn.acc{background:var(--acc);color:var(--ink)}.act .btn.acc:hover:not(:disabled){background:#ff8048}
-kbd{display:inline-flex;align-items:center;justify-content:center;min-width:34px;height:36px;padding:0 10px 3px;border-radius:7px;background:#33373a;box-shadow:inset 0 -3px 0 #1a1c1e;font:600 15px var(--sans)}
+kbd{display:inline-flex;align-items:center;justify-content:center;min-width:34px;height:36px;padding:0 10px 3px;border-radius:7px;background:rgba(255,255,255,.13);box-shadow:inset 0 -3px 0 rgba(0,0,0,.35);font:600 15px var(--sans)}
 .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
 .tiles.four{grid-template-columns:repeat(4,1fr)}.tiles.five{grid-template-columns:repeat(5,1fr)}
 .tiles button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:58px;padding:8px 3px;border-radius:8px;background:var(--well);color:var(--muted);font-size:13px;line-height:1.15;text-align:center}
@@ -216,18 +259,18 @@ kbd{display:inline-flex;align-items:center;justify-content:center;min-width:34px
 .tiles button.on{box-shadow:inset 0 0 0 2px var(--acc);color:var(--text);background:var(--soft)}
 .left .tiles.five{grid-template-columns:repeat(3,1fr)}
 .leds5{display:flex;gap:2px}.leds5 i{width:6px;height:6px;border-radius:1px;background:currentColor}
-.foot{display:flex;gap:8px;justify-content:space-between;padding:12px 20px;border-top:1px solid var(--line);background:var(--dock)}
+.foot{display:flex;gap:8px;justify-content:space-between;padding:12px 20px;border-top:1px solid var(--line);background:rgba(0,0,0,.12)}
 /* кнопка не выбрана: все шесть списком */
 .klist{display:flex;flex-direction:column;gap:2px;padding:0 10px 20px}
 .klist button{display:grid;grid-template-columns:38px minmax(0,1fr) auto;gap:13px;align-items:center;padding:8px 10px;border-radius:10px}
-.klist button:hover{background:#191b1d}
+.klist button:hover{background:var(--hover)}
 .klist button>span:first-child{display:flex;align-items:center;justify-content:center;width:38px;height:38px;border-radius:8px;background:var(--up);font-weight:650}
 .klist button.empty>span:first-child{background:none;box-shadow:inset 0 0 0 1px var(--line);color:var(--faint)}
 .klist b{display:block;font-size:15px;font-weight:600;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .klist small{display:block;color:var(--muted);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .klist .empty b{color:var(--muted);font-weight:500}
 .klist svg{color:var(--faint)}
-.note .btn{background:#2c3033}.note .btn:hover{background:#3b3f42}
+.note .btn{background:rgba(255,255,255,.09)}.note .btn:hover{background:rgba(255,255,255,.15)}
 .note{display:flex;flex-direction:column;align-items:flex-start;gap:12px;padding:14px 16px;border-radius:10px;background:var(--up);line-height:1.5}
 
 /* ================= настройки ================= */
@@ -237,8 +280,8 @@ kbd{display:inline-flex;align-items:center;justify-content:center;min-width:34px
 .nav button svg{color:var(--muted)}
 .nav button span{white-space:nowrap}
 .nav button .val{text-align:right;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.nav button:hover{background:#191b1d}
-.nav button.on{background:var(--up)}.nav button.on svg{color:var(--acc)}
+.nav button:hover{background:var(--hover)}
+.nav button.on{background:var(--sel)}.nav button.on svg{color:var(--acc)}
 .sec{display:flex;flex-direction:column;gap:22px;padding:24px 24px 32px}
 .sec>header{display:flex;flex-direction:column;gap:8px}
 .sec h2+.hint{margin-top:-14px}
@@ -274,7 +317,7 @@ ol.steps li::before{content:counter(s);display:flex;align-items:center;justify-c
 .lhead .seg{flex:none}.lhead .seg button{flex:none;padding:4px 14px}
 #logbox{padding:0 14px 20px}
 .ll{display:grid;grid-template-columns:66px 26px minmax(0,1fr);gap:12px;align-items:start;width:100%;padding:9px 10px;border-radius:8px;line-height:1.45}
-button.ll:hover{background:#191b1d}
+button.ll:hover{background:var(--hover)}
 .ll time,.ll span:last-child{padding-top:3px}
 .ll time{color:var(--faint);font-size:13px;font-variant-numeric:tabular-nums}
 .ll .cap{display:flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:6px;background:var(--up);font-size:13px;font-weight:650}
@@ -294,19 +337,19 @@ button.ll:hover{background:#191b1d}
 .none{padding:46px 24px;color:var(--muted);text-align:center}
 
 /* ================= поверх стола ================= */
-.view3d{position:absolute;inset:0;background-color:var(--stage)}
+.view3d{position:absolute;inset:0}
 .view3d canvas{display:block;width:100%;height:100%}
 /* снимок прошлого раза под холстом, пока не нарисован первый кадр */
-.view3d.shot{background:var(--stage) var(--shot) center/cover no-repeat}
+.view3d.shot{background:var(--stage) var(--shot) center/cover no-repeat;clip-path:inset(0 var(--right) 0 var(--left))}
 .wait{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:0 var(--right) 0 var(--left);color:var(--muted);font-size:15px;font-weight:500}
 #problem{width:min(100%,620px);display:flex;flex-direction:column;gap:8px}
-.banner{display:flex;gap:14px;align-items:center;justify-content:space-between;padding:12px 12px 12px 16px;border-radius:10px;background:var(--dock);box-shadow:0 8px 28px rgba(0,0,0,.32);line-height:1.45}
+.banner{display:flex;gap:14px;align-items:center;justify-content:space-between;padding:12px 12px 12px 16px;border-radius:12px;line-height:1.45}
 .banner>svg{color:var(--warn)}.banner>div{flex:1}.banner .prog{margin-top:9px}
-.tools{position:relative;margin-top:auto;display:flex;align-items:center;gap:4px;padding:4px;border-radius:11px;background:var(--dock);box-shadow:0 8px 26px rgba(0,0,0,.28)}
+.tools{position:relative;margin-top:auto;display:flex;align-items:center;gap:4px;padding:4px;border-radius:12px}
 .tools .seg{background:none;box-shadow:none;padding:0}
 .tools .seg button{padding:5px 14px;min-height:34px}
 .tools .btn{min-height:34px;padding:5px 12px;font-size:13.5px}
-.tools .btn.on{background:#313538;color:var(--text)}
+.tools .btn.on{background:var(--raise);color:var(--text)}
 .look{display:flex;flex-direction:column;gap:20px;padding:20px}
 .look .head{padding:0}
 .spools{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
@@ -314,9 +357,13 @@ button.ll:hover{background:#191b1d}
 .spools button.on{outline:2px solid var(--text);outline-offset:2px}
 .look .pad button{background:var(--c);height:40px;color:var(--k);box-shadow:inset 0 0 0 1px rgba(255,255,255,.16)}
 .look .pad button.on{outline:2px solid var(--text);outline-offset:2px}
-#toast{position:fixed;left:calc((100% + var(--left) - var(--right))/2);bottom:98px;z-index:20;display:flex;align-items:center;gap:14px;max-width:min(92vw,560px);padding:11px 16px;border-radius:10px;background:#f1f1ee;color:#17181a;font-weight:500;line-height:1.4;box-shadow:0 12px 36px rgba(0,0,0,.4);transform:translate(-50%,14px);opacity:0;visibility:hidden;transition:opacity .2s,transform .2s,visibility .2s}
+#toast{position:fixed;left:calc((100% + var(--left) - var(--right))/2);bottom:98px;z-index:20;display:flex;align-items:center;gap:14px;max-width:min(92vw,560px);padding:11px 16px;border-radius:12px;color:var(--text);font-weight:500;line-height:1.4;transform:translate(-50%,14px);opacity:0;visibility:hidden;transition:opacity .2s,transform .2s,visibility .2s}
 #toast.show{opacity:1;visibility:visible;transform:translate(-50%,0)}
-#toast button{font-weight:700;color:#b23a05;white-space:nowrap}
+#toast button{font-weight:700;color:#ff9a6b;white-space:nowrap}
+.banner,.tools,#toast{background:var(--hud);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);box-shadow:inset 0 0 0 1px var(--edge),0 10px 32px rgba(0,0,0,.36)}
+/* стекла нет (старый WebView) - подложки плотнее, чтобы текст читался */
+/* размытие выключено: панели сплошные */
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){:root.demo{--glass:rgba(24,24,27,.95)!important}:root{--hud:rgba(30,30,33,.95)}}
 /* 3D не загрузился - кнопки плоской сеткой, как на корпусе */
 .flat{margin:auto;width:min(100%,560px);display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding:20px;border-radius:24px;background:#1c1f24;box-shadow:0 24px 60px rgba(0,0,0,.45)}
 .flat button{position:relative;aspect-ratio:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:10px;border-radius:14px;background:#2b2f35;text-align:center;font-weight:650;line-height:1.2}
@@ -324,19 +371,281 @@ button.ll:hover{background:#191b1d}
 .flat button svg{width:30px;height:30px}
 .flat .on{box-shadow:inset 0 0 0 3px var(--acc)}.flat .down{background:var(--acc);color:var(--ink)}.flat .held{box-shadow:0 0 0 3px #fff}
 
+/* ================= macOS Sonoma =================
+   Окно собрано, как программы Apple: боковая панель во всю высоту (на ней кнопки окна), справа инспектор, сверху
+   единая панель инструментов. Системный шрифт 13 px, элементы управления AppKit тёмной темы, настройки - группами
+   строк, как в «Системных настройках», меню - как у macOS. Свой характер - квадратность: переключатели, ползунки,
+   индикаторы и образцы цвета - скруглённые квадраты, как клавиши платы */
+:root{--bar:52px;--sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro",Onest,system-ui,"Segoe UI",Roboto,sans-serif;
+  --text:#f5f5f7;--muted:#a3a3aa;--faint:#7d7d85;
+  --up:rgba(255,255,255,.09);--raise:rgba(255,255,255,.16);--sel:rgba(255,255,255,.115);--hover:rgba(255,255,255,.06);--well:rgba(0,0,0,.2);--line:rgba(255,255,255,.1);
+  --sep:rgba(255,255,255,.085);--grp:rgba(255,255,255,.05);--grpe:rgba(255,255,255,.1);
+  --ring:0 0 0 3px rgba(255,122,60,.5);
+  --push:inset 0 .5px 0 rgba(255,255,255,.2),0 0 0 .5px rgba(0,0,0,.3),0 1px 1.5px rgba(0,0,0,.28);
+  --seg:inset 0 0 0 .5px rgba(255,255,255,.08),inset 0 1px 2px rgba(0,0,0,.25);
+  --accg:linear-gradient(180deg,#ff8549,#f45f1d);--hl:#e2561a}
+/* фон почти чёрный: подложка панелей - графит; насколько она пропускает то, что за окном, - ползунок «Прозрачность панелей» */
+:root,:root.demo{--glass:rgba(11,11,13,var(--ga,1));--dock:#0b0b0d;--stage:#070605}   /* --ga - непрозрачность подложки прямо с ползунка: 1…0 */
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){:root.demo,:root{--glass:rgba(11,11,13,.96)!important}}
+/* в демо за окном - обои в духе Sonoma: холмы ночью */
+:root.demo{background:#050610 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 1000' preserveAspectRatio='xMidYMid slice'%3E%3Cdefs%3E%3ClinearGradient id='s' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23030409'/%3E%3Cstop offset='.32' stop-color='%230a0c1f'/%3E%3Cstop offset='.5' stop-color='%23171531'/%3E%3Cstop offset='.62' stop-color='%232e1d3a'/%3E%3Cstop offset='.72' stop-color='%235a3038'/%3E%3C/linearGradient%3E%3CradialGradient id='g' cx='.7' cy='.62' r='.42'%3E%3Cstop offset='0' stop-color='%23ff9a6a' stop-opacity='.22'/%3E%3Cstop offset='1' stop-color='%23ffb37c' stop-opacity='0'/%3E%3C/radialGradient%3E%3ClinearGradient id='a' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%231b2238'/%3E%3Cstop offset='1' stop-color='%2310162a'/%3E%3C/linearGradient%3E%3ClinearGradient id='b' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%2312302e'/%3E%3Cstop offset='1' stop-color='%230a1d1c'/%3E%3C/linearGradient%3E%3ClinearGradient id='c' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%230f2e22'/%3E%3Cstop offset='1' stop-color='%23081a13'/%3E%3C/linearGradient%3E%3ClinearGradient id='d' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23071812'/%3E%3Cstop offset='1' stop-color='%23020806'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='1600' height='1000' fill='url%28%23s%29'/%3E%3Crect width='1600' height='1000' fill='url%28%23g%29'/%3E%3Cpath fill='url%28%23a%29' d='M0 610C210 540 390 585 570 605S900 520 1110 540 1450 500 1600 520V1000H0Z'/%3E%3Cpath fill='url%28%23b%29' d='M0 700C190 640 370 625 570 675S960 625 1180 635 1480 690 1600 665V1000H0Z'/%3E%3Cpath fill='url%28%23c%29' d='M0 795C240 725 430 750 650 785S1050 720 1270 732 1530 785 1600 775V1000H0Z'/%3E%3Cpath fill='url%28%23d%29' d='M0 895C270 835 520 852 770 885S1250 842 1600 862V1000H0Z'/%3E%3C/svg%3E") center/cover no-repeat}
+html,body{font-size:13px;line-height:1.38;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
+h1{font-size:20px;line-height:1.2;font-weight:700;letter-spacing:-.018em}
+h2{font-size:13.5px;line-height:1.3;font-weight:650}
+h3{font-size:13px}
+.hint{font-size:12px;line-height:1.45}
+.f>.lab{margin-bottom:6px;font-weight:600}
+:focus-visible{outline:3px solid rgba(255,122,60,.55);outline-offset:1px}
+.scroll::-webkit-scrollbar{width:11px;height:11px}
+.scroll::-webkit-scrollbar-thumb{border:3px solid transparent;border-radius:6px;background:rgba(255,255,255,.22);background-clip:content-box}
+.scroll::-webkit-scrollbar-thumb:hover{background-color:rgba(255,255,255,.38)}
+
+/* ---------- окно: панели - стекло с бликом сверху, между ними волосяные тёмные линии, как у AppKit ---------- */
+.dock{background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,0) 220px),var(--glass)}
+.bar{gap:12px;padding:0 12px 0 18px;background:linear-gradient(180deg,rgba(255,255,255,.055),rgba(255,255,255,.015)),var(--glass);box-shadow:inset 0 -1px 0 rgba(0,0,0,.5),0 1px 0 rgba(255,255,255,.04)}
+.left{box-shadow:inset -1px 0 0 rgba(0,0,0,.5)}.right{box-shadow:inset 1px 0 0 rgba(0,0,0,.5)}
+.mid{box-shadow:inset 14px 0 22px -16px rgba(0,0,0,.7),inset -14px 0 22px -16px rgba(0,0,0,.7),inset 0 16px 22px -16px rgba(0,0,0,.7)}
+/* панель инструментов: значок программы и название, правки; разделы - сегментами; справа связь и сон */
+.brand{gap:10px;font-size:15px;font-weight:700;letter-spacing:-.012em}
+.glyph{width:24px;height:24px;padding:0;place-content:center;grid-template-columns:repeat(3,5px);grid-auto-rows:5px;gap:1.5px;border-radius:6px;background:linear-gradient(180deg,#3d3d42,#1c1c1f);box-shadow:inset 0 .5px 0 rgba(255,255,255,.24),0 0 0 .5px rgba(0,0,0,.6),0 1px 2px rgba(0,0,0,.4)}
+.glyph i{height:5px;border-radius:1.5px;background:#d6d8da}.glyph i:nth-child(2){background:#ff7a3a;box-shadow:0 0 4px rgba(255,122,58,.85)}
+.hist{gap:0;margin-left:10px}
+.hist .ib,.state .ib{width:28px;height:28px}
+nav.tabs{height:auto;gap:1px;padding:2px;border-radius:8px;background:rgba(0,0,0,.22);box-shadow:var(--seg)}
+.tabs button{min-width:88px;height:24px;padding:0 14px;border-radius:6px;font-size:13px;font-weight:500;text-align:center;transition:background .15s,color .15s}
+.tabs button.on{background:rgba(255,255,255,.17);box-shadow:var(--push)}
+.tabs button.on::after{content:none}
+.conn{height:28px;gap:8px;padding:0 10px;border-radius:6px;font-weight:500}
+.conn:hover{background:var(--hover)}
+/* кнопки окна macOS (titleBarStyle: Overlay) лежат на боковой панели - она во всю высоту окна, как в программах Apple.
+   В демо кнопки окна нарисованы. Без них (Windows) шапка во всю ширину */
+.lights,.sidetop{display:none}
+:root.fake .lights{position:absolute;z-index:12;top:20px;left:20px;display:flex;gap:8px;pointer-events:none}
+.lights i{width:12px;height:12px;border-radius:50%;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.3)}
+.lights i:nth-child(1){background:#ff5f57}.lights i:nth-child(2){background:#febc2e}.lights i:nth-child(3){background:#28c840}
+:root.idle .lights i{background:rgba(255,255,255,.17)}   /* окно не в фокусе - кнопки окна серые, как в macOS */
+:root.tl .bar{padding-left:92px}
+@media (min-width:1041px){
+  :root.tl .app:not([data-tab=log]) .left{grid-row:1/3;padding-top:var(--bar)}
+  :root.tl .app:not([data-tab=log]) .bar{grid-column:2/4;padding-left:18px}
+  :root.tl .sidetop{display:block;position:absolute;top:0;left:0;right:0;height:var(--bar)}
+}
+
+/* ---------- элементы управления ---------- */
+.btn{min-height:26px;gap:6px;padding:3px 12px;border-radius:6px;background:rgba(255,255,255,.12);box-shadow:var(--push);font-weight:500;transition:background .12s}
+.btn:hover:not(:disabled){background:rgba(255,255,255,.17)}
+.btn:active:not(:disabled){background:rgba(255,255,255,.23)}
+.btn.acc{background:var(--accg);font-weight:600;box-shadow:inset 0 .5px 0 rgba(255,255,255,.4),0 0 0 .5px rgba(0,0,0,.3),0 1px 2px rgba(0,0,0,.3)}
+.btn.acc:hover:not(:disabled){background:linear-gradient(180deg,#ff9258,#f96a28)}
+.btn.ghost{background:none;box-shadow:none}.btn.ghost:hover:not(:disabled){background:var(--hover)}
+.btn svg.i{width:15px;height:15px}
+.ib{width:28px;height:28px;border-radius:6px;transition:background .12s,color .12s}
+.ib svg.i{width:16px;height:16px}
+.act .btn,.note .btn{background:rgba(255,255,255,.12)}.act .btn:hover:not(:disabled),.note .btn:hover{background:rgba(255,255,255,.17)}
+.act .btn.acc{background:var(--accg)}
+input[type=text],input[type=search],select,textarea{min-height:26px;padding:3px 8px;border-radius:6px;background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.17),inset 0 1px 1.5px rgba(0,0,0,.22);transition:box-shadow .12s}
+input[type=text]:focus,input[type=search]:focus,select:focus,textarea:focus{box-shadow:inset 0 0 0 .5px rgba(255,255,255,.2),var(--ring)}
+textarea{padding:6px 8px}
+.name{min-height:32px!important;padding:4px 10px!important;font-size:15px!important;font-weight:600}
+/* выпадающий список - всплывающая кнопка AppKit: цветной квадратик со стрелками справа */
+select{padding-right:28px;background:rgba(255,255,255,.12) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Crect width='16' height='16' rx='4' fill='%23f45f1d'/%3E%3Cpath d='M5.3 6.5 8 3.9l2.7 2.6M5.3 9.5 8 12.1l2.7-2.6' fill='none' stroke='%23fff' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 5px center;box-shadow:var(--push)}
+.find svg{top:5.5px;left:8px;width:15px;height:15px}.find input{padding-left:29px}
+input[type=range]{height:22px}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px}
+input[type=range]::-moz-range-track{height:4px;border-radius:2px}
+input[type=range]::-webkit-slider-thumb{width:18px;height:18px;margin-top:-7px;border-radius:5px;background:#f4f4f2;box-shadow:0 1px 3px rgba(0,0,0,.5),0 0 0 .5px rgba(0,0,0,.25)}
+input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:5px}
+.sw{align-items:center}
+.sw>span{font-weight:550}
+.sw i{width:42px;height:24px;border-radius:7px;background:rgba(255,255,255,.17);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.06),inset 0 1px 2.5px rgba(0,0,0,.3);transition:background .2s}
+.sw i::after{top:3px;left:3px;width:18px;height:18px;border-radius:5px;background:#f4f4f2;box-shadow:0 1px 2.5px rgba(0,0,0,.4);transition:transform .2s cubic-bezier(.3,.9,.4,1)}
+.sw input:checked+i{background:var(--accg)}
+.sw input:checked+i::after{transform:translateX(18px)}
+.sw input:focus-visible+i{outline:3px solid rgba(255,122,60,.55);outline-offset:1px}
+.seg{gap:1px;padding:2px;border-radius:7px;background:rgba(0,0,0,.22);box-shadow:var(--seg)}
+.seg button{min-height:22px;padding:2px 8px;border-radius:5px;font-size:13px;font-weight:500;transition:background .15s,color .15s}
+.seg button.on,.wtabs button.on,.tools .btn.on{background:rgba(255,255,255,.17);box-shadow:var(--push);color:var(--text)}
+.wtabs button{min-height:28px;border-radius:6px;font-size:13px;font-weight:500}
+.wtabs em{border-radius:1.5px}
+kbd{height:28px;min-width:28px;padding:0 9px 2px;border-radius:6px;background:linear-gradient(180deg,rgba(255,255,255,.2),rgba(255,255,255,.12));box-shadow:inset 0 .5px 0 rgba(255,255,255,.3),inset 0 -2px 0 rgba(0,0,0,.3),0 1px 2px rgba(0,0,0,.3);font-size:13.5px}
+.pad button{height:30px;border-radius:6px;box-shadow:var(--push)}
+.pad button.empty{box-shadow:inset 0 0 0 1px var(--line)}.pad button.on{box-shadow:inset 0 0 0 2px var(--acc)}
+.tiles button{border-radius:8px;background:rgba(255,255,255,.055);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.08)}
+.tiles button:hover{background:rgba(255,255,255,.09)}
+.dots button{border-radius:6px}.dots button.on,.spools button.on,.strip button.on{outline:2px solid #fff}
+.clr input[type=color]{width:40px;height:24px;border-radius:6px}
+input[type=color]::-webkit-color-swatch{border-radius:6px}
+details.more summary{font-size:12px}
+/* индикаторы - квадратные окошки, как светодиоды на корпусе */
+.led{border-radius:2px}.big .led{border-radius:3px}.strip button{border-radius:4px}
+.bdg{display:flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:6.5px;background:linear-gradient(180deg,var(--b1,#8e9399),var(--b2,#63686e));box-shadow:inset 0 .5px 0 rgba(255,255,255,.4),0 1px 2px rgba(0,0,0,.35)}
+.bdg svg.i{width:16px;height:16px;color:#fff;stroke-width:2.1}
+
+/* ---------- группы строк, как в «Системных настройках»: рамка, волосяные линии с отступом слева ---------- */
+.box{border-radius:10px;background:var(--grp);box-shadow:inset 0 0 0 .5px var(--grpe),0 1px 2px rgba(0,0,0,.12)}
+.box>*{position:relative;margin:0;padding:10px 12px}
+.box>*+*::before{content:"";position:absolute;top:0;left:12px;right:12px;height:1px;background:var(--sep)}
+.box>.note{background:none;border-radius:0}
+.box .big{font-size:14px}
+.grp{display:flex;flex-direction:column;gap:7px}
+.grp>h2{padding:2px 4px 0;font-size:13px}
+.grp>.hint,.grp>details{padding:0 4px}
+.grp h2+.hint{margin-top:-3px}
+.grp>.btns{padding-top:2px}
+
+/* ---------- слева: страницы (список прежний), под ним настройки выбранной страницы ---------- */
+.head{padding:16px 18px 8px}
+.pg,.addpg{border-radius:8px}
+.pg{padding:8px 10px}.pg b{font-size:14px}
+.pg.on{background:var(--sel);box-shadow:inset 0 .5px 0 rgba(255,255,255,.1)}
+.map{border-radius:6px}
+#pageCard{gap:8px;margin-top:14px;padding:16px 12px 22px;border-top:1px solid rgba(0,0,0,.35);box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+#pageCard>h2{padding:0 6px;font-size:13px}
+#pageCard>.hint{padding:0 6px}
+#pageCard .box>*{padding:10px 12px}
+.pfoot{display:flex;align-items:center;gap:2px;padding:4px 6px 0}
+.pfoot .tbtn{margin:0}.pfoot .tbtn:disabled{opacity:.35;pointer-events:none}
+.pfoot .sp{flex:1}
+@media (max-width:1240px){.pfoot .tbtn span{display:none}}
+
+/* ---------- справа: кнопка ---------- */
+.ehead{grid-template-columns:minmax(0,1fr) 126px;gap:14px;padding:18px 18px 14px}
+.ttl{display:flex;align-items:center;gap:4px;margin-bottom:2px}
+.ttl h1{margin:0}
+/* «⋯» у заголовка: что сделать с кнопкой целиком - выпадающим меню */
+.pull{display:inline-flex;align-items:center;gap:1px;height:24px;padding:0 4px 0 5px;border-radius:6px;color:var(--muted)}
+.pull:hover,.pull.open{background:var(--hover);color:var(--text)}
+.pull svg.i{width:16px;height:16px}.pull svg.i+svg.i{width:11px;height:11px;stroke-width:2.4}
+.etools{margin:8px 0 0 -6px}
+.ebody{gap:18px;padding:0 18px 22px}
+.when{border-radius:10px;background:rgba(0,0,0,.2);box-shadow:var(--seg)}
+.foot{padding:10px 16px;background:rgba(0,0,0,.14);border-top:1px solid rgba(0,0,0,.4);box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+.note{border-radius:10px}
+/* кнопка не выбрана: все шесть - группой строк, номер - колпачком */
+.klist{gap:0;margin:2px 16px 20px;padding:0;border-radius:10px;background:var(--grp);box-shadow:inset 0 0 0 .5px var(--grpe),0 1px 2px rgba(0,0,0,.12)}
+.klist button{position:relative;grid-template-columns:30px minmax(0,1fr) auto;gap:11px;padding:8px 12px;border-radius:0}
+.klist button:first-child{border-radius:10px 10px 0 0}.klist button:last-child{border-radius:0 0 10px 10px}
+.klist button+button::before{content:"";position:absolute;top:0;left:53px;right:12px;height:1px;background:var(--sep)}
+.klist button>span:first-child{width:30px;height:30px;border-radius:7px;background:linear-gradient(180deg,#4a4a50,#2b2b30);box-shadow:inset 0 .5px 0 rgba(255,255,255,.25),0 0 0 .5px rgba(0,0,0,.5),0 1px 2px rgba(0,0,0,.4);font-size:13px}
+.klist button.empty>span:first-child{background:none;box-shadow:inset 0 0 0 1px var(--line)}
+.klist b{font-size:13.5px;font-weight:550}.klist small{font-size:12px}
+/* «Что сделать»: действия - строками с цветной плиткой; щелчок раскрывает настройки. Новое выбирают из списка по группам */
+.f>.lab:has(.add){align-items:center}
+.lab .add{display:inline-flex;align-items:center;gap:4px;padding:2px 8px 2px 5px;margin:-2px -8px -2px 0;border-radius:6px;color:#ff9a6b;font-size:13px;font-weight:550}
+.lab .add:hover{background:var(--hover)}
+.lab .add svg.i{width:15px;height:15px;stroke-width:2.3}
+.acts{gap:0;border-radius:10px;background:var(--grp);box-shadow:inset 0 0 0 .5px var(--grpe),0 1px 2px rgba(0,0,0,.12)}
+.acts .act{border-radius:0;background:none;box-shadow:none}
+.acts .act:first-child{border-radius:10px 10px 0 0}.acts .act:last-child{border-radius:0 0 10px 10px}.acts .act:only-child{border-radius:10px}
+.acts .act+.act{border-top:1px solid var(--sep)}
+.acts .act.open{background:rgba(255,255,255,.03)}
+.acts .act.drag{border-radius:9px;border-color:transparent}
+.acts .ah{grid-template-columns:20px minmax(0,1fr) auto;min-height:48px;padding:4px 6px 4px 2px}
+.acts .act.solo .ah{grid-template-columns:minmax(0,1fr) auto;padding-left:8px}
+.acts .grip{width:20px;color:var(--faint);opacity:.7}.acts .grip:hover{opacity:1}
+.acts .at{grid-template-columns:28px minmax(0,1fr);gap:11px;padding:4px 4px 4px 2px}
+.acts .at>span.bdg{width:28px;height:28px;border-radius:7px;background:linear-gradient(180deg,var(--b1),var(--b2));box-shadow:inset 0 .5px 0 rgba(255,255,255,.4),0 1px 2px rgba(0,0,0,.35)}
+.acts .at b{font-weight:550}
+.acts .at small{font-size:12px}
+.acts .chev{color:var(--faint)}
+.acts .ab{gap:13px;padding:4px 14px 12px}
+.at{grid-template-columns:30px minmax(0,1fr)}
+.rci{width:30px;height:30px;border-radius:7px;background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.09));box-shadow:inset 0 .5px 0 rgba(255,255,255,.2)}
+.afoot{display:flex;justify-content:space-between;gap:8px;margin-top:1px;padding-top:9px;border-top:1px solid var(--sep)}
+.tbtn{display:inline-flex;align-items:center;gap:6px;min-height:26px;padding:2px 8px;margin:0 -8px;border-radius:6px;color:var(--muted);font-size:13px;font-weight:500}
+.tbtn svg.i{width:15px;height:15px}
+.tbtn:hover{background:var(--hover);color:var(--text)}.tbtn.danger:hover{color:var(--bad)}
+.pkbox{padding:2px 0 6px;border-radius:10px;background:var(--grp);box-shadow:inset 0 0 0 .5px var(--grpe),0 1px 2px rgba(0,0,0,.12)}
+.pkhead{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:38px;padding:6px 14px 0}
+.pkhead .tbtn{margin:0 -8px 0 0}
+.pkbox h4{margin:0;padding:10px 14px 3px;color:var(--faint);font-size:11px;font-weight:600}
+.pk{display:grid;grid-template-columns:28px minmax(0,1fr);gap:11px;align-items:center;width:calc(100% - 12px);margin:0 6px;padding:5px 8px;border-radius:7px}
+.pk:hover{background:rgba(255,255,255,.09)}
+.pk .bdg{width:28px;height:28px;border-radius:7px}
+.pk b{display:block;font-weight:550;line-height:1.3}
+.pk small{display:block;color:var(--muted);font-size:12px;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.combo{border-radius:9px}
+
+/* ---------- «Плата»: слева поиск и разделы со значками на цветных плитках, справа группы строк ---------- */
+.navfind{position:relative;flex:none;padding:12px 10px 4px}
+.navfind svg{position:absolute;left:18px;top:17.5px;width:14px;height:14px;color:var(--faint);pointer-events:none}
+.navfind input{min-height:26px;padding-left:27px;border-radius:7px;background:rgba(255,255,255,.07)}
+.nav{padding:4px 10px 18px}
+.nav h3{padding:12px 8px 4px;font-size:11px;font-weight:600;color:var(--faint)}
+.nav button{grid-template-columns:22px minmax(0,auto) minmax(0,1fr);gap:9px;min-height:30px;padding:3px 8px;border-radius:6px;font-weight:450}
+.nav button.on{background:var(--sel);box-shadow:inset 0 .5px 0 rgba(255,255,255,.1)}
+.nav .bdg{width:22px;height:22px;border-radius:5.5px}
+.nav button .bdg svg,.nav button.on .bdg svg{width:14px;height:14px;color:#fff;stroke-width:2.1}
+.nav button .val{font-size:12px}
+.nav .none{padding:24px 8px;font-size:12px;text-align:center}
+.sec{gap:18px;padding:18px 18px 28px}
+.sec>header{gap:6px;padding:0 4px}
+.kv{gap:7px 18px}
+.box>ol.steps{padding:10px 12px}
+ol.steps li::before{border-radius:6px;background:rgba(255,255,255,.12);box-shadow:var(--push)}
+.prog{height:6px;border-radius:3px}
+
+/* ---------- журнал: два журнала сегментами, строки - таблицей с чередованием, как в «Консоли» ---------- */
+.ltop{align-items:center;box-shadow:none;gap:10px 16px}
+.ltabs{gap:1px;padding:2px;border-radius:8px;background:rgba(0,0,0,.22);box-shadow:var(--seg)}
+.ltabs button{flex:1 0 auto;height:24px;padding:0 14px;border-radius:6px;font-size:13px;font-weight:500;text-align:center}
+.ltabs button.on{background:rgba(255,255,255,.17);box-shadow:var(--push)}
+.ltabs button.on::after{content:none}
+#logTools{margin-bottom:0}
+.ll,.bl{border-radius:6px}
+.ll{padding:7px 10px}
+#logbox>.ll:nth-child(even),#logbox>.bl:nth-child(even){background:rgba(255,255,255,.028)}
+#logbox>button.ll:hover{background:var(--hover)}
+.ll .cap{border-radius:6px;box-shadow:var(--push)}.ll .cap.sys{box-shadow:none}
+
+/* ---------- поверх стола: панели-HUD и меню ---------- */
+.banner,.tools,#toast{background:rgba(18,18,20,.62);-webkit-backdrop-filter:blur(30px) saturate(190%);backdrop-filter:blur(30px) saturate(190%);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.15),0 0 0 .5px rgba(0,0,0,.5),0 12px 36px rgba(0,0,0,.4)}
+.banner{border-radius:12px}
+.tools{gap:2px;padding:4px;border-radius:11px}
+.tools .seg button{min-height:26px}.tools .btn{min-height:26px;box-shadow:none}
+#toast{padding:9px 16px;border-radius:12px}
+/* меню, как в macOS: у «⋯» и по правой кнопке; пункт под мышью - цветом акцента */
+.menu{position:fixed;z-index:50;min-width:236px;padding:5px;border-radius:10px;background:rgba(30,30,33,.8);-webkit-backdrop-filter:blur(30px) saturate(190%);backdrop-filter:blur(30px) saturate(190%);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.17),0 0 0 .5px rgba(0,0,0,.6),0 16px 44px rgba(0,0,0,.5);animation:menuin .12s ease-out}
+@keyframes menuin{from{opacity:0;transform:translateY(-3px)}}
+.menu button{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:8px;align-items:center;width:100%;height:24px;padding:0 9px 0 8px;border-radius:5px;font-size:13px;white-space:nowrap}
+.menu button:hover:not(:disabled),.menu button:focus-visible{outline:none;background:var(--hl);color:#fff}
+.menu button:disabled{color:var(--faint)}
+.menu svg.i{width:15px;height:15px}
+.menu .sc{color:var(--muted);font-size:12.5px;letter-spacing:.04em}
+.menu button:hover:not(:disabled) .sc{color:rgba(255,255,255,.8)}
+.menu hr{height:1px;margin:5px 9px;border:0;background:rgba(255,255,255,.12)}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.menu{background:rgba(44,44,48,.98)}}
+
+@media (max-width:820px){.tabs button{min-width:0}}
+@media (max-width:620px){
+  .tabs button{padding:0 11px}.btn{min-height:36px}input[type=text],input[type=search],select,textarea{min-height:36px}
+  :root.fake .lights{display:none}:root.fake .bar{padding-left:14px}
+  .navfind{display:none}
+}
+
+/* логотипы Raycast и Claude Code: цветной знак на тёмной плитке, в списках - сам знак */
+.bdg.app,.acts .at>span.bdg.app{background:linear-gradient(180deg,#303035,#17171a);box-shadow:inset 0 .5px 0 rgba(255,255,255,.2),0 0 0 .5px rgba(0,0,0,.55),0 1px 2px rgba(0,0,0,.4)}
+img.appimg{display:block;flex:none;width:17px;height:17px;object-fit:contain}
+.bdg.app img.appimg{width:66%;height:66%}
+.flat img.appimg{width:34px;height:34px}
+
+/* Это окно программы, а не страница: текст выделяется только в полях ввода */
+html{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+input,textarea,[contenteditable]{-webkit-user-select:text;user-select:text}
+
 /* ================= размеры окна ================= */
 /* вкладкам журнала и кнопкам тесно в одной строке - кнопки под вкладками: главные слева, значки справа */
 @media (min-width:1041px) and (max-width:1340px),(max-width:700px){
-  .ltop{flex-direction:column;align-items:stretch;box-shadow:none}.ltabs{box-shadow:inset 0 -1px 0 var(--line)}
+  .ltop{flex-direction:column;align-items:stretch}
   #logTools{margin:14px 0 0}#logTools .btn{order:-1}#logTools .ib:first-child{margin-left:auto}
 }
-@media (min-width:1041px) and (max-width:1240px){:root{--left:256px;--right:380px}.app[data-tab=dev]{--left:236px;--right:396px}#pageCard .head .ib{width:28px}#pageCard .head{gap:0}#pageCard h2{white-space:nowrap}.wtabs button{font-size:13px;padding:4px 2px}.ehead{grid-template-columns:minmax(0,1fr) 122px}}
+@media (min-width:1041px) and (max-width:1240px){:root{--left:256px;--right:380px}.app[data-tab=dev]{--left:236px;--right:396px}.wtabs button{font-size:13px;padding:4px 2px}.ehead{grid-template-columns:minmax(0,1fr) 122px}}
 /* уже: устройство сверху во всю ширину, панели под ним рядом */
 @media (max-width:1040px){
   .app,.app[data-tab=dev]{--left:250px;grid-template:var(--bar) minmax(240px,44%) minmax(0,1fr)/var(--left) minmax(0,1fr)}
   .app[data-tab=log]{grid-template:var(--bar) minmax(220px,38%) minmax(0,1fr)/minmax(0,1fr)}
-  .bar{grid-area:1/1/2/-1}.stage,.mid{grid-area:2/1/3/-1}
-  .left{grid-area:3/1/4/2;box-shadow:1px 0 0 var(--line)}.right{grid-area:3/2/4/3}
+  .bar{grid-area:1/1/2/-1}.stage,.mid{grid-area:2/1/3/-1}.stage::before{inset:0}.view3d.shot{clip-path:none}
+  .left{grid-area:3/1/4/2;box-shadow:inset -1px 0 0 var(--edge),inset 0 1px 0 var(--edge)}.right{grid-area:3/2/4/3;box-shadow:inset 0 1px 0 var(--edge)}
   .app[data-tab=log] .right{grid-area:3/1/4/2}
   #toast{left:50%;bottom:24px}
   .wait{padding:0}.mid{padding:10px}
@@ -367,13 +676,14 @@ button.ll:hover{background:#191b1d}
 </head>
 <body>
 <div class="app" id="app" data-tab="keys">
-  <header class="bar">
+  <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+  <header class="bar" data-tauri-drag-region="deep">
     <div class="brand"><span class="glyph" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span><span>StreamDeck</span>
       <div class="hist"><button class="ib" id="undoBtn" aria-label="Отменить правку" disabled></button><button class="ib" id="redoBtn" aria-label="Вернуть правку" disabled></button></div></div>
     <nav class="tabs" aria-label="Разделы">
-      <button data-tab="keys" class="on">Кнопки</button>
-      <button data-tab="dev">Плата</button>
-      <button data-tab="log">Журнал</button>
+      <button data-tab="keys" class="on" data-key="1">Кнопки</button>
+      <button data-tab="dev" data-key="2">Плата</button>
+      <button data-tab="log" data-key="3">Журнал</button>
     </nav>
     <div class="state">
       <button class="conn" id="connChip"><span class="led" id="dot"></span><span id="connText">Нет платы</span></button>
@@ -384,6 +694,7 @@ button.ll:hover{background:#191b1d}
   <aside class="dock left" id="left">
     <section data-for="keys"><div class="scroll"><div id="pagesBox"></div><div id="pageCard"></div></div></section>
     <section data-for="dev" id="devNav" hidden></section>
+    <div class="sidetop" data-tauri-drag-region="deep"></div>
   </aside>
   <div class="mid" id="mid">
     <div id="problem" role="status"></div>
@@ -446,8 +757,11 @@ const ICON = {
   sun: 'M8 12a4 4 0 1 0 8 0a4 4 0 1 0 -8 0M12 2v2M12 20v2M4.93 4.93l 1.41 1.41M17.66 17.66l 1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41',
   zap: 'M15.914 4a1.5 1.5 0 0 0-2.474-1.561l-9 9A1.5 1.5 0 0 0 5.5 14h4.002a.5.5 0 0 1 .471.666L8.086 20a1.5 1.5 0 0 0 2.475 1.56l9-9A1.5 1.5 0 0 0 18.5 10h-3.997a.5.5 0 0 1-.472-.667z',
   palette: 'M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8zM13 6.5a0.5 0.5 0 1 0 1 0a0.5 0.5 0 1 0 -1 0M17 10.5a0.5 0.5 0 1 0 1 0a0.5 0.5 0 1 0 -1 0M6 12.5a0.5 0.5 0 1 0 1 0a0.5 0.5 0 1 0 -1 0M8 7.5a0.5 0.5 0 1 0 1 0a0.5 0.5 0 1 0 -1 0',
+  window: 'M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2zM14 4v4M18 4v4M2 8h20',
   power: 'M12 2v10M18.4 6.6a9 9 0 1 1-12.77.04',
   search: 'M21 21l-4.34-4.34M3 11a8 8 0 1 0 16 0a8 8 0 1 0 -16 0',
+  more: 'M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M7.4 12a.6 .6 0 1 0 1.2 0a.6 .6 0 1 0 -1.2 0M11.4 12a.6 .6 0 1 0 1.2 0a.6 .6 0 1 0 -1.2 0M15.4 12a.6 .6 0 1 0 1.2 0a.6 .6 0 1 0 -1.2 0',
+  pencil: 'M21.17 6.81a2.83 2.83 0 0 0-4-4L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5zM15 5l 4 4',
   x: 'M18 6 6 18M6 6l 12 12',
   plus: 'M5 12h14M12 5v14',
   trash: 'M10 11v6M14 11v6M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2',
@@ -475,6 +789,14 @@ const ICON = {
   mic: 'M12 19v3M19 10v2a7 7 0 0 1-14 0v-2M12 2h0a3 3 0 0 1 3 3v7a3 3 0 0 1 -3 3h0a3 3 0 0 1 -3 -3v-7a3 3 0 0 1 3 -3z',
   rec: 'M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0',
   playPause: 'M3 5.5v13l9-6.5zM16 5v14M21 5v14',
+  // Raycast: само действие (ракета - «запустить») и группы его встроенных команд
+  raycast: 'M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09zM12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2zM9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5',
+  sparkles: 'M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0zM20 3v4M22 5h-4M4 17v2M5 18H3',
+  smile: 'M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01',
+  target: 'M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M6 12a6 6 0 1 0 12 0a6 6 0 1 0 -12 0M10 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0',
+  note: 'M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7zM14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8',
+  calendar: 'M8 2v4M16 2v4M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2zM3 10h18',
+  eye: 'M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0',
 };
 function ico(name) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -486,6 +808,50 @@ function ico(name) {
   return s;
 }
 const iconBtn = (icon, title, onclick, props) => h('button', Object.assign({ type: 'button', class: 'ib', title, 'aria-label': title, onclick }, props), ico(icon));
+
+// Меню, как в macOS: у кнопки «⋯» и по правой кнопке мыши. at - кнопка (меню под ней) или точка { x, y };
+// items: [надпись, значок, что сделать, { disabled, keys }] или '-' (черта)
+let menuEl = null, menuAt = null, menuShut = null;
+function closeMenu() {
+  if (!menuEl) return;
+  menuEl.remove();
+  if (menuAt && menuAt.classList) menuAt.classList.remove('open');
+  menuEl = menuAt = null;
+}
+function popMenu(at, items) {
+  if (menuShut && menuShut === at) { menuShut = null; return; }   // второй щелчок по той же «⋯» - закрыть
+  closeMenu();
+  const el = h('div', { class: 'menu', role: 'menu' }, items.map(it => it === '-' ? h('hr') : h('button', {
+    type: 'button', role: 'menuitem', disabled: !!(it[3] && it[3].disabled), 'aria-label': it[0],
+    onclick: () => { closeMenu(); it[2](); } }, ico(it[1]), h('span', {}, it[0]), h('span', { class: 'sc' }, (it[3] && it[3].keys) || ''))));
+  document.body.append(el);
+  menuEl = el; menuAt = at;
+  const r = at.getBoundingClientRect ? at.getBoundingClientRect() : null;
+  if (r) at.classList.add('open');
+  const w = el.offsetWidth, hh = el.offsetHeight;
+  let x = r ? r.left : at.x, y = r ? r.bottom + 4 : at.y + 2;
+  if (y + hh > innerHeight - 8) y = Math.max(8, (r ? r.top - 4 : at.y) - hh);
+  el.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + 'px';
+  el.style.top = y + 'px';
+}
+addEventListener('mousedown', e => {
+  if (!menuEl || menuEl.contains(e.target)) return;
+  menuShut = menuAt && menuAt.contains && menuAt.contains(e.target) ? menuAt : null;
+  closeMenu();
+}, true);
+addEventListener('keydown', e => {
+  if (!menuEl) return;
+  if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeMenu(); return; }
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  const all = [...menuEl.querySelectorAll('button:not(:disabled)')], i = all.indexOf(document.activeElement);
+  const n = i < 0 ? (e.key === 'ArrowDown' ? 0 : all.length - 1) : (i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length;
+  if (all[n]) all[n].focus();
+}, true);
+addEventListener('resize', closeMenu);
+addEventListener('blur', () => { closeMenu(); document.documentElement.classList.add('idle'); });
+addEventListener('focus', () => document.documentElement.classList.remove('idle'));
+addEventListener('wheel', e => { if (menuEl && !menuEl.contains(e.target)) closeMenu(); }, { passive: true });
 
 let toastT;
 // Сообщение внизу; act - кнопка в нём: [надпись, что сделать]
@@ -570,7 +936,13 @@ function paintHistory() {
 }
 window.addEventListener('keydown', e => {
   if (rec || !C) return;
+  // ⌘1, ⌘2, ⌘3 (Ctrl на Windows) - разделы
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && /^Digit[123]$/.test(e.code)) { e.preventDefault(); showTab(['keys', 'dev', 'log'][e.code.slice(5) - 1]); return; }
   if ((e.metaKey || e.ctrlKey) && !e.altKey && e.code === 'KeyZ' && !typing()) { e.preventDefault(); (e.shiftKey ? redo : undo)(); }
+  else if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.code === 'KeyC' || e.code === 'KeyV') && tab === 'keys' && key && !lookOpen && !typing()) {
+    e.preventDefault();
+    (e.code === 'KeyC' ? keyCopy : keyPaste)();
+  }
   else if (e.key === 'Escape') {
     if (lookOpen) toggleLook(false);
     else if (pickOpen) { pickOpen = false; renderEditor(); }
@@ -782,7 +1154,7 @@ function showTab(t) {
   if (t === 'dev') refreshPorts();
   if (t === 'log') { paintLog(); if (logTab === 'board') readBoard(); }
 }
-for (const b of $$('.tabs button')) b.onclick = () => showTab(b.dataset.tab);
+for (const b of $$('.tabs button')) { b.onclick = () => showTab(b.dataset.tab); b.title = (MAC ? '⌘' : 'Ctrl+') + b.dataset.key; }
 function openSection(id) {
   section = id;
   store.set('section', id);
@@ -802,7 +1174,7 @@ function renderAll() {
 // ================= действия =================
 const ACTIONS = [
   ['hotkey', 'Сочетание клавиш'], ['text', 'Напечатать текст'], ['media', 'Музыка и звук'], ['open', 'Открыть'], ['run', 'Команда'], ['screenshot', 'Скриншот'],
-  ['claude', 'Claude Code'], ...(MAC ? [['lang', 'Язык ввода']] : []), ['page', 'Страница'], ['led', 'Светодиод'],
+  ['claude', 'Claude Code'], ['raycast', 'Raycast'], ...(MAC ? [['lang', 'Язык ввода']] : []), ['page', 'Страница'], ['led', 'Светодиод'],
   ['ledsAuto', 'Погасить индикаторы'], ['delay', 'Пауза'],
 ];
 const actName = t => (ACTIONS.find(a => a[0] === t) || [0, t === 'lang' ? 'Язык ввода' : t])[1];
@@ -827,6 +1199,214 @@ function monitors() {
   return MONITORS;
 }
 const monLabel = id => { const m = monitors().find(m => m.id === id); return m ? 'монитор ' + m.n : 'монитор не подключён'; };
+
+// ---------- Raycast ----------
+// Команда Raycast - его ссылкой, как «Copy Deeplink» (⇧⌘C): raycast://extensions/<автор>/<расширение>/<команда>,
+// аргументы - ?arguments={json}, «в фоне» - &launchType=background (только командам без своего окна: no-view, menu-bar).
+// Расширения из магазина присылает программа (list_raycast: их package.json и значки). Встроенные - здесь, для macOS:
+// сняты с кода Raycast 2.18 (расширение в ссылке - его заголовок через дефис, команда - deeplinkName или заголовок
+// через дефис); команды только для Windows, служебные, импорт и настройки убраны.
+// [расширение в ссылке, название, значок, слова для поиска, [[команда в ссылке, название, [[аргумент, подсказка, 1 - обязательный]]]]]
+const RAYCAST = [
+  ['window-management', 'Window Management', 'window', 'окна окно размер половина экран', [
+    ['maximize', 'Maximize'], ['restore', 'Restore'], ['minimize', 'Minimize'], ['minimize-on-this-display', 'Minimize on This Display'],
+    ['maximize-height', 'Maximize Height'], ['maximize-width', 'Maximize Width'], ['almost-maximize', 'Almost Maximize'],
+    ['reasonable-size', 'Reasonable Size'], ['resize-window', 'Resize Window', [['width', 'Width', 1], ['height', 'Height', 1]]],
+    ['center', 'Center'], ['center-half', 'Center Half'], ['left-half', 'Left Half'], ['right-half', 'Right Half'], ['top-half', 'Top Half'],
+    ['bottom-half', 'Bottom Half'], ['first-third', 'First Third'], ['center-third', 'Center Third'], ['last-third', 'Last Third'],
+    ['first-two-thirds', 'First Two Thirds'], ['center-two-thirds', 'Center Two Thirds'], ['last-two-thirds', 'Last Two Thirds'],
+    ['first-three-fourths', 'First Three Fourths'], ['center-three-fourths', 'Center Three Fourths'], ['last-three-fourths', 'Last Three Fourths'],
+    ['top-third', 'Top Third'], ['middle-third', 'Middle Third'], ['bottom-third', 'Bottom Third'], ['top-two-thirds', 'Top Two Thirds'],
+    ['bottom-two-thirds', 'Bottom Two Thirds'], ['top-first-fourth', 'Top First Fourth'], ['top-second-fourth', 'Top Second Fourth'],
+    ['top-third-fourth', 'Top Third Fourth'], ['top-last-fourth', 'Top Last Fourth'], ['top-three-fourths', 'Top Three Fourths'],
+    ['bottom-three-fourths', 'Bottom Three Fourths'], ['top-center-two-thirds', 'Top Center Two Thirds'],
+    ['bottom-center-two-thirds', 'Bottom Center Two Thirds'], ['first-fourth', 'First Fourth'], ['second-fourth', 'Second Fourth'],
+    ['third-fourth', 'Third Fourth'], ['last-fourth', 'Last Fourth'], ['top-left-sixth', 'Top Left Sixth'], ['top-center-sixth', 'Top Center Sixth'],
+    ['top-right-sixth', 'Top Right Sixth'], ['bottom-left-sixth', 'Bottom Left Sixth'], ['bottom-center-sixth', 'Bottom Center Sixth'],
+    ['bottom-right-sixth', 'Bottom Right Sixth'], ['move-left', 'Move Left'], ['move-right', 'Move Right'], ['move-top', 'Move Top'],
+    ['move-bottom', 'Move Bottom'], ['move-window', 'Move Window', [['position', '100,100', 1]]],
+    ['move-to-previous-space', 'Move to Previous Space'], ['move-to-next-space', 'Move to Next Space'],
+    ['switch-to-previous-space', 'Switch to Previous Space'], ['switch-to-next-space', 'Switch to Next Space'],
+    ['move-to-previous-display', 'Move to Previous Display'], ['move-to-next-display', 'Move to Next Display'],
+    ['top-left-quarter', 'Top Left Quarter'], ['top-right-quarter', 'Top Right Quarter'], ['bottom-left-quarter', 'Bottom Left Quarter'],
+    ['bottom-right-quarter', 'Bottom Right Quarter'], ['make-smaller', 'Make Smaller'], ['make-larger', 'Make Larger'],
+    ['toggle-fullscreen', 'Toggle Fullscreen'],
+  ]],
+  ['system-actions', 'System Actions', 'power', 'система звук громкость сон блокировка выключить', [
+    ['dismiss-notifications', 'Dismiss Notifications'], ['eject-all-disks', 'Eject All Disks'], ['open-trash', 'Open Trash'],
+    ['empty-trash', 'Empty Trash'], ['hide-all-apps-except-frontmost', 'Hide All Apps Except Frontmost'], ['lock-screen', 'Lock Screen'],
+    ['log-out', 'Log Out'], ['quit-all-apps', 'Quit All Apps'], ['quit-all-apps-except-frontmost', 'Quit All Apps Except Frontmost'],
+    ['restart-frontmost-app', 'Restart Frontmost App'], ['restart', 'Restart'], ['set-volume', 'Set Volume', [['volume', 'Volume (0-100)', 1]]],
+    ['set-volume-to-0', 'Set Volume to 0%'], ['set-volume-to-25', 'Set Volume to 25%'], ['set-volume-to-50', 'Set Volume to 50%'],
+    ['set-volume-to-75', 'Set Volume to 75%'], ['set-volume-to-100', 'Set Volume to 100%'], ['play-pause', 'Play / Pause'],
+    ['next-track', 'Next Track'], ['previous-track', 'Previous Track'], ['show-desktop', 'Show Desktop'], ['show-screen-saver', 'Show Screen Saver'],
+    ['shut-down', 'Shut Down'], ['sleep', 'Sleep'], ['sleep-displays', 'Sleep Displays'], ['toggle-bluetooth', 'Toggle Bluetooth'],
+    ['toggle-hidden-files', 'Toggle Hidden Files'], ['toggle-mute', 'Toggle Mute'], ['toggle-stage-manager', 'Toggle Stage Manager'],
+    ['toggle-system-appearance', 'Toggle System Appearance'], ['turn-volume-down', 'Turn Volume Down'], ['turn-volume-up', 'Turn Volume Up'],
+    ['unhide-all-hidden-apps', 'Unhide All Hidden Apps'],
+  ]],
+  ['ai', 'AI', 'sparkles', 'ии нейросеть чат', [
+    ['ai-chat', 'AI Chat'], ['quick-ai', 'Quick AI'], ['search-ai-commands', 'Search AI Commands'], ['quick-fix', 'Quick Fix'],
+  ]],
+  ['screen-awareness', 'Screen Awareness', 'eye', 'ии экран скриншот', [
+    ['send-selected-text-to-ai', 'Send Selected Text to AI'], ['send-screen-to-ai', 'Send Screen to AI'],
+    ['send-screen-area-to-ai', 'Send Screen Area to AI'], ['send-window-to-ai', 'Send Window to AI'], ['send-element-to-ai', 'Send Element to AI'],
+    ['send-focused-window-to-ai', 'Send Focused Window to AI'],
+  ]],
+  ['dictation', 'Dictation', 'mic', 'диктовка голос речь', [
+    ['dictate', 'Dictate'], ['dictate-to-ai', 'Dictate to AI'], ['dictate-to-note', 'Dictate to Note'],
+    ['get-last-transcription', 'Get Last Transcription'], ['add-word-to-vocabulary', 'Add Word to Vocabulary', [['word', 'Word']]],
+    ['finish-dictation', 'Finish Dictation'], ['cancel-dictation', 'Cancel Dictation'],
+  ]],
+  ['clipboard-history', 'Clipboard History', 'paste', 'буфер обмена вставить', [
+    ['clipboard-history', 'Clipboard History'], ['paste-sequentially', 'Paste Sequentially'], ['reset-paste-sequence', 'Reset Paste Sequence'],
+  ]],
+  ['emoji-symbols', 'Emoji & Symbols', 'smile', 'эмодзи смайлы символы', [
+    ['search-emoji-symbols', 'Search Emoji & Symbols'],
+  ]],
+  ['raycast-focus', 'Raycast Focus', 'target', 'фокус концентрация', [
+    ['start-focus-session', 'Start Focus Session'], ['toggle-focus-session', 'Toggle Focus Session'], ['pause-focus-session', 'Pause Focus Session'],
+    ['resume-focus-session', 'Resume Focus Session'], ['complete-focus-session', 'Complete Focus Session'],
+  ]],
+  ['raycast-notes', 'Raycast Notes', 'note', 'заметки', [
+    ['raycast-notes', 'Raycast Notes'], ['search-notes', 'Search Notes'], ['create-note', 'Create Note'], ['create-daily-note', 'Create Daily Note'],
+  ]],
+  ['screenshots', 'Screenshots', 'screenshot', 'скриншоты снимки', [
+    ['search-screenshots', 'Search Screenshots'], ['paste-latest-screenshot', 'Paste Latest Screenshot'],
+  ]],
+  ['navigation', 'Navigation', 'search', 'окна меню навигация', [
+    ['switch-windows', 'Switch Windows'], ['search-menu-bar-items', 'Search Menu Bar Items'],
+  ]],
+  ['file-search', 'File Search', 'folder', 'файлы поиск', [
+    ['search-files', 'Search Files'], ['open-in-finder', 'Open in Finder'],
+  ]],
+  ['snippets', 'Snippets', 'text', 'сниппеты шаблоны текст', [
+    ['search-snippets', 'Search Snippets'],
+  ]],
+  ['quicklinks', 'Quicklinks', 'open', 'ссылки', [
+    ['search-quicklinks', 'Search Quicklinks'],
+  ]],
+  ['calendar', 'Calendar', 'calendar', 'календарь встречи', [
+    ['my-schedule', 'My Schedule'], ['create-event', 'Create Event'],
+  ]],
+  ['calculator', 'Calculator', 'raycast', 'калькулятор погода', [
+    ['calculator', 'Calculator'], ['weather', 'Weather'],
+  ]],
+  ['translator', 'Translator', 'raycast', 'перевод переводчик', [
+    ['translate', 'Translate'],
+  ]],
+  ['dictionary', 'Dictionary', 'raycast', 'словарь', [
+    ['define-word', 'Define Word', [['word', 'Word']]],
+  ]],
+  ['raycast', 'Raycast', 'raycast', 'raycast', [
+    ['quit-raycast', 'Quit Raycast'], ['settings', 'Settings'], ['confetti', 'Confetti'], ['switch-theme', 'Switch Theme'], ['store', 'Store'],
+    ['open-camera', 'Open Camera'],
+  ]],
+];
+let RC = null;               // {installed, extensions} из list_raycast; null - ещё не спрашивали
+let rcOpen = null, rcQuery = '';   // у какого действия открыт список команд; что ищут в нём
+const rcShut = new WeakSet();      // где список закрыли руками: у пустого действия он открыт сам (не в настройках - чтобы не попало в файл)
+function rcCatalog(again) {
+  if (RC === null || again) {
+    if (RC === null) RC = { installed: true, extensions: [] };
+    invoke('list_raycast').then(c => { RC = c || { installed: true, extensions: [] }; renderEditor(); })   // null - нет такой команды (демо): иначе по кругу
+      .catch(e => { RC = { installed: true, extensions: [], err: String(e) }; renderEditor(); });
+  }
+  return RC;
+}
+// Все команды для списка: расширения (по названию), потом встроенные
+function rcItems() {
+  const items = [];
+  for (const e of rcCatalog().extensions) for (const c of e.commands) {
+    items.push({ link: 'raycast://extensions/' + e.owner + '/' + e.name + '/' + c.name, title: c.title, group: e.title, img: e.icon, icon: 'raycast',
+      sub: c.subtitle !== e.title ? c.subtitle : '', args: c.args, mode: c.mode, store: true });   // подзаголовок часто = название расширения
+  }
+  if (MAC) for (const [ext, group, icon, words, list] of RAYCAST) for (const [name, title, args] of list) {
+    items.push({ link: 'raycast://extensions/raycast/' + ext + '/' + name, title, group, icon, words,
+      args: (args || []).map(([n, placeholder, req]) => ({ name: n, placeholder, required: !!req, type: 'text', options: [] })) });
+  }
+  return items;
+}
+// Ссылка -> основа без параметров, параметры, аргументы ({имя: значение}) и «в фоне»
+function rcParse(link) {
+  const s = (link || '').trim(), q = s.indexOf('?');
+  const params = new URLSearchParams(q < 0 ? '' : s.slice(q + 1));
+  let args = {};
+  try { args = JSON.parse(params.get('arguments') || '{}'); } catch (e) {}
+  return { base: q < 0 ? s : s.slice(0, q), params, args: args && typeof args === 'object' && !Array.isArray(args) ? args : {},
+    background: params.get('launchType') === 'background' };
+}
+const rcFind = link => { const b = rcParse(link).base.toLowerCase(); return b ? rcItems().find(i => i.link.toLowerCase() === b) : null; };
+// Собрать ссылку заново: аргументы (пустые не пишем) и «в фоне»; остальные параметры ссылки - как были
+function rcLink(link, args, background) {
+  const { base, params } = rcParse(link);
+  const vals = Object.fromEntries(Object.entries(args).filter(([, v]) => v !== '' && v != null));
+  params.delete('arguments');
+  params.delete('launchType');
+  if (Object.keys(vals).length) params.set('arguments', JSON.stringify(vals));
+  if (background) params.set('launchType', 'background');
+  const q = params.toString();
+  return base + (q ? '?' + q : '');
+}
+// Название по ссылке: из списка, иначе из последней части пути (left-half -> Left Half)
+function rcTitle(link) {
+  const it = rcFind(link);
+  if (it) return it.title;
+  let last = rcParse(link).base.replace(/^[a-z.-]+:\/\//i, '').split('/').filter(Boolean).pop() || '';
+  try { last = decodeURIComponent(last); } catch (e) {}
+  return last.split(/[-_]+/).filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
+}
+// Встроенная команда: группа (её расширение в ссылке) - для значка на кнопке и для «Проверить»
+function rcGroup(link) {
+  const m = /^raycast:\/\/extensions\/raycast\/([^/?#]+)\//i.exec((link || '').trim());
+  return (m && RAYCAST.find(g => g[0] === m[1].toLowerCase())) || null;
+}
+// Значок действия: медиа - своей клавишей, Raycast - группой встроенной команды (окна, система…)
+function actIcon(a) {
+  if (a.type === 'media') return a.key;
+  if (a.type === 'raycast') { const g = rcGroup(a.link); return g ? g[2] : 'raycast'; }
+  return a.type;
+}
+// Список команд с поиском; pick(команда) - выбрали
+function rcPicker(a, pick) {
+  const items = rcItems(), base = rcParse(a.link).base.toLowerCase(), rows = [];
+  const list = h('div', { class: 'rclist' });
+  let head = null;
+  for (const it of items) {
+    if (!head || head.dataset.g !== it.group) {
+      head = h('h4', { 'data-g': it.group }, it.img ? h('img', { src: it.img, alt: '' }) : ico(it.icon), it.group);
+      list.append(head);
+    }
+    const b = h('button', { type: 'button', class: it.link.toLowerCase() === base ? 'on' : '', title: it.link, onclick: () => pick(it) },
+      h('b', {}, it.title), it.sub && h('small', {}, it.sub));
+    b.find = [it.title, it.group, it.sub, it.words, it.link].join(' ').toLowerCase();
+    b.head = head;
+    rows.push(b);
+    list.append(b);
+  }
+  const none = h('p', { class: 'hint', hidden: true }, 'Ничего не нашлось. Любую команду можно взять ссылкой: выдели её в Raycast и нажми ⇧⌘C.');
+  const filter = () => {
+    const words = rcQuery.toLowerCase().split(/\s+/).filter(Boolean), shown = new Set();
+    for (const b of rows) { b.hidden = !words.every(w => b.find.includes(w)); if (!b.hidden) shown.add(b.head); }
+    for (const g of $$('h4', list)) g.hidden = !shown.has(g);
+    none.hidden = shown.size > 0;
+  };
+  const q = h('input', { type: 'search', value: rcQuery, placeholder: 'Найти команду…', spellcheck: false, autocomplete: 'off', 'aria-label': 'Найти команду Raycast',
+    oninput: e => { rcQuery = e.target.value; filter(); },
+    onkeydown: e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); rcOpen = null; rcShut.add(a); renderEditor(); }
+      else if (e.key === 'Enter') { const first = rows.find(b => !b.hidden); if (first) first.click(); }
+    } });
+  filter();
+  // открыли - курсор в поиск, выбранная команда видна в середине списка
+  setTimeout(() => {
+    if (!q.isConnected) return;
+    q.focus();
+    const on = $('button.on', list);
+    if (on) list.scrollTop = on.offsetTop - list.clientHeight / 2;
+  }, 0);
+  return h('div', { class: 'rcpick' }, h('div', { class: 'row' }, q, iconBtn('refresh', 'Обновить список: поставил расширение в Raycast — нажми', () => rcCatalog(true))), list, none);
+}
 const SHOT_TO = [['file', 'В папку'], ['clipboard', 'В буфер'], ['both', 'Туда и туда']];
 // Имя файла по шаблону - как его сделает программа (shot::file_name)
 function shotName(pattern, n) {
@@ -855,6 +1435,7 @@ function newAction(type) {
     led: { type, led: 0, mode: 'toggle', color: '#ff0000', color2: '#000000', pattern: 'solid', ms: 1000 },
     ledsAuto: { type }, delay: { type, ms: 200 }, screenshot: { type, monitor: '', to: 'file' },
     claude: { type, folder: '', terminal: 'auto', voice: true, key: 'space' },
+    raycast: { type, link: '', title: '' },
   }[type];
 }
 const emptyBinding = () => ({ label: '', press: [], tap: [], hold: [], release: [] });
@@ -892,6 +1473,7 @@ function describe(a) {
       const name = (a.folder || '').trim().replace(/[\\/]+$/, '').split(/[\\/]/).pop();
       return name ? 'папка ' + short(name, 18) : 'папка не задана';
     }
+    case 'raycast': return a.title || (a.link ? short(a.link.replace(/^raycast:\/\/(extensions\/)?/i, ''), 28) : 'команда не выбрана');
   }
   return '?';
 }
@@ -902,20 +1484,20 @@ function summary(b) {
   const all = allActs(b);
   if (!all.length) return '';
   const a = all[0];
-  return (a.type === 'hotkey' || a.type === 'media' || a.type === 'text' ? describe(a) : actName(a.type)) + (all.length > 1 ? ' +' + (all.length - 1) : '');
+  return (a.type === 'hotkey' || a.type === 'media' || a.type === 'text' || (a.type === 'raycast' && a.title) ? describe(a) : actName(a.type)) + (all.length > 1 ? ' +' + (all.length - 1) : '');
 }
 // Чем нарисовать кнопку: сочетание клавиш - буквами, остальное - значком первого действия
 function faceOf(b) {
   const a = allActs(b)[0];
   if (!a) return {};
   if (a.type === 'hotkey') { const g = prettyKeys(a.keys); return g && g.length <= 14 ? { glyph: g, icon: 'hotkey' } : { icon: 'hotkey' }; }
-  return { icon: a.type === 'media' ? a.key : a.type };
+  return { icon: actIcon(a), app: a.type };
 }
 // Выполнить из окна. Клавиши и текст уйдут в окно, где фокус, поэтому - через 2 с, чтобы успеть переключиться.
 // hold - удержание: программа «подержит кнопку» полторы секунды и отпустит
 function test(list, what, hold) {
   let actions = clone(list);
-  if (actions.some(a => a.type === 'hotkey' || a.type === 'text')) {
+  if (actions.some(a => a.type === 'hotkey' || a.type === 'text' || (a.type === 'raycast' && (rcGroup(a.link) || [])[0] === 'window-management'))) {
     actions = [{ type: 'delay', ms: 2000 }, ...actions];
     toast('Выполню через 2 секунды — переключись в нужное окно');
   } else if (hold && actions.some(a => a.type === 'claude' && a.voice !== false)) {
@@ -938,10 +1520,23 @@ function pageMap(p) {
   return h('span', { class: 'map', 'aria-hidden': 'true' }, p.keys.map((b, i) => h('i', { class: C.device.menuKey === i + 1 ? 'm' : isEmpty(b) ? '' : 'f' })));
 }
 const usedKeys = p => { const n = p.keys.filter((b, i) => C.device.menuKey !== i + 1 && !isEmpty(b)).length; return n ? num(n, 'кнопка', 'кнопки', 'кнопок') : 'пустая'; };
+const pageMenu = () => {
+  const n = C.pages.length;
+  return [
+    ['Переименовать', 'pencil', () => { const inp = $('#pageCard input[type=text]'); if (inp) { inp.focus(); inp.select(); } }],
+    ['Сделать копию', 'dup', dupPage, { disabled: n >= maxPages() }],
+    '-',
+    ['Переставить выше', 'up', () => movePage(-1), { disabled: sel === 0 }],
+    ['Переставить ниже', 'dn', () => movePage(1), { disabled: sel === n - 1 }],
+    '-',
+    ['Удалить страницу', 'trash', delPage, { disabled: n <= 1 }],
+  ];
+};
 function renderPageChips() {
   const max = maxPages();
   const list = h('div', { class: 'plist' }, C.pages.map((p, i) => h('button', {
-    class: 'pg' + (i === sel ? ' on' : ''), 'data-i': i, 'aria-current': i === sel ? 'true' : 'false', title: 'Потяни, чтобы переставить', onclick: () => selectPage(i) },
+    class: 'pg' + (i === sel ? ' on' : ''), 'data-i': i, 'aria-current': i === sel ? 'true' : 'false', title: 'Потяни, чтобы переставить. Правая кнопка - ещё',
+    onclick: () => selectPage(i), oncontextmenu: e => { e.preventDefault(); if (i !== sel) selectPage(i); popMenu({ x: e.clientX, y: e.clientY }, pageMenu()); } },
     pageMap(p), h('span', {}, h('b', {}, p.name || 'Без названия'), h('small', {}, usedKeys(p))),
     h('span', { class: 'led', style: '--c:' + p.color + ';--g:' + p.color }))));
   sortable(list, null, (from, to) => {
@@ -954,11 +1549,27 @@ function renderPageChips() {
     h('button', { class: 'addpg', disabled: C.pages.length >= max, title: 'Не больше ' + max, onclick: addPage }, ico('plus'), 'Новая страница'));
 }
 
+// Значки Raycast и Claude - их векторы (logo Raycast и Claude Code). Картинкой: её же рисует и 3D на колпачке
+const LOGOS = {
+  raycast: '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 28 28"><path fill-rule="evenodd" clip-rule="evenodd" d="M7 18.079V21L0 14L1.46 12.54L7 18.081V18.079ZM9.921 21H7L14 28L15.46 26.54L9.921 21ZM26.535 15.462L27.996 14L13.996 0L12.538 1.466L18.077 7.004H14.73L10.864 3.146L9.404 4.606L11.809 7.01H10.129V17.876H20.994V16.196L23.399 18.6L24.859 17.14L20.994 13.274V9.927L26.535 15.462ZM7.73 6.276L6.265 7.738L7.833 9.304L9.294 7.844L7.73 6.276ZM20.162 18.708L18.702 20.17L20.268 21.738L21.73 20.276L20.162 18.708ZM4.596 9.41L3.134 10.872L7 14.738V11.815L4.596 9.41ZM16.192 21.006H13.268L17.134 24.872L18.596 23.41L16.192 21.006Z" fill="#FF6363"/></svg>',
+  claude: '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 24 24">  <path clip-rule="evenodd" d="M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z" fill="#D97757" fill-rule="evenodd" /></svg>',
+};
+const APPIMG = {};
+for (const [a, svg] of Object.entries(LOGOS)) {
+  const im = new Image();
+  im.onload = () => { APPIMG[a] = im; if (C) { renderDeck(); renderEditor(); } };
+  im.src = 'data:image/svg+xml,' + encodeURIComponent(svg);
+}
+try { localStorage.removeItem('appicon:raycast'); localStorage.removeItem('appicon:claude'); } catch (e) {}   // прошлая версия брала значки у программ
+// значок действия в списках: логотип программы или свой
+const appImg = type => APPIMG[type] ? h('img', { class: 'appimg', src: APPIMG[type].src, alt: '' }) : null;
+const faceIco = (b, menu) => menu ? ico('page') : appImg(faceOf(b).app) || ico(faceOf(b).icon);
+
 // Что показать на кнопке k (1..6) - и в 3D, и в списках
 function keyInfo(b, k) {
   const menu = C.device.menuKey === k, f = menu ? { icon: 'page' } : faceOf(b);
   return {
-    n: k, menu, empty: !menu && isEmpty(b) && !b.label, icon: ICON[f.icon], iconName: f.icon, glyph: f.glyph,
+    n: k, menu, empty: !menu && isEmpty(b) && !b.label, icon: ICON[f.icon], iconName: f.icon, glyph: f.glyph, img: (!menu && APPIMG[f.app]) || null,
     title: menu ? 'Меню' : b.label || (f.glyph ? '' : summary(b)),
     selected: tab === 'keys' && (lookOpen ? !C.look.sameKeys && lookAt === k - 1 : k === key), down: down.has(k), held: held.has(k),
   };
@@ -989,7 +1600,7 @@ function renderDeck() {
   // 3D не получился - плоская сетка, как на корпусе: [1][2][3] / [4][5][6]
   box.className = 'flat';
   box.replaceChildren(...infos.map(s => h('button', { class: (s.selected ? 'on ' : '') + (s.down ? 'down ' : '') + (s.held ? 'held' : ''), onclick: () => pickKey(s.n) },
-    h('em', {}, s.n), s.glyph ? h('b', {}, s.glyph) : s.icon ? ico(s.iconName) : ico('plus'), s.title)));
+    h('em', {}, s.n), s.glyph ? h('b', {}, s.glyph) : s.img ? h('img', { class: 'appimg', src: s.img.src, alt: '' }) : s.icon ? ico(s.iconName) : ico('plus'), s.title)));
 }
 function paintKeyState(k) {
   renderDeck();
@@ -1000,7 +1611,7 @@ const pad = (on, pick, face) => h('div', { class: 'pad', role: 'group', 'aria-la
   const k = i + 1, menu = C.device.menuKey === k;
   return h('button', { type: 'button', 'data-k': k, class: (on === k ? 'on ' : '') + (face && isEmpty(b) && !menu ? 'empty ' : '') + (down.has(k) ? 'down' : ''), 'aria-pressed': String(on === k),
     title: 'Кнопка ' + k + (face ? ': ' + (menu ? 'меню' : b.label || summary(b) || 'пусто') : ''), onclick: () => pick(k) },
-    face && (menu || !isEmpty(b)) ? ico(menu ? 'page' : faceOf(b).icon) : k);
+    face && (menu || !isEmpty(b)) ? faceIco(b, menu) : k);
 }));
 
 // ================= 3D-вид устройства =================
@@ -1016,11 +1627,42 @@ const applyLook = () => { if (view) view.setLook(effLook()); };
 // Годится, только если открыта та же вкладка и окно того же размера
 function cachedShot() {
   try {
-    const s = JSON.parse(store.get('deckShot5') || 'null'), r = $('#stage').getBoundingClientRect();
+    const s = JSON.parse(store.get('deckShot6') || 'null'), r = $('#stage').getBoundingClientRect();
     return s && tab === 'keys' && s.mode === (viewMode === 'top' ? 'top' : 'home') && Math.abs(s.w - r.width) < 3 && Math.abs(s.h - r.height) < 3 ? s.url : '';
   } catch (e) { return ''; }
 }
-try { for (const k of ['deckShot:3d', 'deckShot:top', 'deckShot3', 'deckShot4']) localStorage.removeItem(k); } catch (e) {}   // снимки прошлого дизайна
+try { for (const k of ['deckShot:3d', 'deckShot:top', 'deckShot3', 'deckShot4', 'deckShot5']) localStorage.removeItem(k); } catch (e) {}   // снимки прошлого дизайна
+// ---------- оформление: прозрачность окна ----------
+// Сквозь шапку и панели видно то, что за окном: обои или другие окна, размытые. Окно прозрачное (tauri.conf.json:
+// transparent) - программа сообщает это в get_state (glass: 'native'); размывает macOS: с силой из ползунка, если
+// программа умеет set_blur, иначе своим windowEffects. В демо за окном - нарисованные обои, размывает их браузер.
+// Иначе окно не прозрачное - панели сплошные.
+// Насколько прозрачны панели (see, %) - своё у этого окна (localStorage), на плату и её настройки не влияет
+const SEE_DEF = 70;
+let see = store.get('see') === '' ? SEE_DEF : Math.max(0, Math.min(100, Math.round(+store.get('see')) || 0));
+let glassMode = store.get('glassMode');
+function applyGlass() {
+  const r = document.documentElement;
+  r.classList.toggle('native', glassMode === 'native');
+  r.classList.toggle('demo', glassMode === 'demo');
+  r.classList.toggle('solid', !glassMode || !see);
+  r.style.setProperty('--ga', glassMode && see ? (1 - see / 100).toFixed(3) : '1');   // ползунок: 0 % - подложка непрозрачная (1), 100 % - её нет (0)
+}
+try { localStorage.removeItem('blur'); } catch (e) {}   // ползунок размытия прошлой версии
+// Сила размытия (px) - тоже своя у этого окна. В демо размывает браузер (backdrop-filter). В программе - macOS:
+// команда set_blur ставит радиус размытия того, что под прозрачным окном. Нет такой команды - ползунок выключен
+const BLUR_DEF = 30;
+let blurPx = store.get('blurPx') === '' ? BLUR_DEF : Math.max(0, Math.min(60, Math.round(+store.get('blurPx')) || 0));
+let blurNative = null;      // программа умеет set_blur: true / false; null - ещё не спрашивали
+function applyBlur(send) {
+  document.documentElement.style.setProperty('--blur', blurPx ? 'blur(' + blurPx + 'px) saturate(150%)' : 'none');
+  if (!send || glassMode !== 'native' || blurNative === false) return;
+  const was = blurNative;
+  invoke('set_blur', { radius: blurPx }).then(() => { blurNative = true; }, () => { blurNative = false; })
+    .then(() => { if (was !== blurNative && tab === 'dev' && section === 'ui') renderDev(); });
+}
+applyGlass();
+applyBlur(false);
 showTab(tab);
 // 3D-вид начинает грузиться сразу, вместе со страницей, а не после настроек от программы
 const viewLoading = T ? import('./deck3d.js').then(m => m.createDeckView({ model: 'model/streamdeck.glb', shot: cachedShot() })) : null;
@@ -1032,7 +1674,10 @@ async function loadView() {
   try {
     const v = await viewLoading;
     v.onPick = pickKey;
-    v.onSnapshot = (url, mode, w, h) => { if (tab === 'keys') store.set('deckShot5', JSON.stringify({ url, mode, w, h })); };
+    v.onSnapshot = (url, mode, w, h) => { if (tab === 'keys') store.set('deckShot6', JSON.stringify({ url, mode, w, h })); };
+    v.shotWanted = () => tab === 'keys';   // снимок нужен только «Кнопкам»: с них окно и открывается
+    // окно закрыли (оно прячется в трей) - снять кадр сейчас: его уже не видно, и рывка от снимка тоже
+    document.addEventListener('visibilitychange', () => { if (document.hidden) v.snapshot(); });
     v.setLook(effLook());
     v.setStripOptions(C.device);
     v.setDots(S.dots);
@@ -1055,7 +1700,8 @@ async function loadView() {
 // Где на столе свободно: между панелями, под подсказкой и над кнопками вида
 function freeSpace() {
   const s = $('#stage').getBoundingClientRect(), m = $('#mid').getBoundingClientRect(), low = m.height < 420;
-  return { l: m.left - s.left, r: s.right - m.right, t: low ? 4 : 12, b: low ? 74 : 92 };
+  // стол лежит и под шапкой, и под панелями (стекло): свободно только то, что между ними
+  return { l: m.left - s.left, r: s.right - m.right, t: m.top - s.top + (low ? 4 : 12), b: s.bottom - m.bottom + (low ? 74 : 92) };
 }
 // Камера показывает то, что сейчас настраивают
 function moveCamera(ms) {
@@ -1128,22 +1774,13 @@ function renderEditor() {
   if (lookOpen) { box.replaceChildren(h('div', { class: 'scroll' }, lookPanel())); return; }
   if (!key) { renderKeyList(box); return; }
   const k = key, p = C.pages[sel], b = p.keys[k - 1], menu = C.device.menuKey === k;
-  const touched = () => { save(); renderDeck(); renderPageChips(); renderEditor(); };
-  const put = (val, text) => {
-    const old = clone(b);
-    Object.assign(b, clone(val));
-    openAct = null; pickOpen = false; trig = '';
-    touched();
-    toast(text, ['Отменить', () => { Object.assign(b, old); touched(); }]);
-  };
   box.replaceChildren(
     h('div', { class: 'scroll' },
       h('div', { class: 'ehead' },
-        h('div', {}, h('h1', {}, 'Кнопка ' + k), h('p', { class: 'hint' }, /^страница/i.test(p.name) ? p.name : 'Страница «' + (p.name || 'без названия') + '»'),
-          h('div', { class: 'etools' },
-            iconBtn('copy', 'Скопировать кнопку', () => { copied = clone(b); toast('Кнопка ' + k + ' скопирована: выбери другую и вставь'); renderEditor(); }, { disabled: isEmpty(b) && !b.label }),
-            iconBtn('paste', 'Вставить скопированную кнопку сюда', () => put(copied, 'Вставлено в кнопку ' + k), { disabled: !copied }),
-            iconBtn('erase', 'Очистить кнопку', () => put(emptyBinding(), 'Кнопка ' + k + ' очищена'), { disabled: isEmpty(b) && !b.label }))),
+        h('div', {}, h('div', { class: 'ttl' }, h('h1', {}, 'Кнопка ' + k), !menu && h('button', { type: 'button', class: 'pull', 'aria-haspopup': 'menu',
+            title: 'Скопировать, вставить или очистить кнопку', 'aria-label': 'Что сделать с кнопкой', onclick: e => popMenu(e.currentTarget, keyMenu()) }, ico('more'), ico('down'))),
+          h('p', { class: 'hint' }, /^страница/i.test(p.name) ? p.name : 'Страница «' + (p.name || 'без названия') + '»'),
+          ),
         pad(k, pickKey, true)),
       h('div', { class: 'ebody' },
         menu ? h('div', { class: 'note' }, h('h2', {}, 'Это кнопка меню'),
@@ -1161,6 +1798,31 @@ function renderEditor() {
   $('.scroll', box).scrollTop = top;
 }
 const trigName = t => TRIGS.find(x => x[0] === t)[1];
+// Кнопка целиком: скопировать, вставить, очистить - из меню «⋯» у заголовка, по правой кнопке в списке и с клавиатуры
+const MOD = MAC ? '⌘' : 'Ctrl+';
+const curKey = () => C.pages[sel].keys[key - 1];
+const canCopy = () => key && C.device.menuKey !== key && !(isEmpty(curKey()) && !curKey().label);
+function keyCopy() {
+  if (!canCopy()) return;
+  copied = clone(curKey());
+  toast('Кнопка ' + key + ' скопирована: выбери другую и вставь (' + MOD + 'V)');
+  renderEditor();
+}
+function keyPut(val, text) {
+  const b = curKey(), old = clone(b), redraw = () => { save(); renderDeck(); renderPageChips(); renderEditor(); };
+  Object.assign(b, clone(val));
+  openAct = null; pickOpen = false; trig = '';
+  redraw();
+  toast(text, ['Отменить', () => { Object.assign(b, old); redraw(); }]);
+}
+const keyPaste = () => { if (copied && key && C.device.menuKey !== key) keyPut(copied, 'Вставлено в кнопку ' + key); };
+const keyClear = () => { if (canCopy()) keyPut(emptyBinding(), 'Кнопка ' + key + ' очищена'); };
+const keyMenu = () => [
+  ['Скопировать кнопку', 'copy', keyCopy, { disabled: !canCopy(), keys: MOD + 'C' }],
+  ['Вставить скопированную', 'paste', keyPaste, { disabled: !copied, keys: MOD + 'V' }],
+  '-',
+  ['Очистить кнопку', 'erase', keyClear, { disabled: !canCopy() }],
+];
 const setMenuKey = v => { C.device.menuKey = v; save(true); renderKeys(); renderDev(); };
 
 // Кнопка не выбрана - все шесть списком
@@ -1170,9 +1832,10 @@ function renderKeyList(box) {
     h('div', { class: 'head' }, h('div', {}, h('h1', {}, p.name || 'Без названия'), h('p', { class: 'hint', style: 'margin-top:5px' }, 'Выбери кнопку на модели или здесь. Можно просто нажать её на самой плате.'))),
     h('div', { class: 'klist' }, p.keys.map((b, i) => {
       const s = keyInfo(b, i + 1), sum = summary(b);
-      return h('button', { class: s.empty ? 'empty' : '', onclick: () => pickKey(s.n) }, h('span', {}, s.n),
+      return h('button', { class: s.empty ? 'empty' : '', onclick: () => pickKey(s.n),
+        oncontextmenu: e => { e.preventDefault(); if (s.menu) return; pickKey(s.n); popMenu({ x: e.clientX, y: e.clientY }, keyMenu()); } }, h('span', {}, s.n),
         h('span', {}, h('b', {}, s.menu ? 'Меню' : b.label || sum || 'Пусто'), h('small', {}, s.menu ? 'листает страницы' : s.empty ? 'назначь действие' : b.label ? sum || 'без действий' : trigUsed(b))),
-        s.iconName ? ico(s.iconName) : ico('plus'));
+        s.img ? h('img', { class: 'appimg', src: s.img.src, alt: '' }) : s.iconName ? ico(s.iconName) : ico('plus'));
     }))));
 }
 const trigUsed = b => TRIGS.filter(([t]) => b[t].length).map(([, n]) => n.toLowerCase()).join(', ');
@@ -1201,20 +1864,43 @@ function trigEditor(b) {
         h('button', { type: 'button', class: t === trig ? 'on' : '', 'aria-pressed': String(t === trig), onclick: () => { trig = t; openAct = null; pickOpen = false; renderEditor(); } },
           name, b[t].length ? h('em', { title: num(b[t].length, 'действие', 'действия', 'действий') }) : '')))),
       h('p', { class: 'hint' }, trigHint(trig))),
-    list.length > 0 && h('div', { class: 'f' }, h('div', { class: 'lab' }, h('span', {}, list.length > 1 ? 'Что сделать по порядку' : 'Что сделать')), acts),
-    list.length && !pickOpen ? h('button', { class: 'btn', onclick: () => { pickOpen = true; swapAt = -1; renderEditor(); } }, ico('plus'), 'Добавить действие') : picker(list, changed),
+    h('div', { class: 'f' },
+      h('div', { class: 'lab' }, h('span', {}, list.length > 1 ? 'Что сделать, по порядку' : 'Что сделать'),
+        list.length > 0 && !pickOpen && h('button', { type: 'button', class: 'add', title: 'Добавить ещё одно действие: выполнится после остальных',
+          onclick: () => { pickOpen = true; swapAt = -1; renderEditor(); } }, ico('plus'), 'Добавить')),
+      list.length > 0 && acts,
+      (!list.length || pickOpen) && h('div', { style: list.length ? 'margin-top:10px' : '' }, picker(list, changed))),
   ];
 }
+// Действия для выбора - по группам, с цветом плитки [сверху, снизу] и пояснением, что действие делает
+const ACT_GROUPS = [['Клавиатура', ['hotkey', 'text']], ['Компьютер', ['media', 'open', 'run', 'screenshot', 'lang']], ['Программы', ['claude', 'raycast']], ['Плата', ['page', 'led', 'ledsAuto', 'delay']]];
+const ACT_INFO = {
+  hotkey: ['#9a9fa5', '#666b71', MAC ? '⌘C, ⌘V и любое другое' : 'Ctrl+C, Ctrl+V и любое другое'], text: ['#4c9dff', '#1566f2', 'Вписать готовую фразу'],
+  media: ['#ff7a98', '#ee3868', 'Пауза, треки, громкость'], open: ['#3fb0ff', '#0a72ea', 'Сайт, файл, папку или программу'],
+  run: ['#6e737a', '#3f4349', 'Выполнить команду в фоне'], screenshot: ['#45d8c8', '#13a796', 'Снимок монитора в папку или буфер'],
+  lang: ['#8592ff', '#515de9', 'Переключить раскладку'], claude: ['#ff9357', '#ee5d1c', 'Терминал с Claude в папке проекта'],
+  raycast: ['#ff6b63', '#e0352b', 'Любая команда Raycast'], page: ['#cb85ff', '#9242ea', 'Перейти на другую страницу кнопок'],
+  led: ['#ffc947', '#f59c0c', 'Зажечь или погасить индикатор'], ledsAuto: ['#9a9fa5', '#666b71', 'Вернуть ленте подсветку страницы'],
+  delay: ['#9a9fa5', '#666b71', 'Подождать перед следующим действием'],
+};
+const actBadge = (type, icon) => {
+  if (APPIMG[type]) return h('span', { class: 'bdg app' }, appImg(type));   // Raycast и Claude - их логотипами на тёмной плитке
+  const c = ACT_INFO[type] || ACT_INFO.delay;
+  return h('span', { class: 'bdg', style: '--b1:' + c[0] + ';--b2:' + c[1] }, ico(icon || type));
+};
 function picker(list, changed) {
   const swap = swapAt >= 0 && swapAt < list.length && pickOpen;
-  return h('div', {},
-    h('div', { class: 'pickhead' }, h('h3', {}, swap ? 'Заменить на' : list.length ? 'Добавить действие' : 'Что сделать'),
-      list.length ? iconBtn('x', 'Закрыть список', () => { pickOpen = false; renderEditor(); }) : ''),
-    h('div', { class: 'pick' }, ACTIONS.map(([t, name]) => h('button', { type: 'button', onclick: () => {
-      if (swap) { list[swapAt] = newAction(t); openAct = swapAt; } else { list.push(newAction(t)); openAct = list.length - 1; }
-      pickOpen = false;
-      changed();
-    } }, ico(t), name))));
+  const pick = t => {
+    if (swap) { list[swapAt] = newAction(t); openAct = swapAt; } else { list.push(newAction(t)); openAct = list.length - 1; }
+    pickOpen = false;
+    changed();
+  };
+  const have = new Set(ACTIONS.map(a => a[0]));
+  return h('div', { class: 'pkbox' },
+    h('div', { class: 'pkhead' }, h('h3', {}, swap ? 'Заменить на' : list.length ? 'Что добавить' : 'Выбери, что сделает кнопка'),
+      list.length ? h('button', { type: 'button', class: 'tbtn', onclick: () => { pickOpen = false; renderEditor(); } }, 'Отмена') : ''),
+    ACT_GROUPS.map(([group, types]) => [h('h4', {}, group), types.filter(t => have.has(t)).map(t =>
+      h('button', { type: 'button', class: 'pk', onclick: () => pick(t) }, actBadge(t), h('span', {}, h('b', {}, actName(t)), h('small', {}, (ACT_INFO[t] || [])[2] || ''))))]));
 }
 
 function actionRow(list, i, t, open) {
@@ -1229,18 +1915,18 @@ function actionRow(list, i, t, open) {
   return h('div', { class: 'act' + (open ? ' open' : '') + (list.length < 2 ? ' solo' : ''), 'data-i': i },
     h('div', { class: 'ah' },
       list.length > 1 && h('span', { class: 'grip', title: 'Потяни, чтобы переставить' }, ico('grip')),
-      h('button', { type: 'button', class: 'at', 'aria-expanded': String(open), onclick: flip }, h('span', {}, ico(a.type === 'media' ? a.key : a.type)), h('span', {}, h('b', {}, actName(a.type)), title)),
-      h('div', { class: 'row', style: 'gap:0' },
-        open && iconBtn('swap', 'Заменить другим действием', () => { pickOpen = true; swapAt = i; renderEditor(); }),
-        iconBtn('trash', 'Удалить действие', () => {
-          const gone = list.splice(i, 1)[0];
-          openAct = null;
-          changed(true);
-          renderPageChips();
-          toast('Действие удалено', ['Отменить', () => { list.splice(i, 0, gone); changed(true); renderPageChips(); }]);
-        }, { class: 'ib danger' }),
-        iconBtn('down', open ? 'Свернуть' : 'Настроить', flip, { class: 'ib chev' }))),
-    open && h('div', { class: 'ab' }, actionBody(a, changed, t === 'hold')));
+      h('button', { type: 'button', class: 'at', 'aria-expanded': String(open), title: open ? 'Свернуть' : 'Настроить', onclick: flip }, actBadge(a.type, actIcon(a)), h('span', {}, h('b', {}, actName(a.type)), title)),
+      iconBtn('down', open ? 'Свернуть' : 'Настроить', flip, { class: 'ib chev' })),
+    // раскрыто: настройки действия, под ними - заменить и удалить словами
+    open && h('div', { class: 'ab' }, actionBody(a, changed, t === 'hold'), h('div', { class: 'afoot' },
+      h('button', { type: 'button', class: 'tbtn', onclick: () => { pickOpen = true; swapAt = i; renderEditor(); } }, ico('swap'), 'Заменить другим'),
+      h('button', { type: 'button', class: 'tbtn danger', onclick: () => {
+        const gone = list.splice(i, 1)[0];
+        openAct = null;
+        changed(true);
+        renderPageChips();
+        toast('Действие удалено', ['Отменить', () => { list.splice(i, 0, gone); changed(true); renderPageChips(); }]);
+      } }, ico('trash'), 'Удалить'))));
 }
 
 // macOS сама меняет "кавычки" на “типографские”: в команде `say “привет"` оболочка падает. Выпрямляем на лету
@@ -1344,6 +2030,53 @@ function actionBody(a, changed, hold) {
         more('Что ещё знать', voice && 'Отпустишь раньше, чем Claude запустился, — он просто откроется. Голосовой ввод должен быть включён в самом Claude Code в режиме hold: команда /voice hold.',
           MAC && 'В первый раз macOS спросит, можно ли StreamDeck управлять Ghostty или Терминалом, — разреши.',
           'В папке, где Claude ещё не запускался, он сначала спросит, доверять ли ей, — ответь в терминале.'),
+      ];
+    }
+    case 'raycast': {
+      const cat = rcCatalog(), cur = rcFind(a.link), p = rcParse(a.link), open = rcOpen === a || (!a.link && !rcShut.has(a));
+      // выбрали из списка - ссылка заново, без аргументов
+      const pick = it => { a.link = it.link; a.title = it.title; rcOpen = null; rcQuery = ''; changed(true); };
+      const face = cur && cur.img ? h('img', { src: cur.img, alt: '' }) : (!cur || cur.icon === 'raycast') && appImg('raycast') || ico(cur ? cur.icon : 'raycast');
+      const head = h('button', { type: 'button', class: 'rccur' + (open ? ' on' : ''), 'aria-expanded': String(open),
+          onclick: () => { if (open) { rcOpen = null; rcShut.add(a); } else { rcOpen = a; rcShut.delete(a); } renderEditor(); } },
+        h('span', { class: 'rci' }, face),
+        h('span', {}, h('b', {}, a.title || 'Выбрать команду'),
+          h('small', {}, cur ? cur.group + (cur.sub ? ' · ' + cur.sub : '') : a.link ? 'своя ссылка' : 'из списка или своей ссылкой')),
+        ico('down'));
+      // ссылка - главное: из «Copy Deeplink» сюда вставляют любую команду. Название - по ней же
+      const link = h('input', { type: 'text', value: a.link || '', placeholder: 'raycast://extensions/…', spellcheck: false, autocomplete: 'off', 'aria-label': 'Ссылка Raycast',
+        oninput: e => { straighten(e.target); a.link = e.target.value.trim(); a.title = a.link ? rcTitle(a.link) : ''; changed(); },
+        onchange: () => changed(true) });
+      link.setAttribute('autocorrect', 'off');
+      link.setAttribute('autocapitalize', 'off');
+      const setArg = (name, v) => {
+        const now = rcParse(a.link);
+        a.link = rcLink(a.link, Object.assign({}, now.args, { [name]: v }), now.background);
+        link.value = a.link;
+        changed();
+      };
+      const args = cur ? cur.args.map(g => {
+        const val = p.args[g.name] == null ? '' : String(p.args[g.name]);
+        const ctl = g.type === 'dropdown' && g.options.length ? select([['', '—'], ...g.options.map(([t, v]) => [v, t || v])], val, v => setArg(g.name, v))
+          : h('input', { type: 'text', value: val, placeholder: g.placeholder || g.name, spellcheck: false, autocomplete: 'off', 'aria-label': g.placeholder || g.name,
+            oninput: e => { straighten(e.target); setArg(g.name, e.target.value); } });
+        return field((g.placeholder || g.name) + (g.required ? '' : ' (можно пусто)'), ctl);
+      }) : [];
+      const bg = cur && cur.store && (cur.mode === 'no-view' || cur.mode === 'menu-bar');
+      return [
+        !cat.installed && hint('Raycast не найден в «Программах»: кнопка сработает, когда он будет установлен (raycast.com).'),
+        cat.err && hint('Список расширений Raycast не получить: ' + cat.err),
+        field('Команда', head),
+        open && rcPicker(a, pick),
+        ...args,
+        bg && toggle({ label: 'В фоне', hint: 'Без окна Raycast, как его запуск по расписанию. Некоторые расширения в фоне ничего не показывают.',
+          value: p.background, onChange: v => { a.link = rcLink(a.link, rcParse(a.link).args, v); changed(true); } }),
+        field('Ссылка', link, 'Любая команда Raycast — свой скрипт, квиклинк, AI-команда: выдели её в Raycast, нажми ⇧⌘C (Copy Deeplink) и вставь сюда.'),
+        hint('В первый раз Raycast спросит, можно ли запускать команду извне, — нажми «Always Run Command». Дальше без вопросов.'),
+        more('Что ещё знать',
+          MAC && 'Если Raycast команду не выполнит (расширение удалено, опечатка в ссылке), программа увидит это в его журнале и покажет ошибку.',
+          'Расширения из магазина программа находит сама: поставил новое — открой список и нажми ↻. ' + (MAC ? 'Встроенные команды в списке — из Raycast 2.18.' : ''),
+          'Кроме команд, Raycast понимает и другие ссылки, их тоже можно вписать: raycast://confetti, raycast://focus/toggle, raycast://ai-chat/add-text?text=Привет.'),
       ];
     }
   }
@@ -1469,23 +2202,28 @@ function renderPageCard() {
     if (rebuild) renderPageCard(); else { const b = $('.strip .on', el); if (b) b.style.setProperty('--c', p.leds[ledSel].color); }
   };
   el.replaceChildren(
-    h('div', { class: 'head' }, h('h2', {}, 'Эта страница'), h('div', { class: 'row', style: 'gap:0;margin-right:-8px' },
+    h('h2', {}, 'Настройки страницы ' + (sel + 1)),
+    h('div', { class: 'box' },
+      field('Название', h('input', { type: 'text', value: p.name, placeholder: 'Без названия', oninput: e => { p.name = e.target.value; save(); renderPageChips(); if (!key) renderEditor(); } })),
+      h('div', {}, colorField('Цвет страницы', p.color, v => { p.color = v; save(); renderPageChips(); paintLeds(); }, PAGE_COLORS),
+        h('p', { class: 'hint', style: 'margin-top:8px' }, 'Этим цветом страница горит на ленте платы, когда её открывают.')),
+      toggle({ label: 'Своя подсветка ленты', hint: 'Пока страница открыта, пять светодиодов горят так, как задашь ниже',
+        value: !!p.leds, onChange: v => {
+          p.leds = v ? Array.from({ length: NUM_LEDS }, () => ({ color: p.color, color2: '#000000', pattern: 'solid', ms: 1000 })) : null;
+          changed(true);
+        } }),
+      p.leds && h('div', { style: 'display:flex;flex-direction:column;gap:13px' },
+        h('p', { class: 'hint' }, 'Выбери светодиод и задай, как он горит:'),
+        h('div', { class: 'strip', role: 'group', 'aria-label': 'Светодиоды ленты' }, p.leds.map((l, i) => h('button', { type: 'button', class: i === ledSel ? 'on' : '', style: '--c:' + l.color,
+          title: 'Светодиод ' + (i + 1), 'aria-label': 'Светодиод ' + (i + 1), onclick: () => { ledSel = i; renderPageCard(); } }))),
+        ledLook(p.leds[ledSel], changed),
+        h('button', { class: 'btn', onclick: () => { p.leds = p.leds.map(() => clone(p.leds[ledSel])); changed(true); } }, 'Так же на всех пяти'))),
+    h('div', { class: 'pfoot' },
       iconBtn('up', 'Переставить выше', () => movePage(-1), { disabled: sel === 0 }),
       iconBtn('dn', 'Переставить ниже', () => movePage(1), { disabled: sel === n - 1 }),
-      iconBtn('dup', 'Сделать копию', dupPage, { disabled: n >= max }),
-      iconBtn('trash', 'Удалить страницу', delPage, { disabled: n <= 1, class: 'ib danger' }))),
-    field('Название', h('input', { type: 'text', value: p.name, placeholder: 'Без названия', oninput: e => { p.name = e.target.value; save(); renderPageChips(); if (!key) renderEditor(); } })),
-    colorField('Цвет на ленте', p.color, v => { p.color = v; save(); renderPageChips(); paintLeds(); }, PAGE_COLORS),
-    toggle({ label: 'Своя подсветка', hint: 'Пока открыта эта страница, вместо точек с номером горят свои цвета',
-      value: !!p.leds, onChange: v => {
-        p.leds = v ? Array.from({ length: NUM_LEDS }, () => ({ color: p.color, color2: '#000000', pattern: 'solid', ms: 1000 })) : null;
-        changed(true);
-      } }),
-    ...(p.leds ? [
-      h('div', { class: 'strip', role: 'group', 'aria-label': 'Светодиоды ленты' }, p.leds.map((l, i) => h('button', { type: 'button', class: i === ledSel ? 'on' : '', style: '--c:' + l.color,
-        title: 'Светодиод ' + (i + 1), 'aria-label': 'Светодиод ' + (i + 1), onclick: () => { ledSel = i; renderPageCard(); } }))),
-      ...ledLook(p.leds[ledSel], changed),
-      h('button', { class: 'btn', onclick: () => { p.leds = p.leds.map(() => clone(p.leds[ledSel])); changed(true); } }, 'Так же на всех пяти')] : []));
+      h('span', { class: 'sp' }),
+      h('button', { type: 'button', class: 'tbtn', disabled: n >= max, title: 'Сделать копию страницы', 'aria-label': 'Сделать копию страницы', onclick: dupPage }, ico('dup'), h('span', {}, 'Копия')),
+      h('button', { type: 'button', class: 'tbtn danger', disabled: n <= 1, title: n <= 1 ? 'Единственную страницу удалить нельзя' : 'Удалить страницу', 'aria-label': 'Удалить страницу', onclick: delPage }, ico('trash'), h('span', {}, 'Удалить'))));
 }
 // Выбрали страницу в окне - она же включается на плате
 function selectPage(i) {
@@ -1535,14 +2273,40 @@ const SECTIONS = [
   ['link', 'Подключение', 'usb', 'usb', () => S.connected ? 'на связи' : S.asleep ? 'спит' : S.flash ? 'прошивка' : 'нет', secLink, 'Плата'],
   ['bt', 'Bluetooth', 'bt', 'home', () => S.bt && S.connected ? 'подключён' : 'нет', secBt],
   ['fw', 'Прошивка', 'chip', 'inside', () => S.flash ? (S.flash.pct || 0) + ' %' : { same: 'свежая', old: 'старая', other: 'другая' }[boardFw()] || '', secFw],
-  ['sleep', 'Сон', 'moon', 'home', () => '', secSleep],
+  ['sleep', 'Сон', 'moon', 'home', () => fmtSec(sleepAfter()), secSleep],
   ['keys', 'Кнопки', 'keys', 'top', () => C.device.holdMs + ' мс', secKeys],
   ['strip', 'Яркость', 'sun', 'strip', () => Math.round(C.device.brightness / 2.55) + ' %', secStrip, 'Лента'],
   ['fx', 'Эффект нажатия', 'zap', 'strip', () => (PRESS_FX.find(f => f[0] === C.device.pressFx) || [0, ''])[1].toLowerCase(), secFx],
   ['color', 'Точность цветов', 'palette', 'strip', () => C.device.colorEq ? C.device.colorEq + ' %' : 'выкл', secColor],
   ['shots', 'Скриншоты', 'screenshot', 'home', () => '', secShots, 'Программа'],
+  ['ui', 'Оформление', 'window', 'home', () => !glassMode ? 'сплошное' : see ? see + ' %' : 'сплошное', secUi],
   ['app', 'Запуск и версия', 'power', 'home', () => version, secApp],
 ];
+// Цвет плитки под значком раздела, как в «Системных настройках»: [сверху, снизу]
+const BADGE = { link: ['#3fb0ff', '#0a72ea'], bt: ['#4c9dff', '#1566f2'], fw: ['#5fd38a', '#27a65a'], sleep: ['#8d80fa', '#5c4ce2'], keys: ['#9a9fa5', '#666b71'],
+  strip: ['#ffc947', '#f59c0c'], fx: ['#ff7a98', '#ee3868'], color: ['#cb85ff', '#9242ea'], shots: ['#45d8c8', '#13a796'], ui: ['#8592ff', '#515de9'], app: ['#9a9fa5', '#666b71'] };
+// Содержимое раздела - группами, как списки в «Системных настройках»: строки в скруглённой рамке с волосяными линиями.
+// Группы в разделе разделены hr; h2 - заголовок группы (подсказка сразу за ним - под заголовком);
+// подсказки и кнопки в конце группы - под рамкой
+function grouped(body) {
+  const out = [];
+  let rows = [], head = null, lead = [];
+  const flush = () => {
+    const foot = [];
+    while (rows.length && rows[rows.length - 1].matches('p.hint,details.more,.btns')) foot.unshift(rows.pop());
+    if (head || lead.length || rows.length || foot.length) out.push(h('section', { class: 'grp' }, head, lead, rows.length ? h('div', { class: 'box' }, rows) : null, foot));
+    rows = []; head = null; lead = [];
+  };
+  for (const el of body.flat(4)) {
+    if (!el || !el.nodeType) continue;
+    if (el.tagName === 'HR') { flush(); continue; }
+    if (el.tagName === 'H2') { flush(); head = el; continue; }
+    if (head && !rows.length && el.matches('p.hint')) { lead.push(el); continue; }
+    rows.push(el);
+  }
+  flush();
+  return out;
+}
 const devSet = (p, rebuild) => { Object.assign(C.device, p); save(); if (rebuild) renderDev(); };
 function renderDev() {
   if (!C) return;
@@ -1550,16 +2314,49 @@ function renderDev() {
   const cur = SECTIONS.find(s => s[0] === section), box = $('#dev');
   const was = $('.scroll', box), top = was && box.dataset.s === section ? was.scrollTop : 0;
   box.dataset.s = section;
-  $('#devNav').replaceChildren(h('div', { class: 'scroll nav' }, SECTIONS.map(([id, name, icon, , val, , group]) => [
-    group && h('h3', {}, group),
-    h('button', { class: id === section ? 'on' : '', 'aria-current': id === section ? 'true' : 'false', onclick: () => openSection(id) }, ico(icon), h('span', {}, name), h('span', { class: 'val', 'data-v': id }, val()))])));
+  const find = h('input', { type: 'search', placeholder: 'Поиск', 'aria-label': 'Найти раздел', value: navQ, spellcheck: false,
+    oninput: e => { navQ = e.target.value; filterNav(); },
+    onkeydown: e => {
+      if (e.key === 'Escape' && navQ) { e.preventDefault(); e.stopPropagation(); navQ = e.target.value = ''; filterNav(); }
+      if (e.key === 'Enter') { const f = $('#devNav .nav button:not([hidden])'); if (f) f.click(); }
+    } });
+  $('#devNav').replaceChildren(h('div', { class: 'navfind' }, ico('search'), find), h('div', { class: 'scroll nav' }, SECTIONS.map(([id, name, icon, , val, , group]) => [
+    group && h('h3', { 'data-g': group }, group),
+    h('button', { class: id === section ? 'on' : '', 'aria-current': id === section ? 'true' : 'false', 'data-id': id, onclick: () => openSection(id) }, h('span', { class: 'bdg', style: '--b1:' + (BADGE[id] || BADGE.app)[0] + ';--b2:' + (BADGE[id] || BADGE.app)[1] }, ico(icon)), h('span', {}, name), h('span', { class: 'val', 'data-v': id }, val()))])));
+  filterNav();
   const [intro, ...body] = cur[5]();
-  box.replaceChildren(h('div', { class: 'scroll' }, h('div', { class: 'sec' }, h('header', {}, h('h1', {}, cur[1]), intro && h('p', { class: 'hint' }, intro)), body)));
+  box.replaceChildren(h('div', { class: 'scroll' }, h('div', { class: 'sec' }, h('header', {}, h('h1', {}, cur[1]), intro && h('p', { class: 'hint' }, intro)), grouped(body))));
   $('.scroll', box).scrollTop = top;
   paintConn();
   paintFw();
   paintSleep();
   paintBt();
+}
+// Поиск разделов: по названию и по словам, которыми о нём спрашивают
+let navQ = '';
+const NAV_WORDS = { link: 'порт usb кабель связь подключить', bt: 'блютуз беспроводная клавиатура', fw: 'обновить прошить прошивка версия сборка',
+  sleep: 'спать усыпить разбудить', keys: 'удержание задержка мс кнопка меню', strip: 'свет светодиоды лента номер страницы волна',
+  fx: 'анимация нажатие свет волна', color: 'баланс белого цвета калибровка палитра', shots: 'снимок экрана скриншот папка звук',
+  ui: 'прозрачность стекло размытие окно тема', app: 'автозапуск запуск версия журнал настройки' };
+function filterNav() {
+  const nav = $('#devNav .nav');
+  if (!nav) return;
+  const w = navQ.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  let any = false;
+  for (const b of $$('button', nav)) {
+    const s = SECTIONS.find(x => x[0] === b.dataset.id), text = (s[1] + ' ' + (NAV_WORDS[s[0]] || '') + ' ' + (s[6] || '')).toLowerCase();
+    b.hidden = !w.every(x => text.includes(x));
+    any = any || !b.hidden;
+  }
+  // заголовок группы - только если в ней что-то осталось
+  for (const g of $$('h3', nav)) {
+    let el = g.nextElementSibling, seen = false;
+    while (el && el.tagName === 'BUTTON') { seen = seen || !el.hidden; el = el.nextElementSibling; }
+    g.hidden = !seen;
+  }
+  let none = $('.none', nav);
+  if (!any && !none) nav.append(h('p', { class: 'none hint' }, 'Нет такого раздела'));
+  if (any && none) none.remove();
 }
 function paintNav() {
   for (const el of $$('#devNav [data-v]')) el.textContent = SECTIONS.find(s => s[0] === el.dataset.v)[4]();
@@ -1594,6 +2391,11 @@ function secFw() {
     more('Что произойдёт', 'Прошивка займёт секунд 15, плата перезагрузится, настройки и подключение по Bluetooth сохранятся.',
       'Плата не отвечает (например, прошивка испорчена)? Прошить её всё равно можно, если она видна по USB.')];
 }
+// Сколько плата ждёт программу, прежде чем уснуть сама (device.sleepSec, с; нет поля - 10, как в прошивке раньше)
+const SLEEP_DEF = 10;
+const fmtSec = v => v < 60 ? v + ' с' : Math.floor(v / 60) + ' мин' + (v % 60 ? ' ' + v % 60 + ' с' : '');
+const sleepAfter = () => C.device.sleepSec ?? SLEEP_DEF;
+const sleepText = v => 'Программа закрыта или компьютер спит — через ' + fmtSec(v) + ' тишины плата засыпает. Усыпить сразу можно и луной в шапке окна.';
 function secSleep() {
   return ['Лента гаснет, Bluetooth и USB выключаются, процессор спит. Плата не греется, а для компьютера она как выдернутая.',
     h('div', { id: 'sleepBox' }),
@@ -1601,7 +2403,9 @@ function secSleep() {
     h('h2', {}, 'Как разбудить'),
     h('p', { class: 'hint' }, 'Нажми любую её кнопку. Плата перезагрузится, и программа подключится к ней сама. Нажатие, которым будят, только будит: действие кнопки не срабатывает.'),
     h('h2', {}, 'Когда засыпает сама'),
-    h('p', { class: 'hint' }, 'Если 10 секунд не слышит программу: программа закрыта или компьютер спит. Усыпить плату можно и луной в шапке окна.')];
+    slider({ label: 'Уснуть, если не слышит программу', min: 5, max: 300, step: 5, value: sleepAfter(), fmt: fmtSec,
+      onInput: v => { devSet({ sleepSec: v }); paintNav(); const t = $('#sleepHint'); if (t) t.textContent = sleepText(v); } }),
+    h('p', { class: 'hint', id: 'sleepHint' }, sleepText(sleepAfter()))];
 }
 function secKeys() {
   const d = C.device;
@@ -1677,6 +2481,28 @@ function secShots() {
       iconBtn('play', 'Послушать', () => invoke('play_sound', { path: s.sound || '' }).catch(e => toast(String(e)))),
       iconBtn('x', 'Без звука', () => { s.sound = ''; save(true); renderDev(); })),
       'WAV или MP3: щелчок в момент снимка.')];
+}
+function secUi() {
+  if (!glassMode) return ['Как выглядит само окно.',
+    h('div', { class: 'note' }, h('h2', {}, 'Окно сейчас не прозрачное'),
+      // программа сообщает glass: 'native', когда окно прозрачное (tauri.conf.json: transparent и windowEffects), - только на macOS
+      MAC ? 'Поэтому панели сплошные: эта сборка программы сделана без прозрачного окна.'
+        : 'Поэтому панели сплошные. Стекло, сквозь которое видно обои и окна позади, пока есть только на macOS.')];
+  const same = () => see === SEE_DEF && blurPx === BLUR_DEF;
+  const set = v => { see = v; store.set('see', v); applyGlass(); paintNav(); reset.disabled = same(); };
+  const setBlur = v => { blurPx = v; store.set('blurPx', v); applyBlur(true); reset.disabled = same(); };
+  const reset = h('button', { class: 'btn', disabled: same(), onclick: () => { set(SEE_DEF); setBlur(BLUR_DEF); renderDev(); } }, ico('reset'), 'Как было');
+  const blur = slider({ label: 'Размытие', min: 0, max: 60, step: 2, value: blurPx, fmt: v => v ? v + ' px' : 'нет', onInput: setBlur });
+  const noBlur = blurNative === false;           // эта сборка программы не умеет менять размытие
+  if (noBlur) $('input', blur).disabled = true;
+  return ['Сквозь шапку и боковые панели видно то, что за окном: обои или другие окна, размытые. Хранится только здесь, на плату и её настройки не влияет.',
+    slider({ label: 'Прозрачность панелей', min: 0, max: 100, step: 5, value: see, fmt: v => !v ? 'сплошные' : v === 100 ? 'без подложки' : v + ' %', onInput: set }),
+    blur,
+    h('p', { class: 'hint' }, 'Прозрачность: влево до упора — тёмная подложка панелей совсем непрозрачная, вправо до упора — её нет вовсе. Размытие: насколько расплываются обои и окна за панелями; 0 — видно чётко.'),
+    noBlur && h('p', { class: 'hint' }, 'Эта сборка программы не умеет менять размытие — за панелями размывает сама macOS, как обычно. Чтобы ползунок заработал, в программу нужна команда set_blur.'),
+    h('p', { class: 'hint' }, 'Меньше прозрачности или больше размытия — текст спокойнее читается на пёстрых обоях. 3D рисуется лишь между панелями, поэтому видеокарте всё это ничего не стоит.'),
+    glassMode === 'demo' && h('p', { class: 'hint' }, 'В демо за окном — нарисованные обои для примера: настоящие страница из браузера не видит.'),
+    h('div', { class: 'btns' }, reset)];
 }
 function secApp() {
   return [null,
@@ -1942,6 +2768,18 @@ async function start() {
   version = st.version;
   FW = st.firmware;
   snap = JSON.stringify(C);
+  // прозрачно ли окно: знает только программа - запомнить, чтобы при следующем запуске не мигнуло
+  // Кнопки окна macOS лежат поверх окна (titleBarStyle: Overlay) - программа сообщает titlebar: 'overlay'. Тогда боковая
+  // панель идёт во всю высоту и кнопки окна - на ней, как в программах Apple. В демо кнопки окна нарисованы
+  const tl = st.titlebar === 'overlay' || st.glass === 'demo', fake = tl && st.titlebar !== 'overlay';
+  document.documentElement.classList.toggle('tl', tl);
+  document.documentElement.classList.toggle('fake', fake);
+  store.set('tl', tl ? '1' : '');
+  store.set('fake', fake ? '1' : '');
+  glassMode = st.glass === 'native' || st.glass === 'demo' ? st.glass : '';
+  store.set('glassMode', glassMode);
+  applyGlass();
+  applyBlur(true);
   sel = S.connected && S.page < C.pages.length ? S.page : 0;
   key = store.get('key') === '' ? 1 : +store.get('key') || 0;   // последняя открытая кнопка; первый запуск - первая
   if (key > NUM_KEYS) key = 1;
@@ -1952,6 +2790,12 @@ async function start() {
   invoke('get_autostart').then(v => { autostart = v; const s = $('#autoSw'); if (s) s.checked = v; });
 }
 start().catch(e => toast('Ошибка: ' + e));
+
+// Правая кнопка: меню браузера («Назад», «Перезагрузить»…) в программе не нужно. В полях ввода оно остаётся - там вставка
+const inField = el => el && el.closest && el.closest('input:not([type=range]):not([type=checkbox]):not([type=color]),textarea,[contenteditable]');
+addEventListener('contextmenu', e => { if (!inField(e.target)) e.preventDefault(); });
+// двойной и тройной щелчок мимо поля не должен ничего выделять (старые WebKit выделяют и при user-select:none у соседей)
+addEventListener('mousedown', e => { if (e.detail > 1 && !inField(e.target)) e.preventDefault(); });
 </script>
 </body>
 </html>

@@ -78,6 +78,7 @@ pub struct Device {
     pub press_fx: PressFx,     // эффект на ленте при нажатии любой кнопки (рисует плата)
     pub press_color: String,
     pub press_ms: u16,         // длительность эффекта нажатия
+    pub sleep_sec: u16,        // столько секунд не слышит программу - и засыпает (прошивка с протоколом 8+)
 }
 
 // Эффект нажатия - по порядку как PressFx в прошивке (PF_OFF, PF_FLASH, PF_RUN, PF_WAVE)
@@ -107,6 +108,7 @@ impl Default for Device {
             press_fx: PressFx::Off,
             press_color: "#ffffff".into(),
             press_ms: 400,
+            sleep_sec: 10,
         }
     }
 }
@@ -253,6 +255,14 @@ pub enum Action {
         #[serde(default = "default_voice_key")]
         key: String,
     },
+    // команда Raycast: его ссылка raycast://… (как «Copy Deeplink»; аргументы и запуск в фоне - в ней же, см. raycast.rs),
+    // title - название команды для окна и журнала
+    Raycast {
+        #[serde(default)]
+        link: String,
+        #[serde(default)]
+        title: String,
+    },
 }
 
 // В каком терминале открывать Claude Code (только macOS; на Windows - своё окно консоли)
@@ -375,6 +385,9 @@ impl Action {
             ),
             Action::Claude { folder, .. } if folder.trim().is_empty() => "Claude Code (папка не выбрана)".into(),
             Action::Claude { folder, .. } => format!("Claude Code в {}", short(folder.trim(), 40)),
+            Action::Raycast { link, .. } if link.trim().is_empty() => "Raycast (команда не выбрана)".into(),
+            Action::Raycast { title, .. } if !title.trim().is_empty() => format!("Raycast: {}", short(title.trim(), 40)),
+            Action::Raycast { link, .. } => format!("Raycast: {}", short(link.trim(), 60)),
         }
     }
 }
@@ -433,6 +446,7 @@ impl Config {
         d.hold_ms = d.hold_ms.clamp(100, 5000);
         d.page_show_ms = d.page_show_ms.min(10_000);
         d.press_ms = d.press_ms.clamp(100, 3000);
+        d.sleep_sec = d.sleep_sec.clamp(5, 300);
         // цвета модели: ровно 6 колпачков, испорченный цвет - стандартный (окно ждёт "#rrggbb")
         let def = Look::default();
         let l = &mut self.look;
@@ -647,15 +661,36 @@ mod tests {
         assert_eq!(t, TermApp::Terminal);
     }
 
+    // Raycast: ссылка и название, как их пишет окно; пустое действие (только что добавили) тоже читается
+    #[test]
+    fn raycast_from_ui_json() {
+        let a: Vec<Action> = serde_json::from_str(
+            r#"[{"type":"raycast","link":"raycast://extensions/raycast/window-management/left-half","title":"Left Half"},
+                {"type":"raycast","link":"raycast://extensions/thomas/visual-studio-code/open-new-window?launchType=background"},
+                {"type":"raycast"}]"#,
+        )
+        .unwrap();
+        assert_eq!(a[0], Action::Raycast { link: "raycast://extensions/raycast/window-management/left-half".into(), title: "Left Half".into() });
+        assert_eq!(a[0].describe(), "Raycast: Left Half");
+        assert_eq!(a[1].describe(), "Raycast: raycast://extensions/thomas/visual-studio-code/open-new-win…");
+        assert_eq!(a[2].describe(), "Raycast (команда не выбрана)");
+        assert_eq!(serde_json::to_value(&a[0]).unwrap(), serde_json::json!({"type":"raycast","link":"raycast://extensions/raycast/window-management/left-half","title":"Left Half"}));
+    }
+
     #[test]
     fn normalize_limits() {
         let mut c = Config { pages: vec![], ..Default::default() };
         c.device.menu_key = 9;
         c.device.hold_ms = 5;
+        c.device.sleep_sec = 1;
         let c = c.normalized();
         assert_eq!(c.pages.len(), 1);
         assert_eq!(c.device.menu_key, NUM_KEYS as u8);
         assert_eq!(c.device.hold_ms, 100);
+        assert_eq!(c.device.sleep_sec, 5);
+        // старый config.json без sleepSec - как было в прошивке: 10 с
+        let old: Config = serde_json::from_str(r#"{"device":{"holdMs":700}}"#).unwrap();
+        assert_eq!((old.device.hold_ms, old.device.sleep_sec), (700, 10));
         let many = Config { pages: vec![Page::default(); 12], ..Default::default() }.normalized();
         assert_eq!(many.pages.len(), MAX_PAGES);
     }

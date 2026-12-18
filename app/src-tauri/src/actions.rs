@@ -29,6 +29,7 @@ use crate::config::{color, Action, KeyMode, LedMode, Media, ShotTo};
 use crate::deck::DeckMsg;
 use crate::hotkey::{self, Combo, KeyName, Mod};
 use crate::lang;
+use crate::raycast;
 use crate::session::Look;
 use crate::state::{Hub, Level};
 use crate::{shot, sound};
@@ -212,6 +213,22 @@ impl Runner {
                 Ok(())
             }
             Action::Screenshot { monitor, to } => self.screenshot(monitor, *to),
+            Action::Raycast { link, title } => {
+                let link = raycast::link(&straight_quotes(link))?;
+                let what = format!("команда Raycast «{}»", if title.trim().is_empty() { &link } else { title.trim() });
+                let mark = raycast::Mark::now(); // до запуска: потом в журнале Raycast читаем только новое
+                // -g: Raycast не выходит вперёд, фокус остаётся у окна, с которым работает команда; своё окно он покажет сам
+                #[cfg(target_os = "macos")]
+                {
+                    let mut c = Command::new("open");
+                    c.arg("-g").arg(&link);
+                    start(c, &self.hub, what)?;
+                }
+                #[cfg(not(target_os = "macos"))]
+                open(&link, &self.hub, what)?;
+                raycast::watch(mark, link, title.trim().to_string(), &self.hub);
+                Ok(())
+            }
             Action::Claude { folder, terminal, voice, key } => {
                 let folder = straight_quotes(folder);
                 if folder.trim().is_empty() {

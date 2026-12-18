@@ -289,7 +289,8 @@ pub fn describe(e: &Entry) -> (Lvl, String) {
         SAVE if a == 1 => (Error, "settings NOT saved to flash".into()),
         SAVE => (Debug, format!("settings saved to flash in {}", ms_text(b))),
         15 if a == 1 => (Info, "going to sleep: sleep command from the app".into()),
-        15 => (Info, "going to sleep: no app for 10 s".into()),
+        // b - сколько секунд плата ждала программу (настройка sleep); 0 - прошивка до протокола 8, там всегда 10 с
+        15 => (Info, format!("going to sleep: no app for {} s", if b > 0 { b } else { 10 })),
         16 => {
             let key = if a > 0 { format!("key {a}") } else { "a key".into() };
             let long = if b == u16::MAX { "18 h or more".into() } else { format!("{b} s") };
@@ -553,6 +554,7 @@ mod tests {
         assert_eq!(e(7, 10, 0).1, "cmd sleep");
         assert_eq!(e(15, 1, 0).1, "going to sleep: sleep command from the app");
         assert_eq!(e(15, 0, 0).1, "going to sleep: no app for 10 s");
+        assert_eq!(e(15, 0, 90).1, "going to sleep: no app for 90 s");
         assert_eq!(e(16, 6, 125).1, "woke up by key 6 after 125 s of sleep, restarting");
         assert_eq!(e(16, 0, 7).1, "woke up by a key after 7 s of sleep, restarting");
         assert_eq!(e(16, 1, u16::MAX).1, "woke up by key 1 after 18 h or more of sleep, restarting");

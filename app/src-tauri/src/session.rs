@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 const DOT_DIM: u32 = 40; // яркость точек остальных страниц - как DOT_DIM в прошивке (Effects.cpp)
+const SLEEP_SET_PROTO: u32 = 8; // время сна в set (sleep) - с этой версии протокола; старой плате его не слать
 
 /// Чем залить ленту из окна, пока настраивают цвета
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -171,7 +172,7 @@ impl Session {
                 format!("У платы протокол версии {}, у программы {PROTOCOL_VERSION}: обнови прошивку или программу", s.proto),
             ));
         }
-        let want = desired_settings(cfg, s.max);
+        let want = desired_settings(cfg, s.max, s.proto);
         let differ = differs(&want, &s.set);
         let reply = self.awaiting_set;
         if reply {
@@ -204,7 +205,7 @@ impl Session {
             }
         }
         if let Some(dev) = &self.device {
-            let want = desired_settings(cfg, dev.max);
+            let want = desired_settings(cfg, dev.max, dev.proto);
             if differs(&want, &dev.set) {
                 out.push(Out::Send(protocol::set(want)));
                 self.awaiting_set = true;
@@ -411,11 +412,12 @@ fn led_range(led: u8) -> Result<std::ops::Range<usize>, String> {
     }
 }
 
-/// Настройки платы из настроек программы - поля как в команде set (PROTOCOL.md)
-pub fn desired_settings(cfg: &Config, max: u8) -> Value {
+/// Настройки платы из настроек программы - поля как в команде set (PROTOCOL.md). proto - версия протокола платы:
+/// поля, которых старая плата не знает, ей не слать - она их не вернёт в state, и set уходил бы при каждом подключении
+pub fn desired_settings(cfg: &Config, max: u8, proto: u32) -> Value {
     let d = &cfg.device;
     let n = cfg.pages.len().clamp(1, (max as usize).max(1));
-    json!({
+    let mut set = json!({
         "bright": d.brightness,
         "wb": d.white_balance,
         "eq": d.color_eq,
@@ -430,7 +432,11 @@ pub fn desired_settings(cfg: &Config, max: u8) -> Value {
         "fx": d.press_fx as u8,
         "fxc": color(&d.press_color),
         "fxms": d.press_ms,
-    })
+    });
+    if proto >= SLEEP_SET_PROTO {
+        set["sleep"] = json!(d.sleep_sec);
+    }
+    set
 }
 
 /// Есть ли в want что-то, чего нет в настройках платы. Цветов страниц у платы MAX_PAGES - сравниваем начало
@@ -472,12 +478,16 @@ mod tests {
     use crate::config::{Binding, KeyMode, Pattern};
 
     fn state(cfg: &Config, p: u8) -> FromDeck {
-        let mut set = desired_settings(cfg, 8);
+        state_proto(cfg, p, 1)
+    }
+
+    fn state_proto(cfg: &Config, p: u8, proto: u32) -> FromDeck {
+        let mut set = desired_settings(cfg, 8, proto);
         set["pc"] = json!([1, 2, 3, 4, 5, 6, 7, 8]); // у платы всегда 8 цветов
         for (i, pg) in cfg.pages.iter().enumerate() {
             set["pc"][i] = json!(color(&pg.color));
         }
-        FromDeck::State(DeckState { name: "StreamDeck".into(), id: "X".into(), proto: 1, fw: None, keys: 6, leds: 5, max: 8, p, bt: false, set })
+        FromDeck::State(DeckState { name: "StreamDeck".into(), id: "X".into(), proto, fw: None, keys: 6, leds: 5, max: 8, p, bt: false, set })
     }
 
     fn key(k: u8, e: KeyEvent, p: u8, held: bool) -> FromDeck {
@@ -675,6 +685,25 @@ mod tests {
         assert!(s.on_config_changed(&cfg).is_empty()); // имя кнопки плате не нужно
         cfg.pages[0].color = "#123456".into();
         assert_eq!(sends(&s.on_config_changed(&cfg))[0]["v"]["pc"][0], 0x123456);
+    }
+
+    // Время сна - только плате, которая его знает (протокол 8+): старая не вернула бы его в state, и set уходил бы снова
+    #[test]
+    fn sleep_time_only_for_new_board() {
+        let mut cfg = config();
+        cfg.device.sleep_sec = 60;
+        let mut s = Session::new(&cfg);
+        s.on_message(state(&cfg, 0), &cfg); // старая плата (протокол 1), её state - без sleep
+        cfg.device.sleep_sec = 90;
+        assert!(sends(&s.on_config_changed(&cfg)).is_empty());
+
+        let mut s = Session::new(&cfg);
+        let mut board = cfg.clone();
+        board.device.sleep_sec = 10; // плата спит через 10 с - программа просит 90
+        let set = sends(&s.on_message(state_proto(&board, 0, SLEEP_SET_PROTO), &cfg));
+        assert_eq!(set[0]["v"]["sleep"], 90);
+        cfg.device.sleep_sec = 120;
+        assert_eq!(sends(&s.on_config_changed(&cfg))[0]["v"]["sleep"], 120);
     }
 
     // «Залить ленту белым» + двигаем баланс белого: ответ платы на set не должен гасить ленту

@@ -39,6 +39,7 @@ void settingsToJson(JsonObject o) {
   o["fx"] = cfg.pressFx;
   o["fxc"] = colorToJson(cfg.pressColor);
   o["fxms"] = cfg.pressMs;
+  o["sleep"] = cfg.sleepSec;
 }
 
 void settingsFromJson(JsonObjectConst o) {
@@ -62,6 +63,7 @@ void settingsFromJson(JsonObjectConst o) {
   cfg.pressFx = readNum(o, "fx", cfg.pressFx, 0, PF_COUNT - 1);
   colorFromJson(o["fxc"], cfg.pressColor);
   cfg.pressMs = readNum(o, "fxms", cfg.pressMs, 100, 3000);
+  cfg.sleepSec = readNum(o, "sleep", cfg.sleepSec, 5, 300);
 }
 
 void storeLoad() {

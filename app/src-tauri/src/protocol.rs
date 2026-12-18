@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const PROTOCOL_VERSION: u32 = 7; // должна совпадать с PROTOCOL_VERSION в прошивке
+pub const PROTOCOL_VERSION: u32 = 8; // должна совпадать с PROTOCOL_VERSION в прошивке
 pub const USB_VID: u16 = 0x303A; // встроенный USB Serial/JTAG ESP32-C3
 pub const USB_PID: u16 = 0x1001;
 

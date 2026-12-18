@@ -16,6 +16,7 @@ mod flash;
 mod hotkey;
 mod lang;
 mod protocol;
+mod raycast;
 mod session;
 mod shot;
 mod sound;
@@ -64,10 +65,99 @@ struct Snapshot {
     log_dir: String,
     version: &'static str,
     firmware: Option<flash::Bundled>, // прошивка платы, вложенная в программу (None - сборка без неё)
+    glass: &'static str,              // "native" - окно прозрачное, шапка и панели стеклом; "" - сплошные
+    titlebar: &'static str,           // "overlay" - кнопки окна macOS лежат поверх страницы; "" - обычная шапка системы
+}
+
+fn main_window(app: &AppHandle) -> Option<&tauri::utils::config::WindowConfig> {
+    app.config().app.windows.iter().find(|w| w.label == "main")
+}
+
+// Прозрачно ли окно: в tauri.conf.json у него transparent - тогда сквозь шапку и панели видно, что за окном (обои,
+// другие окна), размытое: силу размытия ставит окно командой set_blur. Берётся из настроек окна, чтобы окно и страница
+// не разошлись. Только macOS: на Windows прозрачное окно не проверено - там панели сплошные
+fn glass(app: &AppHandle) -> &'static str {
+    let on = main_window(app).is_some_and(|w| w.transparent);
+    if cfg!(target_os = "macos") && on { "native" } else { "" }
+}
+
+// Кнопки окна macOS поверх страницы (titleBarStyle: Overlay): тогда окно кладёт боковую панель во всю высоту, а кнопки
+// окна - на неё, как в программах Apple. На Windows стиль шапки ни на что не влияет - там шапка системы, как была
+fn titlebar(app: &AppHandle) -> &'static str {
+    let on = main_window(app).is_some_and(|w| w.decorations && w.title_bar_style == tauri::TitleBarStyle::Overlay);
+    if cfg!(target_os = "macos") && on { "overlay" } else { "" }
+}
+
+// Сила размытия того, что за прозрачным окном, px (ползунок «Размытие»: «Плата» → «Оформление»). Штатные windowEffects
+// macOS силу менять не дают, поэтому - закрытая функция WindowServer, как у iTerm2 и kitty. Ищется во время работы, а не
+// связывается жёстко: пропадёт в новой macOS - программа всё равно запустится. Тогда окно размывает системным эффектом
+// sidebar (как до 0.12.0), а окно получает ошибку и выключает ползунок. С закрытой функцией в App Store не пустят.
+// Без async: окно macOS трогают только с главного потока
+#[tauri::command]
+fn set_blur(window: tauri::WebviewWindow, radius: u32) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let err = blur_behind(&window, radius.min(100) as i32);
+        if err.is_err() {
+            use tauri::window::{Effect, EffectState, EffectsBuilder};
+            let _ = window.set_effects(EffectsBuilder::new().effect(Effect::Sidebar).state(EffectState::FollowsWindowActiveState).build());
+        }
+        err
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, radius);
+        Err("Размытие окна есть только на macOS".into())
+    }
+}
+
+// Стекло с первого кадра: на macOS фон окна - почти прозрачный, размытие - стандартное, пока страница не прислала своё
+// (set_blur из applyBlur). backgroundColor из tauri.conf.json нужен Windows, а на macOS без windowEffects он закрасил бы
+// всё, что за окном: NSWindow заливает им себя целиком.
+// Альфа фона 1/255, а не 0: окно с совсем прозрачным фоном macOS считает «без формы» и рисует ему старые углы 16 pt
+// с жёсткой тёмной рамкой. С едва заметным фоном углы и обводка - как у обычных окон.
+// Проверено снимками окна на macOS 27 (app/CLAUDE.md, «Стекло»)
+#[cfg(target_os = "macos")]
+fn glass_setup(app: &AppHandle) {
+    const BLUR_START: i32 = 30; // как BLUR_DEF в ui/index.html
+    if glass(app) != "native" {
+        return;
+    }
+    let Some(w) = app.get_webview_window("main") else { return };
+    let _ = w.set_background_color(Some(tauri::window::Color(0, 0, 0, 1)));
+    let _ = blur_behind(&w, BLUR_START);
+}
+
+#[cfg(target_os = "macos")]
+fn blur_behind(window: &tauri::WebviewWindow, radius: i32) -> Result<(), String> {
+    use std::ffi::{c_char, c_void};
+    extern "C" {
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    }
+    const RTLD_DEFAULT: *mut c_void = -2isize as *mut c_void;
+    unsafe {
+        let conn = dlsym(RTLD_DEFAULT, c"CGSMainConnectionID".as_ptr());
+        let set = dlsym(RTLD_DEFAULT, c"CGSSetWindowBackgroundBlurRadius".as_ptr());
+        if conn.is_null() || set.is_null() {
+            diag::warn("app", "CGSSetWindowBackgroundBlurRadius not found: blur falls back to the system sidebar effect");
+            return Err("Эта macOS не даёт менять размытие: за панелями размывает сама система".into());
+        }
+        let conn: unsafe extern "C" fn() -> i32 = std::mem::transmute(conn);
+        let set: unsafe extern "C" fn(i32, isize, i32) -> i32 = std::mem::transmute(set);
+        let ns = window.ns_window().map_err(|e| e.to_string())? as *const objc2::runtime::AnyObject;
+        let num: isize = objc2::msg_send![&*ns, windowNumber];
+        match set(conn(), num, radius) {
+            0 => Ok(()),
+            err => {
+                diag::warn("app", format!("CGSSetWindowBackgroundBlurRadius({radius}) failed: {err}"));
+                Err(format!("macOS не дала размыть окно (ошибка {err})"))
+            }
+        }
+    }
 }
 
 #[tauri::command]
-fn get_state(app: State<'_, App>) -> Snapshot {
+fn get_state(handle: AppHandle, app: State<'_, App>) -> Snapshot {
     Snapshot {
         config: (*app.hub.config()).clone(),
         status: app.hub.status(),
@@ -77,6 +167,8 @@ fn get_state(app: State<'_, App>) -> Snapshot {
         log_dir: app.log_dir.display().to_string(),
         version: env!("CARGO_PKG_VERSION"),
         firmware: flash::bundled(),
+        glass: glass(&handle),
+        titlebar: titlebar(&handle),
     }
 }
 
@@ -292,9 +384,17 @@ fn open_keyboard_settings() {
     actions::open_keyboard_settings();
 }
 
+// async - не на главном потоке: перебор портов через IOKit занимает время, а окно зовёт его при каждом открытии
+// вкладки «Плата» - главный поток в это время не пропускал бы к окну щелчки и прокрутку
 #[tauri::command]
-fn list_ports() -> Vec<PortInfo> {
+async fn list_ports() -> Vec<PortInfo> {
     deck::list_ports()
+}
+
+// Команды Raycast для окна: установленные расширения (их package.json) со значками. async: файлы и уменьшение значков
+#[tauri::command]
+async fn list_raycast() -> raycast::Catalog {
+    raycast::catalog()
 }
 
 #[tauri::command]
@@ -427,6 +527,8 @@ fn main() {
             app.manage(App { hub, deck: deck_tx, jobs, config_path, shot_folder, log_dir, capture: AtomicU64::new(0) });
 
             tray(app)?;
+            #[cfg(target_os = "macos")]
+            glass_setup(app.handle());
             if !std::env::args().any(|a| a == "--hidden") {
                 show_window(app.handle());
             }
@@ -441,6 +543,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_state,
             save_config,
+            set_blur,
             test_actions,
             set_page,
             set_fill,
@@ -458,6 +561,7 @@ fn main() {
             get_autostart,
             set_autostart,
             list_monitors,
+            list_raycast,
             pick_folder,
             pick_sound,
             play_sound
