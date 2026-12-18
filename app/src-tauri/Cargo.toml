@@ -1,6 +1,6 @@
 [package]
 name = "streamdeck"
-version = "0.19.1"
+version = "0.19.2"
 description = "Программа для StreamDeck на ESP32-C3: бинды кнопок по страницам, подсветка"
 edition = "2021"
 
@@ -66,6 +66,7 @@ windows = { version = "0.62", features = [
 windows-core = "0.62"                                 # из семейства windows: макрос implement, списки и векторы WinRT
 windows-collections = "0.3"
 windows-numerics = "0.3"
+windows-registry = "0.6"                              # есть ли запись автозапуска. Уже был в сборке через плагин autostart
 
 [target.'cfg(windows)'.dev-dependencies]
 windows = { version = "0.62", features = ["Win32_System_Pipes"] }   # тест порта платы: вместо платы - именованный канал

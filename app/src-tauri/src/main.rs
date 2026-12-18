@@ -12,6 +12,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")] // без чёрного окна консоли на Windows
 
 mod actions;
+#[cfg(windows)]
+mod autostart_win;
 mod boardlog;
 mod catalog;
 mod claude;
@@ -614,7 +616,8 @@ fn play_sound(path: String) -> Result<(), String> {
 // Окно присылает настройки целиком после каждой правки
 #[tauri::command]
 fn save_config(app: State<'_, App>, config: Config) -> Result<(), String> {
-    let config = config.normalized();
+    let mut config = config.normalized();
+    config.autostart = app.hub.config().autostart; // его меняет только программа, а копия настроек у окна могла устареть
     config::save(&app.config_path, &config).map_err(|e| format!("Не удалось сохранить настройки: {e}"))?;
     app.hub.set_config(config);
     let _ = app.deck.send(DeckMsg::ConfigChanged);
@@ -828,7 +831,10 @@ fn get_autostart(app: AppHandle) -> bool {
 #[tauri::command]
 fn set_autostart(app: AppHandle, on: bool) -> Result<(), String> {
     let a = app.autolaunch();
-    if on { a.enable() } else { a.disable() }.map_err(|e| format!("Не удалось изменить автозапуск: {e}"))
+    if on { a.enable() } else { a.disable() }.map_err(|e| format!("Не удалось изменить автозапуск: {e}"))?;
+    #[cfg(windows)]
+    autostart_win::remember(&app, on);
+    Ok(())
 }
 
 
@@ -943,6 +949,8 @@ fn main() {
             let config_path = app.path().app_config_dir()?.join("config.json");
             diag::info("app", format!("StreamDeck {} started (pid {}), config {}", env!("CARGO_PKG_VERSION"), std::process::id(), config_path.display()));
             let (mut config, note) = config::load(&config_path);
+            #[cfg(windows)]
+            let config_ok = note.is_none();
             // плагины - до потока действий: он берёт их шаблоны (папка plugins рядом с config.json)
             for n in plugins::init(config_path.with_file_name("plugins")) {
                 if n.contains(" is broken") { diag::warn("plugin", n) } else { diag::info("plugin", n) }
@@ -1040,6 +1048,11 @@ fn main() {
             deck::spawn(hub.clone(), jobs.clone(), deck_tx.clone(), deck_rx, Box::new(move |page| view.board(page)));
             music::spawn(hub.clone(), deck_tx.clone());
             app.manage(App { hub, deck: deck_tx, jobs, hosts, dev, catalog, config_path, shot_folder, log_dir, capture: AtomicU64::new(0) });
+
+            #[cfg(windows)]
+            if config_ok {
+                autostart_win::restore(app.handle()); // до окна: оно покажет уже возвращённый
+            }
 
             tray(app)?;
             #[cfg(target_os = "macos")]

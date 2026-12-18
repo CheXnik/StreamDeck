@@ -25,6 +25,10 @@ pub struct Config {
     // плагины Deckling (plugins.rs): включён ли и общие настройки, по id плагина. Нет записи - плагин включён.
     // Секреты и токены здесь не хранятся никогда (они в Связке ключей, этап 4)
     pub plugins: BTreeMap<String, PluginConf>,
+    // Windows: запускать ли при входе в систему - память о выборе, чтобы он пережил обновление (autostart_win.rs)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub autostart: Option<bool>,
 }
 
 #[derive(TS, Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -584,6 +588,7 @@ impl Default for Config {
         let keys = |k: &str| Action::Hotkey { keys: k.into(), mode: KeyMode::Tap, repeat: false };
         let open = |t: &str| Action::Open { target: t.into() };
         Config {
+            autostart: None,
             device: Device::default(),
             screenshots: Screenshots::default(),
             look: Look::default(),
@@ -680,6 +685,16 @@ mod tests {
         assert_eq!(c.device, Device::default());
         assert_eq!(c.pages[0].keys.len(), NUM_KEYS);
         assert_eq!(c.pages[0].keys[0].press, vec![Action::Hotkey { keys: "cmd+c".into(), mode: KeyMode::Tap, repeat: false }]);
+    }
+
+    // не выбирали - в файл не пишется: старые настройки не меняются
+    #[test]
+    fn autostart_is_remembered() {
+        let old: Config = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.autostart, None);
+        assert!(serde_json::to_value(&old).unwrap().get("autostart").is_none());
+        let on: Config = serde_json::from_str(r#"{"autostart":true}"#).unwrap();
+        assert_eq!(on.normalized().autostart, Some(true));
     }
 
     #[test]

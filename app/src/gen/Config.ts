@@ -5,4 +5,4 @@ import type { Page } from "./Page";
 import type { PluginConf } from "./PluginConf";
 import type { Screenshots } from "./Screenshots";
 
-export type Config = { device: Device, pages: Array<Page>, screenshots: Screenshots, look: Look, plugins: { [key in string]: PluginConf }, };
+export type Config = { device: Device, pages: Array<Page>, screenshots: Screenshots, look: Look, plugins: { [key in string]: PluginConf }, autostart?: boolean, };
