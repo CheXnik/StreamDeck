@@ -1,8 +1,9 @@
 // Стенд замеров окна StreamDeck в WKWebView (тот же движок, что у программы на Tauri). Как пользоваться - claude-docs/perf.md
-// swiftc -O wkbench.swift -o <куда-то вне репозитория>/wkbench && wkbench <папка app/ui> <эта папка> [ширина высота]
+// Запускать через `npm run bench` в app/ (scripts/bench.ts): он собирает демо-окно, скрипты замеров и сам стенд, потом
+// зовёт wkbench <папка демо-сборки> <папка со скриптами perf-init.js и wk-driver.js> [ширина высота]
 // Переменные: BENCH_COLD=1 - холодный кэш шейдеров (как после обновления), BENCH_MAXPX=6e6 - другой потолок пикселей,
-// BENCH_REPLACE=файл.json - опыт: [[имя файла, что заменить, на что], ...], BENCH_CONFIG - файл настроек
-// (по умолчанию настоящий config.json программы)
+// BENCH_REPLACE=файл.json - опыт: [[начало имени файла (deck3d, index), что заменить, на что], ...], BENCH_CONFIG - файл
+// настроек (по умолчанию настоящий config.json программы)
 import Cocoa
 import WebKit
 
@@ -11,9 +12,9 @@ let root = URL(fileURLWithPath: args[1])
 let bench = URL(fileURLWithPath: args[2])
 let W = args.count > 4 ? Double(args[3])! : 1280, H = args.count > 4 ? Double(args[4])! : 820
 
+// 3D-вид (кусок сборки deck3d-*.js): крючки замеров в нём уже есть (bench.__onRenderer), здесь - только опыты
 func hook(_ s: String) -> String {
-  var s = s.replacingOccurrences(of: "el.append(renderer.domElement);", with: "el.append(renderer.domElement); if (window.__onRenderer) window.__onRenderer(renderer);")
-  s = s.replacingOccurrences(of: "\n  return api;\n}", with: "\n  if (window.__onDeck) window.__onDeck({ renderer, scene, lamp, keys, cam });\n  return api;\n}")
+  var s = s
   if ProcessInfo.processInfo.environment["BENCH_COLD"] != nil {   // холодный кэш шейдеров: как после обновления программы
     // комментарии ANGLE выбрасывает - меняем само число в шейдере (на глаз незаметно), иначе Metal берёт готовое из кэша
     let k = Int.random(in: 1...9999)
@@ -21,11 +22,11 @@ func hook(_ s: String) -> String {
     s = s.replacingOccurrences(of: "vec3 board = vec3(0.008, 0.075, 0.06);", with: "vec3 board = vec3(0.008, 0.075, " + String(format: "%.7f", 0.06 + Double(k) * 0.0000013) + ");")
   }
   if let px = ProcessInfo.processInfo.environment["BENCH_MAXPX"] {
-    s = s.replacingOccurrences(of: "const MAX_PIXELS = 8e6;", with: "const MAX_PIXELS = " + px + ";")
+    s = s.replacingOccurrences(of: "const MAX_PIXELS = 6e6;", with: "const MAX_PIXELS = " + px + ";")
   }
   return s
 }
-let types = ["html": "text/html", "js": "text/javascript", "glb": "model/gltf-binary", "jpg": "image/jpeg", "woff2": "font/woff2", "json": "application/json"]
+let types = ["html": "text/html", "js": "text/javascript", "css": "text/css", "glb": "model/gltf-binary", "jpg": "image/jpeg", "woff2": "font/woff2", "json": "application/json", "svg": "image/svg+xml", "map": "application/json"]
 
 final class Handler: NSObject, WKURLSchemeHandler, WKScriptMessageHandler {
   func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
@@ -35,12 +36,12 @@ final class Handler: NSObject, WKURLSchemeHandler, WKScriptMessageHandler {
       task.didReceive(HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: [:])!)
       task.didFinish(); return
     }
-    if file.lastPathComponent == "deck3d.js" { data = hook(String(data: data, encoding: .utf8)!).data(using: .utf8)! }
+    if file.lastPathComponent.hasPrefix("deck3d") && file.pathExtension == "js" { data = hook(String(data: data, encoding: .utf8)!).data(using: .utf8)! }
     // опыты: BENCH_REPLACE - файл JSON [[имя файла, что заменить, на что], ...]
     if ["js", "html"].contains(file.pathExtension), let rf = ProcessInfo.processInfo.environment["BENCH_REPLACE"], let j = try? Data(contentsOf: URL(fileURLWithPath: rf)),
        let list = try? JSONSerialization.jsonObject(with: j) as? [[String]] {
       var text = String(data: data, encoding: .utf8) ?? ""
-      for r in list where r[0] == file.lastPathComponent {
+      for r in list where file.lastPathComponent == r[0] || file.lastPathComponent.hasPrefix(r[0] + "-") {
         if !text.contains(r[1]) { print("{\"error\":\"замена не найдена: \(r[1].prefix(60))\"}") }
         text = text.replacingOccurrences(of: r[1], with: r[2])
       }
@@ -76,7 +77,7 @@ script("window.addEventListener('error', e => window.webkit.messageHandlers.benc
   "window.addEventListener('unhandledrejection', e => window.webkit.messageHandlers.bench.postMessage(JSON.stringify({ error: 'rejection ' + String(e.reason && (e.reason.stack || e.reason)) })));", .atDocumentStart)
 let cfgFile = ProcessInfo.processInfo.environment["BENCH_CONFIG"] ?? NSHomeDirectory() + "/Library/Application Support/local.streamdeck.host/config.json"
 script("window.__CFG = " + (try! String(contentsOfFile: cfgFile, encoding: .utf8)) + ";", .atDocumentStart)
-script(read("demo.js"), .atDocumentStart)
+script("window.__DEMO_OPTS = { glass: '' };", .atDocumentStart)   // ненастоящая плата - в самой демо-сборке (src/demo), стекла нет
 script(read("perf-init.js"), .atDocumentStart)
 script(read("wk-driver.js"), .atDocumentEnd)
 

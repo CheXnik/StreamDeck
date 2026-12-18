@@ -4,13 +4,16 @@
 
 | что менял | чем собрать | где результат |
 |---|---|---|
-| `app/` (Rust или `ui/index.html`) | `cd app && npm run build` | `app/src-tauri/target/release/bundle/macos/StreamDeck.app` и `bundle/dmg/*.dmg` |
+| `app/` (Rust или окно `src/`) | `cd app && npm run build` | `app/src-tauri/target/release/bundle/macos/StreamDeck.app` и `bundle/dmg/*.dmg` |
 | `firmware/` | `~/.platformio/penv/bin/pio run -e esp32c3`, **и потом программу** (`npm run build`) | `firmware/.pio/build/esp32c3/` |
 
-- **Программа несёт прошивку в себе.** `npm run build` сам собирает прошивку (`scripts/firmware.mjs`) и вкладывает её.
+- **Программа несёт прошивку в себе.** `npm run build` сам собирает прошивку (`scripts/firmware.ts`) и вкладывает её.
   Поменял прошивку — пересобери и программу: только так новая прошивка попадёт к человеку, и он прошьёт плату
   из окна («Плата» → «Прошивка платы»), не закрывая программу. Версию программы при этом поднимать по правилам ниже.
 
+- **Сборка начинается с окна** (`beforeBuildCommand`: `npm run web:build` — проверка типов `npm run check`, потом Vite → `app/dist/`),
+  потом прошивка: ошибка типов в окне останавливает сборку сразу, а не после минуты прошивки и Rust.
+  Правил только окно (`app/src/`) и хочешь быстро проверить — `npm run check && npm test`, а глазами — `npm run demo` в браузере.
 - **Для сборки закрывать StreamDeck не нужно.** Установленная программа работает из `/Applications/StreamDeck.app`,
   а сборка пишет в `app/src-tauri/target/`: они друг другу не мешают. Не проси пользователя выйти из программы ради сборки.
 - Закрыть StreamDeck (трей → Выход) нужно, только чтобы **установить** новую сборку поверх запущенной в `/Applications`

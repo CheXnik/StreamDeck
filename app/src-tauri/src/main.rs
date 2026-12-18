@@ -1,5 +1,5 @@
 // ================================================ // ПРОГРАММА STREAMDECK
-// Окно настроек (ui/index.html) и работа в фоне: связь с платой (deck.rs) и выполнение биндов (actions.rs).
+// Окно настроек (src/, Preact) и работа в фоне: связь с платой (deck.rs) и выполнение биндов (actions.rs).
 // Закрыл окно - программа работает дальше, иконка в трее. Выход - через меню этой иконки.
 //
 // Окно говорит с программой командами (get_state, save_config, ...), а программа сообщает окну
@@ -27,6 +27,7 @@ use config::{Action, Config};
 use deck::{DeckMsg, PortInfo};
 use session::Fill;
 use serde::Serialize;
+use ts_rs::TS;
 use state::{Hub, Level, LogLine, Status, Ui, UiEvent};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -54,7 +55,8 @@ struct App {
 const CAPTURE_MAX: Duration = Duration::from_secs(15); // дольше системные сочетания выключенными не держим
 
 // ================================================ // КОМАНДЫ ОКНА
-#[derive(Serialize)]
+#[derive(TS, Serialize)]
+#[ts(export)]
 #[serde(rename_all = "camelCase")]
 struct Snapshot {
     config: Config,
@@ -119,7 +121,7 @@ fn set_blur(window: tauri::WebviewWindow, radius: u32) -> Result<(), String> {
 // Проверено снимками окна на macOS 27 (app/CLAUDE.md, «Стекло»)
 #[cfg(target_os = "macos")]
 fn glass_setup(app: &AppHandle) {
-    const BLUR_START: i32 = 30; // как BLUR_DEF в ui/index.html
+    const BLUR_START: i32 = 30; // как BLUR_DEF в src/state/glass.ts
     if glass(app) != "native" {
         return;
     }

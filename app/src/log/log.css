@@ -1,0 +1,40 @@
+/* ================= журнал: два журнала сегментами, строки - таблицей с чередованием, как в «Консоли» ================= */
+.lhead{display:flex;flex-direction:column;gap:14px;padding:20px 24px 12px}
+.lhead .row{flex-wrap:wrap}
+.ltop{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 16px}
+.ltabs{display:flex;gap:1px;padding:2px;border-radius:8px;background:rgba(0,0,0,.22);box-shadow:var(--seg)}
+.ltabs button{position:relative;flex:1 0 auto;height:24px;padding:0 14px;border-radius:6px;font-size:13px;line-height:1.25;font-weight:500;text-align:center;color:var(--muted);white-space:nowrap}
+.ltabs button:hover{color:var(--text)}
+.ltabs button.on{color:var(--text);background:rgba(255,255,255,.17);box-shadow:var(--push)}
+#logTools{display:flex;align-items:center;gap:6px;margin-bottom:0}
+#logTools:empty,#logNote:empty{display:none}
+#logNote{display:flex;flex-direction:column;gap:8px}
+#logNote .row{justify-content:space-between;flex-wrap:nowrap}
+#logNote .btn{min-height:32px;padding:4px 12px;font-size:13.5px}
+.find{position:relative;flex:1 1 220px}
+.find svg{position:absolute;left:8px;top:5.5px;width:15px;height:15px;color:var(--faint);pointer-events:none}
+.find input{padding-left:29px}
+/* фильтр: каждая кнопка по ширине своего слова, а не все поровну - иначе длинные слова прижаты к краю */
+.lhead .seg{flex:none}.lhead .seg button{flex:none;padding:4px 14px}
+#logbox{padding:0 14px 20px}
+.ll{display:grid;grid-template-columns:66px 26px minmax(0,1fr);gap:12px;align-items:start;width:100%;padding:7px 10px;border-radius:6px;line-height:1.45}
+button.ll:hover{background:var(--hover)}
+.ll time,.ll span:last-child{padding-top:3px}
+.ll time{color:var(--faint);font-size:13px;font-variant-numeric:tabular-nums}
+.ll .cap{display:flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:6px;background:var(--up);box-shadow:var(--push);font-size:13px;font-weight:650}
+.ll .cap.sys{background:none;color:var(--faint);box-shadow:none}.ll .cap svg{width:16px;height:16px}
+.ll span:last-child{overflow-wrap:anywhere}
+.ll i{font-style:normal;color:var(--muted)}
+.ll.warn .cap{color:var(--warn)}.ll.warn span:last-child{color:var(--warn)}
+.ll.error .cap{color:var(--bad)}.ll.error span:last-child{color:var(--bad)}
+.bl{display:grid;grid-template-columns:96px minmax(0,1fr);gap:12px;padding:7px 10px;border-radius:6px;line-height:1.45}
+.bl time{color:var(--faint);font-size:13px;font-variant-numeric:tabular-nums;padding-top:1px}
+.bl span{overflow-wrap:anywhere}
+.bl.boot{margin-bottom:8px;padding-bottom:13px;box-shadow:inset 0 -1px 0 var(--line);font-weight:600}
+.bl.bad span{color:var(--bad)}
+.bl.warn span{color:var(--warn)}
+.bl.boot:last-child{box-shadow:none}
+#logbox>.ll:nth-child(even),#logbox>.bl:nth-child(even){background:rgba(255,255,255,.028)}
+#logbox>button.ll:hover{background:var(--hover)}
+.none .btn{margin-top:16px;color:var(--text)}
+.none{padding:46px 24px;color:var(--muted);text-align:center}

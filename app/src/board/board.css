@@ -1,0 +1,33 @@
+/* ================= «Плата»: слева поиск и разделы со значками на цветных плитках, справа группы строк ================= */
+.navfind{position:relative;flex:none;padding:12px 10px 4px}
+.navfind svg{position:absolute;left:18px;top:17.5px;width:14px;height:14px;color:var(--faint);pointer-events:none}
+.navfind input{min-height:26px;padding-left:27px;border-radius:7px;background:rgba(255,255,255,.07)}
+.nav{padding:4px 10px 18px}
+.nav h3{padding:12px 8px 4px;color:var(--faint);font-size:11px;font-weight:600}
+.nav button{display:grid;grid-template-columns:22px minmax(0,auto) minmax(0,1fr);gap:9px;align-items:center;width:100%;min-height:30px;padding:3px 8px;border-radius:6px;font-weight:450}
+.nav button svg{color:var(--muted)}
+.nav button span{white-space:nowrap}
+.nav button .val{text-align:right;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nav button:hover{background:var(--hover)}
+.nav button.on{background:var(--sel);box-shadow:inset 0 .5px 0 rgba(255,255,255,.1)}.nav button.on svg{color:var(--acc)}
+.nav .bdg{width:22px;height:22px;border-radius:5.5px}
+.nav button .bdg svg,.nav button.on .bdg svg{width:14px;height:14px;color:#fff;stroke-width:2.1}
+.nav .none{padding:24px 8px;font-size:12px;text-align:center}
+.sec{display:flex;flex-direction:column;gap:18px;padding:18px 18px 28px}
+.sec>header{display:flex;flex-direction:column;gap:6px;padding:0 4px}
+.sec h2+.hint{margin-top:-14px}
+/* группы строк в разделе (grouped): после .sec - заголовок группы ближе к подсказке, чем у раздела */
+.grp{display:flex;flex-direction:column;gap:7px}
+.grp>h2{padding:2px 4px 0;font-size:13px}
+.grp>.hint,.grp>details{padding:0 4px}
+.grp h2+.hint{margin-top:-3px}
+.grp>.btns{padding-top:2px}
+.sec hr{width:100%;height:1px;margin:2px 0;border:0;background:var(--line)}
+.kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 18px}
+.kv dt{color:var(--muted)}.kv dd{overflow-wrap:anywhere;font-weight:500}
+.big{display:flex;align-items:center;gap:14px;font-size:18px;font-weight:600;line-height:1.3}
+.big .led{width:18px;height:18px;border-radius:3px}
+ol.steps{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:10px;counter-reset:s}
+ol.steps li{counter-increment:s;display:grid;grid-template-columns:26px 1fr;gap:12px;line-height:1.5}
+ol.steps li::before{content:counter(s);display:flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:6px;background:rgba(255,255,255,.12);box-shadow:var(--push);font-size:13px;font-weight:650}
+.box>ol.steps{padding:10px 12px}

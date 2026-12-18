@@ -1,0 +1,28 @@
+/* ================= «Кнопки», слева: страницы, под ними настройки выбранной страницы ================= */
+.plist{display:flex;flex-direction:column;gap:2px;padding:0 10px}
+.pg{position:relative;display:grid;grid-template-columns:auto 1fr auto;gap:13px;align-items:center;width:100%;padding:8px 10px;border-radius:8px;touch-action:pan-y}
+.pg:hover{background:var(--hover)}
+.pg.on{background:var(--sel);box-shadow:inset 0 .5px 0 rgba(255,255,255,.1)}
+.pg b{display:block;font-size:14px;font-weight:600;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pg small{color:var(--muted);font-size:13px}
+/* раскладка страницы: занятые кнопки светлые, кнопка меню - в полоску */
+.map{display:grid;grid-template-columns:repeat(3,11px);gap:2.5px;padding:5px;border-radius:6px;background:var(--well)}
+.map i{height:11px;border-radius:2.5px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.2)}
+.map i.f{background:#c9cccd;box-shadow:none}
+.map i.m{background:repeating-linear-gradient(135deg,#c9cccd 0 2px,rgba(255,255,255,.2) 2px 4px);box-shadow:none}
+.pg .led{margin-right:6px}
+.addpg{margin:4px 10px 0;padding:9px 10px;width:calc(100% - 20px);border-radius:8px;display:flex;align-items:center;gap:12px;color:var(--muted);font-weight:550}
+.addpg:hover:not(:disabled){background:var(--hover);color:var(--text)}.addpg:disabled{opacity:.4}
+.addpg svg{margin:0 15px 0 14px}
+#pageCard{display:flex;flex-direction:column;gap:8px;margin-top:14px;padding:16px 12px 22px;border-top:1px solid rgba(0,0,0,.35);box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+#pageCard .head{padding:0}
+#pageCard>h2{padding:0 6px;font-size:13px}
+#pageCard>.hint{padding:0 6px}
+#pageCard .box>*{padding:10px 12px}
+/* своя подсветка ленты: пять светодиодов, выбранный - в рамке */
+.strip{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;padding:12px;border-radius:9px;background:var(--well)}
+.strip button{aspect-ratio:1;border-radius:4px;background:var(--c);box-shadow:0 0 16px -2px var(--c)}
+.strip button.on{outline:2px solid #fff;outline-offset:3px}
+.pfoot{display:flex;align-items:center;gap:2px;padding:4px 6px 0}
+.pfoot .tbtn{margin:0}.pfoot .tbtn:disabled{opacity:.35;pointer-events:none}
+.pfoot .sp{flex:1}

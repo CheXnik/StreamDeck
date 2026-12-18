@@ -204,14 +204,14 @@
 - протокол: поля и команды, `PROTOCOL_VERSION` (`src/HostLink.h` ↔ `app/src-tauri/src/protocol.rs`). Версию поднимать,
   когда программу нужно менять вместе с прошивкой; программа предупреждает о несовпадении;
 - сборка в `state` (`fw`): `FW_ID_BYTES` = 8 (`src/HostLink.h`) ↔ `FW_ID_BYTES` и `app_hash()` в `app/src-tauri/src/flash.rs`;
-- `NUM_KEYS` = 6, `NUM_LEDS` = 5, `MAX_PAGES` = 8 ↔ `app/src-tauri/src/config.rs` и `NUM_KEYS, NUM_LEDS` в `app/ui/index.html`;
+- `NUM_KEYS` = 6, `NUM_LEDS` = 5, `MAX_PAGES` = 8 ↔ `app/src-tauri/src/config.rs` и `NUM_KEYS, NUM_LEDS` в `app/src/lib/platform.ts`;
 - порядок enum: `Pattern` (`P_SOLID, P_BLINK, P_BREATHE, P_STROBE, P_RUN`) и `PressFx` (`PF_OFF, PF_FLASH, PF_RUN, PF_WAVE`)
   ↔ `Pattern` и `PressFx` в `config.rs` (передаются номерами);
 - значения по умолчанию и диапазоны (`config.hpp`, `Store.cpp settingsFromJson`) ↔ `Device::default()` и `Config::normalized()`;
 - точки страниц: `drawPage()` и `DOT_DIM` (`Effects.cpp`) ↔ `page_dots()`, `dim()` и `DOT_DIM` в `app/src-tauri/src/session.rs`
   (программа рисует точки так же, как плата, когда сама управляет лентой);
 - узоры и эффект нажатия: `drawLeds()`, `drawPress()`, `keyPlace()`, `TAIL` (`Effects.cpp`) ↔ раздел «ЛЕНТА КАК В ПРОШИВКЕ»
-  в `app/ui/deck3d.js`: 3D-модель в окне программы повторяет ленту по тем же формулам.
+  в `app/src/deck/deck3d.ts`: 3D-модель в окне программы повторяет ленту по тем же формулам.
 
 ## Стиль
 

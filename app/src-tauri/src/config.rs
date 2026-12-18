@@ -3,6 +3,7 @@
 // (на macOS - ~/Library/Application Support/local.streamdeck.host/). Меняется в окне программы.
 // Пишется через временный файл: если программа упадёт посреди записи, старый файл останется целым.
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -11,7 +12,8 @@ pub const NUM_KEYS: usize = 6; // как NUM_KEYS в прошивке
 pub const NUM_LEDS: usize = 5; // как NUM_LEDS в прошивке
 pub const MAX_PAGES: usize = 8; // как MAX_PAGES в прошивке (плата присылает его в state)
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(TS, Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[ts(export)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Config {
     pub device: Device,
@@ -21,7 +23,8 @@ pub struct Config {
 }
 
 // Как StreamDeck выглядит в окне (3D-модель): цвета корпуса и колпачков. Плате это не нужно, только окну
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(TS, Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[ts(export)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Look {
     pub case: String,      // "#rrggbb": корпус, бортик и дно
@@ -37,7 +40,8 @@ impl Default for Look {
 }
 
 // Общее для всех действий «Скриншот»: куда класть файлы, как их называть, каким звуком щёлкать
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(TS, Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[ts(export)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Screenshots {
     pub folder: String, // "" - «Изображения/Screenshots» пользователя
@@ -52,7 +56,8 @@ impl Default for Screenshots {
 }
 
 // Куда девать скриншот
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(TS, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[ts(export)]
 #[serde(rename_all = "lowercase")]
 pub enum ShotTo {
     #[default]
@@ -62,7 +67,8 @@ pub enum ShotTo {
 }
 
 // Настройки платы: при подключении программа отправляет их плате (команда set)
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(TS, Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[ts(export)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Device {
     pub port: String,          // "" - найти плату самому по USB
@@ -82,7 +88,8 @@ pub struct Device {
 }
 
 // Эффект нажатия - по порядку как PressFx в прошивке (PF_OFF, PF_FLASH, PF_RUN, PF_WAVE)
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(TS, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[ts(export)]
 #[serde(rename_all = "lowercase")]
 pub enum PressFx {
     #[default]
@@ -113,7 +120,8 @@ impl Default for Device {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(TS, Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[ts(export)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Page {
     pub name: String,
@@ -128,7 +136,8 @@ impl Default for Page {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(TS, Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[ts(export)]
 #[serde(default)]
 pub struct Led {
     pub color: String,
@@ -144,7 +153,8 @@ impl Default for Led {
 }
 
 // Узоры - по порядку как в прошивке (P_SOLID, P_BLINK, P_BREATHE, P_STROBE, P_RUN)
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(TS, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[ts(export)]
 #[serde(rename_all = "lowercase")]
 pub enum Pattern {
     #[default]
@@ -156,7 +166,8 @@ pub enum Pattern {
 }
 
 // Что делает кнопка. Списки выполняются по порядку
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[derive(TS, Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[ts(export)]
 #[serde(default)]
 pub struct Binding {
     pub label: String,
@@ -172,7 +183,8 @@ impl Binding {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(TS, Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[ts(export)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Action {
     // сочетание клавиш "cmd+shift+4"
@@ -184,6 +196,7 @@ pub enum Action {
         // в удержании: повторять, пока держат, как настоящая клавиатура (Claude Code в терминале узнаёт удержание
         // по повторам). Выключено - в файл не пишется
         #[serde(default, skip_serializing_if = "is_false")]
+        #[ts(optional, as = "Option<bool>")] // false в файл не пишется: в окне поля может не быть
         repeat: bool,
     },
     // напечатать текст
@@ -266,7 +279,8 @@ pub enum Action {
 }
 
 // В каком терминале открывать Claude Code (только macOS; на Windows - своё окно консоли)
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(TS, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[ts(export)]
 #[serde(rename_all = "lowercase")]
 pub enum TermApp {
     #[default]
@@ -300,7 +314,8 @@ fn default_led_ms() -> u16 {
     1000
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(TS, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[ts(export)]
 #[serde(rename_all = "lowercase")]
 pub enum KeyMode {
     #[default]
@@ -309,7 +324,8 @@ pub enum KeyMode {
     Up,   // отпустить
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(TS, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[ts(export)]
 #[serde(rename_all = "lowercase")]
 pub enum LedMode {
     #[default]
@@ -318,7 +334,8 @@ pub enum LedMode {
     Off,    // погасить (цвет и узор не важны)
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(TS, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub enum Media {
     PlayPause,

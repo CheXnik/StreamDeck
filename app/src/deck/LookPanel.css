@@ -1,0 +1,8 @@
+/* цвет пластика: корпус и кнопки, готовые цвета катушек */
+.look{display:flex;flex-direction:column;gap:20px;padding:20px}
+.look .head{padding:0}
+.spools{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
+.spools button{height:46px;border-radius:8px;background:var(--c);box-shadow:inset 0 0 0 1px rgba(255,255,255,.16)}
+.spools button.on{outline:2px solid #fff;outline-offset:2px}
+.look .pad button{background:var(--c);height:40px;color:var(--k);box-shadow:inset 0 0 0 1px rgba(255,255,255,.16)}
+.look .pad button.on{outline:2px solid var(--text);outline-offset:2px;box-shadow:inset 0 0 0 2px var(--acc)}   /* рамка акцентом, как у .pad button.on */

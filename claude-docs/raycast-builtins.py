@@ -1,7 +1,7 @@
-# Список встроенных команд Raycast для окна StreamDeck (константа RAYCAST в app/ui/index.html).
+# Список встроенных команд Raycast для окна StreamDeck (константа RAYCAST в app/src/lib/raycast.ts).
 # Своего списка команд Raycast наружу не отдаёт (базы зашифрованы), поэтому снимаем его с кода самого Raycast:
 #   python3 -I claude-docs/raycast-builtins.py > /tmp/raycast.js
-# и заменяем строки между `const RAYCAST = [` и `];` на вывод. Снято на Raycast 2.18 (macOS); вышел новый - прогнать.
+# и заменяем строки между `export const RAYCAST: RaycastGroup[] = [` и `];` на вывод. Снято на Raycast 2.18 (macOS); вышел новый - прогнать.
 #
 # Как Raycast строит ссылку встроенной команды (backend/index.mjs, функция с `://extensions/raycast/`):
 #   raycast://extensions/raycast/<slug заголовка расширения>/<deeplinkName команды или slug её заголовка>

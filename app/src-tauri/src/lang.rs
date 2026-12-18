@@ -3,9 +3,11 @@
 // Надёжнее, чем нажимать ⌃Space: работает при любом сочетании в настройках и при переключении клавишей 🌐.
 // Вызывать только с главного потока: с другого macOS 14+ роняет программу.
 use serde::Serialize;
+use ts_rs::TS;
 use std::time::{Duration, Instant};
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(TS, Serialize, Clone, Debug, PartialEq)]
+#[ts(export, rename = "InputSource")]
 pub struct Source {
     pub id: String,   // com.apple.keylayout.Russian
     pub name: String, // «Русская» - как в меню ввода

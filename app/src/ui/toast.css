@@ -1,0 +1,5 @@
+/* сообщение внизу, посередине стола; стекло-HUD, как плашки и кнопки вида */
+#toast{position:fixed;left:calc((100% + var(--left) - var(--right))/2);bottom:98px;z-index:20;display:flex;align-items:center;gap:14px;max-width:min(92vw,560px);padding:9px 16px;border-radius:12px;color:var(--text);font-weight:500;line-height:1.4;transform:translate(-50%,14px);opacity:0;visibility:hidden;transition:opacity .2s,transform .2s,visibility .2s;
+  background:rgba(18,18,20,.62);-webkit-backdrop-filter:blur(30px) saturate(190%);backdrop-filter:blur(30px) saturate(190%);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.15),0 0 0 .5px rgba(0,0,0,.5),0 12px 36px rgba(0,0,0,.4)}
+#toast.show{opacity:1;visibility:visible;transform:translate(-50%,0)}
+#toast button{font-weight:700;color:#ff9a6b;white-space:nowrap}

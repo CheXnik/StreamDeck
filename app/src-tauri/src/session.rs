@@ -22,13 +22,15 @@ use crate::config::{color, Action, Config, Led, LedMode, MAX_PAGES, NUM_KEYS, NU
 use crate::protocol::{self, DeckState, FromDeck, KeyEvent, PROTOCOL_VERSION};
 use crate::state::Level;
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 use serde_json::{json, Value};
 
 const DOT_DIM: u32 = 40; // яркость точек остальных страниц - как DOT_DIM в прошивке (Effects.cpp)
 const SLEEP_SET_PROTO: u32 = 8; // время сна в set (sleep) - с этой версии протокола; старой плате его не слать
 
 /// Чем залить ленту из окна, пока настраивают цвета
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(TS, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[ts(export)]
 #[serde(rename_all = "lowercase")]
 pub enum Fill {
     #[default]
@@ -49,7 +51,8 @@ pub enum Out {
 
 /// Как светится один светодиод: цвета 0xRRGGBB, узор (номер как в прошивке), период.
 /// Окну уходит как есть ({c1, c2, pat, ms}): 3D-вид крутит узоры сам, как плата
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(TS, Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[ts(export, rename = "LedLook")]
 pub struct Look {
     pub c1: u32,
     pub c2: u32,

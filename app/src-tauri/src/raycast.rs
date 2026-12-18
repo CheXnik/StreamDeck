@@ -12,12 +12,13 @@
 // - что Raycast ссылку не выполнил, видно только в его журнале (~/Library/Logs/com.raycast.macos/*.log): несколько
 //   секунд после запуска читаем, что в нём прибавилось (watch), и показываем ошибку в окне программы;
 // - список команд для окна - из package.json установленных расширений (~/.config/raycast/extensions/<id>/),
-//   встроенные окно знает само (RAYCAST в ui/index.html).
+//   встроенные окно знает само (RAYCAST в src/lib/raycast.ts).
 // Каждую команду, запущенную извне, Raycast в первый раз подтверждает своим окном «Request to run …»: ответ
 // «Always Run Command» он запоминает, дальше без вопроса. Обходить не нужно: это его защита от чужих ссылок.
 use crate::diag;
 use crate::state::{Hub, Level};
 use serde::Serialize;
+use ts_rs::TS;
 use serde_json::Value;
 use std::fs;
 use std::io::{Cursor, Read, Seek, SeekFrom};
@@ -204,14 +205,16 @@ pub fn watch(mark: Mark, link: String, title: String, hub: &Hub) {
 }
 
 // ================================================ // СПИСОК КОМАНД ДЛЯ ОКНА
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(TS, Serialize, Debug, PartialEq)]
+#[ts(export, rename = "RaycastCatalog")]
 #[serde(rename_all = "camelCase")]
 pub struct Catalog {
     pub installed: bool,             // есть ли Raycast на этом компьютере
     pub extensions: Vec<Extension>,  // установленные из магазина, по названию
 }
 
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(TS, Serialize, Debug, PartialEq)]
+#[ts(export, rename = "RaycastExtension")]
 #[serde(rename_all = "camelCase")]
 pub struct Extension {
     pub owner: String, // автор в ссылке: owner (организация), иначе author - как у самого Raycast
@@ -221,7 +224,8 @@ pub struct Extension {
     pub commands: Vec<Cmd>,
 }
 
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(TS, Serialize, Debug, PartialEq)]
+#[ts(export, rename = "RaycastCommand")]
 #[serde(rename_all = "camelCase")]
 pub struct Cmd {
     pub name: String,
@@ -232,7 +236,8 @@ pub struct Cmd {
     pub args: Vec<Arg>,
 }
 
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(TS, Serialize, Debug, PartialEq)]
+#[ts(export, rename = "RaycastArg")]
 #[serde(rename_all = "camelCase")]
 pub struct Arg {
     pub name: String,

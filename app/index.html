@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>StreamDeck</title>
+<!-- модель, ковёр и шрифт - сразу и параллельно с кодом окна: 3D начинает грузиться ещё до настроек от программы -->
+<link rel="preload" href="/model/streamdeck.glb" as="fetch" crossorigin>
+<link rel="preload" href="/rug.jpg" as="image" crossorigin>
+<link rel="preload" href="/fonts/onest-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+<!-- src/early.ts встраивается сюда при сборке (vite.config.ts): классы стекла - до первой отрисовки, иначе панели мигнут -->
+</head>
+<body>
+<div id="root"></div>
+<script type="module" src="/src/main.tsx"></script>
+</body>
+</html>

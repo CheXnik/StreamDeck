@@ -1,0 +1,146 @@
+// ================================================ // ДЕЙСТВИЯ КНОПОК
+// Список действий, новое действие, коротко - что делает действие и вся кнопка. Типы - из Rust (gen/, config.rs):
+// новое действие в программе - сюда newAction, describe, ACTION_INFO и редактор в keys/bodies
+import type { Action } from '../gen/Action';
+import type { Binding } from '../gen/Binding';
+import type { Media } from '../gen/Media';
+import type { Pattern } from '../gen/Pattern';
+import type { PressFx } from '../gen/PressFx';
+import type { ShotTo } from '../gen/ShotTo';
+import { short } from './format';
+import { prettyKeys } from './hotkeys';
+import { MAC } from './platform';
+import { rcGroup } from './raycast';
+
+export type ActionType = Action['type'];
+export type ActionOf<T extends ActionType> = Extract<Action, { type: T }>;
+export type Trig = 'press' | 'tap' | 'hold' | 'release';
+
+/** Действия в порядке меню; «Язык ввода» - только macOS */
+export const ACTIONS: [ActionType, string][] = [
+  ['hotkey', 'Сочетание клавиш'], ['text', 'Напечатать текст'], ['media', 'Музыка и звук'], ['open', 'Открыть'], ['run', 'Команда'], ['screenshot', 'Скриншот'],
+  ['claude', 'Claude Code'], ['raycast', 'Raycast'], ...(MAC ? [['lang', 'Язык ввода'] as [ActionType, string]] : []), ['page', 'Страница'], ['led', 'Светодиод'],
+  ['ledsAuto', 'Погасить индикаторы'], ['delay', 'Пауза'],
+];
+export const actName = (t: string): string => (ACTIONS.find(a => a[0] === t) || [0, t === 'lang' ? 'Язык ввода' : t])[1];
+
+/** Группы в списке «что добавить» */
+export const ACT_GROUPS: [string, ActionType[]][] = [['Клавиатура', ['hotkey', 'text']], ['Компьютер', ['media', 'open', 'run', 'screenshot', 'lang']],
+  ['Программы', ['claude', 'raycast']], ['Плата', ['page', 'led', 'ledsAuto', 'delay']]];
+
+/** Цвет плитки [сверху, снизу] и пояснение, что действие делает */
+export const ACT_INFO: Record<string, [string, string, string]> = {
+  hotkey: ['#9a9fa5', '#666b71', MAC ? '⌘C, ⌘V и любое другое' : 'Ctrl+C, Ctrl+V и любое другое'], text: ['#4c9dff', '#1566f2', 'Вписать готовую фразу'],
+  media: ['#ff7a98', '#ee3868', 'Пауза, треки, громкость'], open: ['#3fb0ff', '#0a72ea', 'Сайт, файл, папку или программу'],
+  run: ['#6e737a', '#3f4349', 'Выполнить команду в фоне'], screenshot: ['#45d8c8', '#13a796', 'Снимок монитора в папку или буфер'],
+  lang: ['#8592ff', '#515de9', 'Переключить раскладку'], claude: ['#ff9357', '#ee5d1c', 'Терминал с Claude в папке проекта'],
+  raycast: ['#ff6b63', '#e0352b', 'Любая команда Raycast'], page: ['#cb85ff', '#9242ea', 'Перейти на другую страницу кнопок'],
+  led: ['#ffc947', '#f59c0c', 'Зажечь или погасить индикатор'], ledsAuto: ['#9a9fa5', '#666b71', 'Вернуть ленте подсветку страницы'],
+  delay: ['#9a9fa5', '#666b71', 'Подождать перед следующим действием'],
+};
+
+export function newAction(type: ActionType): Action {
+  const made: { [T in ActionType]: ActionOf<T> } = {
+    hotkey: { type: 'hotkey', keys: '', mode: 'tap' }, text: { type: 'text', text: '' }, open: { type: 'open', target: '' }, run: { type: 'run', command: '' },
+    media: { type: 'media', key: 'playPause' }, lang: { type: 'lang', to: 'last' }, page: { type: 'page', to: 'next' },
+    led: { type: 'led', led: 0, mode: 'toggle', color: '#ff0000', color2: '#000000', pattern: 'solid', ms: 1000 },
+    ledsAuto: { type: 'ledsAuto' }, delay: { type: 'delay', ms: 200 }, screenshot: { type: 'screenshot', monitor: '', to: 'file' },
+    claude: { type: 'claude', folder: '', terminal: 'auto', voice: true, key: 'space' },
+    raycast: { type: 'raycast', link: '', title: '' },
+  };
+  return made[type];
+}
+
+export const emptyBinding = (): Binding => ({ label: '', press: [], tap: [], hold: [], release: [] });
+
+export const TRIGS: [Trig, string][] = [['press', 'Нажатие'], ['tap', 'Короткое'], ['hold', 'Удержание'], ['release', 'Отпускание']];
+export const trigName = (t: Trig): string => TRIGS.find(x => x[0] === t)![1];
+export const trigHint = (t: Trig, holdMs: number): string => ({
+  press: 'Срабатывает сразу, как только кнопку нажали.',
+  tap: 'Срабатывает, когда кнопку отпустили раньше ' + holdMs + ' мс, не дождавшись удержания.',
+  hold: 'Срабатывает, если держать дольше ' + holdMs + ' мс, и действует, пока держат: клавиши зажаты, светодиоды горят. Отпустил — всё вернулось.',
+  release: 'Срабатывает, когда кнопку отпустили после любого нажатия. Удобно для конца push-to-talk.',
+})[t];
+
+export const MEDIA: [Media, string][] = [['prev', 'Назад'], ['playPause', 'Пауза'], ['next', 'Вперёд'], ['volumeDown', 'Тише'], ['mute', 'Без звука'], ['volumeUp', 'Громче']];
+/** Узоры светодиода: [значение, название, картинка - яркость пяти точек] */
+export const PAT: [Pattern, string, number[]][] = [['solid', 'Горит', [1, 1, 1, 1, 1]], ['blink', 'Мигает', [1, .18, 1, .18, 1]], ['breathe', 'Дыхание', [.18, .5, 1, .5, .18]],
+  ['strobe', 'Вспышка', [.18, .18, 1, .18, .18]], ['run', 'Бегут', [.1, .18, .4, .7, 1]]];
+export const PRESS_FX: [PressFx, string, number[]][] = [['off', 'Выкл', [.18, .18, .18, .18, .18]], ['flash', 'Вспышка', [1, 1, 1, 1, 1]], ['run', 'Бегущие огни', [.1, .18, .4, .7, 1]],
+  ['wave', 'Волна', [.18, 1, .18, 1, .18]]];
+export const PRESS_HINT: Record<string, string> = {
+  flash: 'Вся лента вспыхивает цветом и плавно гаснет.',
+  run: 'Огонёк с хвостом пробегает ленту слева направо.',
+  wave: 'Волна расходится от нажатой кнопки: от левого края, середины или правого края — по столбцу кнопки на корпусе.',
+};
+export const SHOT_TO: [ShotTo, string][] = [['file', 'В папку'], ['clipboard', 'В буфер'], ['both', 'Туда и туда']];
+export const PAGE_COLORS = ['#0060ff', '#00d060', '#ff8a00', '#a040ff', '#00d0d0', '#ff3060', '#ffd000', '#ff40c0'];
+export const LED_COLORS = ['#ff2020', '#ff8a00', '#ffd000', '#00d060', '#00d0d0', '#0060ff', '#a040ff', '#ff40c0', '#ffffff'];
+
+/** Что describe берёт снаружи: названия языков, страниц и мониторов знает только окно */
+export interface DescribeCtx {
+  langName: (id: string) => string;
+  pageName: (n: number) => string | undefined;   // страница с 1; нет такой - undefined
+  monLabel: (id: string) => string;
+}
+
+/** Коротко, что делает действие: подпись строки действия и колпачка */
+export function describe(a: Action, ctx: DescribeCtx, mac = MAC): string {
+  switch (a.type) {
+    case 'hotkey': return (prettyKeys(a.keys, mac) || 'клавиши не заданы') + (a.mode === 'down' ? ' зажать' : a.mode === 'up' ? ' отпустить' : '') + (a.repeat ? ' с повтором' : '');
+    case 'text': return a.text ? '«' + short(a.text, 24) + '»' : 'текст не задан';
+    case 'open': return a.target ? short(a.target.replace(/^https?:\/\/(www\.)?/, ''), 28) : 'что открыть — не задано';
+    case 'run': return a.command ? short(a.command, 28) : 'команда не задана';
+    case 'media': return (MEDIA.find(m => m[0] === a.key) || [0, '?'])[1];
+    case 'lang': return a.to === 'next' ? 'следующий' : a.to === 'last' ? 'предыдущий' : ctx.langName(a.to);
+    case 'page': {
+      const named = ({ next: 'следующая', prev: 'предыдущая', first: 'первая' } as Record<string, string>)[a.to];
+      if (named) return named;
+      const name = ctx.pageName(+a.to);
+      return 'страница ' + a.to + (name !== undefined ? ', ' + (name || 'без названия') : '');
+    }
+    case 'led': return (a.led ? 'светодиод ' + a.led : 'все') + { toggle: ', вкл/выкл', on: ', зажечь', off: ', погасить' }[a.mode || 'toggle'];
+    case 'ledsAuto': return 'лента снова как у страницы';
+    case 'delay': return a.ms + ' мс';
+    case 'screenshot': return (a.monitor ? ctx.monLabel(a.monitor) : 'монитор под курсором') + { file: ', в папку', clipboard: ', в буфер', both: ', в папку и буфер' }[a.to || 'file'];
+    case 'claude': {
+      const name = (a.folder || '').trim().replace(/[\\/]+$/, '').split(/[\\/]/).pop();
+      return name ? 'папка ' + short(name, 18) : 'папка не задана';
+    }
+    case 'raycast': return a.title || (a.link ? short(a.link.replace(/^raycast:\/\/(extensions\/)?/i, ''), 28) : 'команда не выбрана');
+  }
+  return '?';
+}
+
+export const allActs = (b: Binding): Action[] => [b.press, b.tap, b.hold, b.release].flat();
+export const isEmpty = (b: Binding): boolean => !allActs(b).length;
+/** На каких событиях есть действия: «короткое, удержание» */
+export const trigUsed = (b: Binding): string => TRIGS.filter(([t]) => b[t].length).map(([, n]) => n.toLowerCase()).join(', ');
+
+/** Коротко, что делает кнопка: если подписи нет, это и есть подпись */
+export function summary(b: Binding, ctx: DescribeCtx): string {
+  const all = allActs(b);
+  if (!all.length) return '';
+  const a = all[0]!;
+  return (a.type === 'hotkey' || a.type === 'media' || a.type === 'text' || (a.type === 'raycast' && a.title) ? describe(a, ctx) : actName(a.type)) + (all.length > 1 ? ' +' + (all.length - 1) : '');
+}
+
+/** Значок действия: медиа - своей клавишей, Raycast - группой встроенной команды (окна, система…) */
+export function actIcon(a: Action): string {
+  if (a.type === 'media') return a.key;
+  if (a.type === 'raycast') { const g = rcGroup(a.link); return g ? g[2] : 'raycast'; }
+  return a.type;
+}
+
+/** Чем нарисовать кнопку: сочетание клавиш - буквами, остальное - значком первого действия (app - логотип программы) */
+export function faceOf(b: Binding, mac = MAC): { glyph?: string; icon?: string; app?: string } {
+  const a = allActs(b)[0];
+  if (!a) return {};
+  if (a.type === 'hotkey') { const g = prettyKeys(a.keys, mac); return g && g.length <= 14 ? { glyph: g, icon: 'hotkey' } : { icon: 'hotkey' }; }
+  return { icon: actIcon(a), app: a.type };
+}
+
+/** Перед «Проверить»: клавиши и текст уйдут в окно, где фокус, - ждать 2 с, чтобы успеть переключиться */
+export function needsDelay(list: Action[]): boolean {
+  return list.some(a => a.type === 'hotkey' || a.type === 'text' || (a.type === 'raycast' && (rcGroup(a.link) || [])[0] === 'window-management'));
+}

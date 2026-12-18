@@ -14,6 +14,7 @@ use crate::protocol::{self, FromDeck, USB_PID, USB_VID};
 use crate::session::{Fill, Look, Out, Session};
 use crate::state::{DeviceInfo, FlashState, Hub, Level};
 use serde::Serialize;
+use ts_rs::TS;
 use serde_json::Value;
 use serialport::{SerialPort, SerialPortType};
 use std::io::{self, Read, Write};
@@ -546,7 +547,8 @@ impl Deck {
 
 
 // ================================================ // ПОРТ
-#[derive(Serialize, Clone, Debug)]
+#[derive(TS, Serialize, Clone, Debug)]
+#[ts(export)]
 pub struct PortInfo {
     pub name: String,
     pub deck: bool,    // похож на плату (VID:PID USB Serial/JTAG ESP32-C3)

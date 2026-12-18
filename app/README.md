@@ -4,8 +4,8 @@
 Настраивается в окне, а работает в фоне: закрытое окно программу не выключает, она остаётся в трее.
 Протокол с платой описан в `../firmware/PROTOCOL.md`.
 
-Сделано на Tauri 2. Логика на Rust (`src-tauri/`), окно — одна страница `ui/index.html` без сборщика,
-в том же стиле, что страница тахометра.
+Сделано на Tauri 2. Логика на Rust (`src-tauri/`), окно — TypeScript и Preact (`src/`), собирает его Vite;
+3D-вид — three.js.
 
 ## Что умеет
 
@@ -82,12 +82,15 @@
 
 ## Запуск
 
-Нужны Rust и Node.js, на Windows ещё Visual Studio (или Build Tools) с C++ (MSVC). WebView2 в Windows 10/11 уже есть.
+Нужны Rust и Node.js (20 и новее), на Windows ещё Visual Studio (или Build Tools) с C++ (MSVC). WebView2 в Windows 10/11 уже есть.
+Для сборки программы — ещё PlatformIO: она несёт в себе прошивку платы и собирает её сама.
 
 ```sh
 npm install
-npm run dev        # окно сразу, отладочная сборка
+npm run dev        # программа с окном; правки окна видны сразу, без перезапуска
 npm run build      # готовая программа, см. ниже
+npm run demo       # только окно, в браузере, с ненастоящей платой: без программы и платы
+npm test           # тесты окна (cd src-tauri && cargo test - тесты программы)
 ```
 
 `npm run build` собирает для той системы, на которой запущен (`bundle.targets` в `tauri.conf.json`: каждая ОС берёт свои):
@@ -145,12 +148,13 @@ scripts/signing-cert.sh   # создаст сертификат и спроси�
 | `src-tauri/src/config.rs` | настройки и config.json |
 | `src-tauri/src/protocol.rs` | сообщения протокола |
 | `src-tauri/src/state.rs` | общее состояние и журнал |
-| `ui/index.html` | окно |
-| `ui/deck3d.js` | 3D-вид StreamDeck в окне |
-| `ui/model/streamdeck.glb` | модель для окна (выгружена из `../3d models/StreamDeck-ui.sc`) |
-| `ui/rug.jpg` | узор ковра, на котором лежит модель |
-| `ui/vendor/three/` | three.js, которым рисуется модель (лежит здесь, окну не нужна сеть) |
-| `ui/fonts/` | шрифт окна Onest (лежит здесь же) |
+| `index.html`, `src/main.tsx` | окно: точка входа (что где лежит в `src/` — `CLAUDE.md`, раздел «Окно») |
+| `src/gen/` | типы настроек и состояния для окна — из Rust (`cargo test` пишет их сам) |
+| `src/deck/deck3d.ts` | 3D-вид StreamDeck в окне |
+| `src/demo/` | ненастоящая плата: окно в браузере без программы (`npm run demo`) |
+| `public/model/streamdeck.glb` | модель для окна (выгружена из `../3d models/StreamDeck-ui.sc`) |
+| `public/rug.jpg` | узор ковра, на котором лежит модель |
+| `public/fonts/` | шрифт окна Onest (лежит здесь же: окну не нужна сеть) |
 | `icon.svg` | иконка; все размеры из неё: `npx tauri icon icon.svg` |
 | `scripts/dmg-background.swift` | фон окна установщика → `src-tauri/dmg/background.tiff`: `swift scripts/dmg-background.swift [предпросмотр.png]`; места значков - `bundle.macOS.dmg` в `tauri.conf.json` |
 

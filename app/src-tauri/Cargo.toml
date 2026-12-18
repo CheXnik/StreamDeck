@@ -1,6 +1,6 @@
 [package]
 name = "streamdeck"
-version = "0.12.1"
+version = "0.13.1"
 description = "Программа для StreamDeck на ESP32-C3: бинды кнопок по страницам, подсветка"
 edition = "2021"
 
@@ -14,6 +14,7 @@ tauri-plugin-autostart = "2"                          # запуск при вх
 tauri-plugin-single-instance = "2"                    # второй запуск открывает окно первого, а не дерётся за порт
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"                                      # протокол с платой и config.json
+ts-rs = "12"                                          # типы настроек и статуса для окна: cargo test пишет их в ../src/gen
 serialport = "4"                                      # USB-порт платы
 espflash = { version = "4.7", default-features = false, features = ["serialport"] }   # прошить плату из программы (как esptool)
 enigo = "0.6"                                         # нажатия клавиш, текст, медиаклавиши

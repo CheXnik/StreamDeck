@@ -1,6 +1,7 @@
 // ================================================ // ПРОТОКОЛ ПЛАТЫ
 // Сообщения платы и команды ей - как в firmware/PROTOCOL.md: одна строка JSON на сообщение, в конце '\n'.
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 use serde_json::{json, Value};
 
 pub const PROTOCOL_VERSION: u32 = 8; // должна совпадать с PROTOCOL_VERSION в прошивке
@@ -75,7 +76,8 @@ pub struct DeckState {
     pub set: Value, // настройки платы, как в команде set
 }
 
-#[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(TS, Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[ts(export)]
 #[serde(rename_all = "lowercase")]
 pub enum KeyEvent {
     Down,

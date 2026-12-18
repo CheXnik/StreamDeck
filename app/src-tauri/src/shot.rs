@@ -7,6 +7,7 @@
 // заметное время, а следующие действия ждать не должны.
 use crate::config::{Screenshots, ShotTo};
 use serde::Serialize;
+use ts_rs::TS;
 use std::fs;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
@@ -22,7 +23,8 @@ mod mac;
 use mac as os;
 
 /// Монитор - для окна (список в действии «Скриншот») и журнала
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(TS, Serialize, Clone, Debug, PartialEq)]
+#[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct Monitor {
     pub id: String,   // постоянный: не меняется, если мониторы переподключили или переставили

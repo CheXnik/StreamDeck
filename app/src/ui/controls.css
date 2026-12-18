@@ -1,0 +1,105 @@
+/* ================= элементы формы: кнопки, поля, переключатели, сегменты, цвет, плитки ================= */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:26px;padding:3px 12px;border-radius:6px;background:rgba(255,255,255,.12);box-shadow:var(--push);font-weight:500;white-space:nowrap;transition:background .12s}
+.btn:hover:not(:disabled){background:rgba(255,255,255,.17)}
+.btn:active:not(:disabled){background:rgba(255,255,255,.23)}
+.btn.acc{background:var(--accg);color:var(--ink);font-weight:600;box-shadow:inset 0 .5px 0 rgba(255,255,255,.4),0 0 0 .5px rgba(0,0,0,.3),0 1px 2px rgba(0,0,0,.3)}
+.btn.acc:hover:not(:disabled){background:linear-gradient(180deg,#ff9258,#f96a28)}
+.btn.ghost{background:none;box-shadow:none;color:var(--muted)}.btn.ghost:hover:not(:disabled){background:var(--hover);color:var(--text)}
+.btn:disabled{opacity:.4}
+.btn.wide{width:100%}
+.btn svg.i{width:15px;height:15px}
+.ib{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;flex:none;border-radius:6px;color:var(--muted);transition:background .12s,color .12s}
+.ib:hover:not(:disabled):not(.off){background:var(--up);color:var(--text)}
+.ib.danger:hover:not(:disabled){color:var(--bad)}
+.ib:disabled,.ib.off{opacity:.32;cursor:default}
+.ib svg.i{width:16px;height:16px}
+/* кнопка словами без подложки: «Добавить», «Заменить», «Удалить» */
+.tbtn{display:inline-flex;align-items:center;gap:6px;min-height:26px;padding:2px 8px;margin:0 -8px;border-radius:6px;color:var(--muted);font-size:13px;font-weight:500}
+.tbtn svg.i{width:15px;height:15px}
+.tbtn:hover{background:var(--hover);color:var(--text)}.tbtn.danger:hover{color:var(--bad)}
+.hint{color:var(--muted);font-size:12px;line-height:1.45}
+.row{display:flex;gap:8px;align-items:center}.row>input,.row>select{flex:1}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+.head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:16px 18px 8px}
+.f{display:block}.f>.lab{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:6px;font-weight:600}
+.f>.hint{margin-top:7px}
+.val{color:var(--muted);font-weight:450;font-variant-numeric:tabular-nums}
+input[type=text],input[type=search],select,textarea{width:100%;min-height:26px;padding:3px 8px;border-radius:6px;border:1px solid transparent;background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.17),inset 0 1px 1.5px rgba(0,0,0,.22);transition:box-shadow .12s}
+input::placeholder,textarea::placeholder{color:var(--faint)}
+input[type=text]:focus,input[type=search]:focus,select:focus,textarea:focus{outline:none;box-shadow:inset 0 0 0 .5px rgba(255,255,255,.2),var(--ring)}
+textarea{resize:vertical;display:block;line-height:1.45;padding:6px 8px}
+/* выпадающий список - всплывающая кнопка AppKit: цветной квадратик со стрелками справа */
+select{-webkit-appearance:none;appearance:none;text-overflow:ellipsis;padding-right:28px;background:rgba(255,255,255,.12) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Crect width='16' height='16' rx='4' fill='%23f45f1d'/%3E%3Cpath d='M5.3 6.5 8 3.9l2.7 2.6M5.3 9.5 8 12.1l2.7-2.6' fill='none' stroke='%23fff' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 5px center;box-shadow:var(--push)}input[type=range]{-webkit-appearance:none;appearance:none;display:block;width:100%;height:22px;margin:0;background:none;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--tc,var(--acc)) var(--p,50%),rgba(255,255,255,.17) var(--p,50%))}
+input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--tc,var(--acc)) var(--p,50%),rgba(255,255,255,.17) var(--p,50%))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;margin-top:-7px;border-radius:5px;background:#f4f4f2;box-shadow:0 1px 3px rgba(0,0,0,.5),0 0 0 .5px rgba(0,0,0,.25)}
+input[type=range]::-moz-range-thumb{width:18px;height:18px;border:0;border-radius:5px;background:#f4f4f2}
+/* переключатель - скруглённый квадрат, как клавиша */
+.sw{display:flex;align-items:center;justify-content:space-between;gap:16px;cursor:pointer}
+.sw>span{font-weight:550}.sw small{display:block;margin-top:2px;color:var(--muted);font-size:13px;font-weight:400;line-height:1.45}
+.sw input{position:absolute;opacity:0;pointer-events:none}
+.sw i{flex:none;width:42px;height:24px;border-radius:7px;background:rgba(255,255,255,.17);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.06),inset 0 1px 2.5px rgba(0,0,0,.3);position:relative;transition:background .2s}
+.sw i::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:5px;background:#f4f4f2;box-shadow:0 1px 2.5px rgba(0,0,0,.4);transition:transform .2s cubic-bezier(.3,.9,.4,1)}
+.sw input:checked+i{background:var(--accg)}.sw input:checked+i::after{transform:translateX(18px)}
+.sw input:focus-visible+i{outline:3px solid rgba(255,122,60,.55);outline-offset:1px}
+.seg{display:flex;gap:1px;padding:2px;border-radius:7px;background:rgba(0,0,0,.22);box-shadow:var(--seg)}
+.seg button{flex:1;min-height:22px;padding:2px 8px;border-radius:5px;text-align:center;font-size:13px;font-weight:500;color:var(--muted);transition:background .15s,color .15s}
+.seg button:hover{color:var(--text)}
+.seg button.on{background:rgba(255,255,255,.17);box-shadow:var(--push);color:var(--text)}
+details.more summary{display:inline-flex;align-items:center;gap:5px;list-style:none;cursor:pointer;color:var(--muted);font-size:12px;font-weight:500;border-radius:4px}
+details.more summary::-webkit-details-marker{display:none}
+details.more summary:hover{color:var(--text)}
+details.more summary svg{width:14px;height:14px;transition:transform .15s}
+details.more[open] summary svg{transform:rotate(90deg)}
+details.more .hint{margin-top:8px}
+/* цвет: образец, код и готовые цвета */
+.clr{display:grid;grid-template-columns:auto 1fr;gap:8px 10px;align-items:center}
+.clr input[type=color]{-webkit-appearance:none;appearance:none;width:40px;height:24px;padding:0;border:0;border-radius:6px;background:none;cursor:pointer}
+input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+input[type=color]::-webkit-color-swatch{border:0;border-radius:6px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.22)}
+input[type=color]::-moz-color-swatch{border:0;border-radius:7px}
+.clr .t{font-weight:550;line-height:1.2}.clr .t small{display:block;color:var(--muted);font-size:13px;font-weight:400;font-variant-numeric:tabular-nums}
+.dots{grid-column:1/3;display:flex;gap:6px}
+.dots button{flex:0 1 26px;aspect-ratio:1;border-radius:6px;background:var(--c);box-shadow:inset 0 0 0 1px rgba(255,255,255,.2)}
+.dots button.on{outline:2px solid #fff;outline-offset:2px}
+/* раскладка кнопок 3×2: в редакторе, в настройках, в цвете пластика */
+.pad{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+.pad button{display:flex;align-items:center;justify-content:center;height:30px;border-radius:6px;background:var(--up);box-shadow:var(--push);font-size:13.5px;font-weight:600;color:var(--text)}
+.pad button:hover{background:var(--raise)}
+.pad button.empty{background:none;box-shadow:inset 0 0 0 1px var(--line);color:var(--faint)}
+.pad button.on{background:var(--soft);box-shadow:inset 0 0 0 2px var(--acc);color:#ffb08c}
+.pad button.down{background:var(--acc);color:var(--ink)}
+.pad svg.i{width:17px;height:17px}
+/* плитки: узор светодиода, медиаклавиши, эффект нажатия */
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.tiles.four{grid-template-columns:repeat(4,1fr)}.tiles.five{grid-template-columns:repeat(5,1fr)}
+.tiles button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:58px;padding:8px 3px;border-radius:8px;background:rgba(255,255,255,.055);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.08);color:var(--muted);font-size:13px;line-height:1.15;text-align:center}
+.tiles button:hover{color:var(--text)}
+.tiles button.on{box-shadow:inset 0 0 0 2px var(--acc);color:var(--text);background:var(--soft)}
+.tiles button:hover{background:rgba(255,255,255,.09)}   /* и у выбранной: подсветка под мышью - после .on */
+.left .tiles.five{grid-template-columns:repeat(3,1fr)}
+.leds5{display:flex;gap:2px}.leds5 i{width:6px;height:6px;border-radius:1px;background:currentColor}
+/* светодиод ленты: квадратное окошко, как на корпусе. Им же отмечены страницы и состояние связи */
+.led{width:11px;height:11px;border-radius:2px;flex:none;background:var(--c,#6d7275);box-shadow:0 0 10px var(--g,transparent)}
+.led.ok{--c:var(--ok);--g:rgba(91,214,143,.55)}.led.bad{--c:var(--bad);--g:rgba(255,130,114,.5)}
+/* значок на цветной плитке, как в «Системных настройках» */
+.bdg{display:flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:6.5px;background:linear-gradient(180deg,var(--b1,#8e9399),var(--b2,#63686e));box-shadow:inset 0 .5px 0 rgba(255,255,255,.4),0 1px 2px rgba(0,0,0,.35)}
+.bdg svg.i{width:16px;height:16px;color:#fff;stroke-width:2.1}
+/* логотипы Raycast и Claude Code: цветной знак на тёмной плитке, в списках - сам знак */
+.bdg.app{background:linear-gradient(180deg,#303035,#17171a);box-shadow:inset 0 .5px 0 rgba(255,255,255,.2),0 0 0 .5px rgba(0,0,0,.55),0 1px 2px rgba(0,0,0,.4)}
+img.appimg{display:block;flex:none;width:17px;height:17px;object-fit:contain}
+.bdg.app img.appimg{width:66%;height:66%}
+/* заметка: «это кнопка меню», «окно не прозрачное». Выше .box: в группе отступы - как у строк группы (.box>*) */
+.note{display:flex;flex-direction:column;align-items:flex-start;gap:12px;padding:14px 16px;border-radius:10px;background:var(--up);line-height:1.5}
+.note .btn{background:rgba(255,255,255,.12)}.note .btn:hover{background:rgba(255,255,255,.17)}
+/* группы строк, как в «Системных настройках»: рамка, волосяные линии с отступом слева */
+.box{border-radius:10px;background:var(--grp);box-shadow:inset 0 0 0 .5px var(--grpe),0 1px 2px rgba(0,0,0,.12)}
+.box>*{position:relative;margin:0;padding:10px 12px}
+.box>*+*::before{content:"";position:absolute;top:0;left:12px;right:12px;height:1px;background:var(--sep)}
+.box>.note{background:none;border-radius:0}
+.box .big{font-size:14px}
+/* ход: прошивка платы */
+.prog{height:6px;border-radius:3px;background:var(--well);overflow:hidden}
+.prog>i{display:block;height:100%;background:var(--acc);transition:width .2s}
+/* строка, которую тянут мышью (useSortable) */
+.drag{z-index:3;background:rgba(68,68,74,.92)!important;box-shadow:0 10px 26px rgba(0,0,0,.45)}

@@ -5,13 +5,15 @@ use crate::config::Config;
 use crate::protocol::KeyEvent;
 use crate::session::{Fill, Look};
 use serde::Serialize;
+use ts_rs::TS;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const LOG_LINES: usize = 300; // столько строк журнала окно получает при открытии
 
-#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+#[derive(TS, Serialize, Clone, Debug, Default, PartialEq)]
+#[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     pub connected: bool,            // плата ответила и на связи
@@ -28,7 +30,8 @@ pub struct Status {
     pub asleep: bool,               // плата уснула на глазах у программы (усыпили из окна или сама): её нет, пока не нажмут кнопку
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(TS, Serialize, Clone, Debug, PartialEq)]
+#[ts(export)]
 pub struct FlashState {
     pub text: String,
     pub pct: Option<u8>, // сколько записано; None - запись ещё не началась
@@ -40,7 +43,8 @@ impl FlashState {
     }
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(TS, Serialize, Clone, Debug, PartialEq)]
+#[ts(export)]
 pub struct DeviceInfo {
     pub name: String,
     pub id: String,
@@ -49,7 +53,8 @@ pub struct DeviceInfo {
     pub fw: Option<String>, // сборка прошивки (у прошивок до поля fw - None)
 }
 
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(TS, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[ts(export)]
 #[serde(rename_all = "lowercase")]
 pub enum Level {
     Info,
@@ -57,14 +62,17 @@ pub enum Level {
     Error,
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(TS, Serialize, Clone, Debug)]
+#[ts(export)]
 pub struct LogLine {
+    #[ts(type = "number")] // в JSON - обычное число, не bigint
     pub at: u64, // мс с 1970 - время окно покажет по-местному
     pub level: Level,
     pub text: String,
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(TS, Serialize, Clone, Debug)]
+#[ts(export)]
 pub struct KeyNote {
     pub k: u8,
     pub e: KeyEvent,

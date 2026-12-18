@@ -1,0 +1,7 @@
+{
+  // Тесты логики окна (vitest: src/**/*.test.ts) - отдельно от окна: у них свои типы (Node, vitest)
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "types": ["vite/client", "node"] },
+  "include": ["src/**/*.test.ts", "src/vite-env.d.ts"],
+  "exclude": []
+}

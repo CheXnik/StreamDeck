@@ -1,0 +1,110 @@
+/* ================= «Кнопки», справа: редактор кнопки ================= */
+.ehead{display:grid;grid-template-columns:minmax(0,1fr) 126px;gap:14px;align-items:start;padding:18px 18px 14px}
+.ehead h1{margin-bottom:3px}
+.ttl{display:flex;align-items:center;gap:4px;margin-bottom:2px}
+.ttl h1{margin:0}
+/* «⋯» у заголовка: что сделать с кнопкой целиком - выпадающим меню */
+.pull{display:inline-flex;align-items:center;gap:1px;height:24px;padding:0 4px 0 5px;border-radius:6px;color:var(--muted)}
+.pull:hover,.pull.open{background:var(--hover);color:var(--text)}
+.pull svg.i{width:16px;height:16px}.pull svg.i+svg.i{width:11px;height:11px;stroke-width:2.4}
+.etools{display:flex;margin:8px 0 0 -6px}
+.ebody{display:flex;flex-direction:column;gap:18px;padding:0 18px 22px}
+.name{font-size:15px!important;font-weight:600;min-height:32px!important;padding:4px 10px!important}
+/* когда сработает: график нажатия и вкладки под ним */
+.when{border-radius:10px;background:rgba(0,0,0,.2);box-shadow:var(--seg)}
+.when svg.wave{display:block;width:100%;height:66px}
+.wave path{fill:none;stroke:#6d7275;stroke-width:2;stroke-linejoin:round}
+.wave .hot{stroke:var(--acc);stroke-width:4;stroke-linecap:round}
+.wave .fill{fill:var(--soft);stroke:none}
+.wave line{stroke:#5b5f62;stroke-width:1;stroke-dasharray:3 4}
+.wave text{font:450 12px var(--sans);fill:var(--faint)}
+.wtabs{display:grid;grid-template-columns:repeat(4,auto);gap:2px;padding:0 4px 4px}
+.wtabs button{position:relative;display:flex;align-items:center;justify-content:center;gap:6px;min-height:28px;padding:4px 5px;border-radius:6px;font-size:13px;font-weight:500;color:var(--muted);white-space:nowrap}
+.wtabs button:hover{color:var(--text)}
+.wtabs button.on{background:rgba(255,255,255,.17);box-shadow:var(--push);color:var(--text)}
+.wtabs em{position:absolute;top:4px;right:4px;width:7px;height:7px;border-radius:1.5px;background:var(--acc)}
+/* «Что сделать»: действия - строками с цветной плиткой; щелчок раскрывает настройки. Новое выбирают из списка по группам */
+.f>.lab:has(.add){align-items:center}
+.lab .add{display:inline-flex;align-items:center;gap:4px;padding:2px 8px 2px 5px;margin:-2px -8px -2px 0;border-radius:6px;color:#ff9a6b;font-size:13px;font-weight:550}
+.lab .add:hover{background:var(--hover)}
+.lab .add svg.i{width:15px;height:15px;stroke-width:2.3}
+.acts{display:flex;flex-direction:column;gap:0;border-radius:10px;background:var(--grp);box-shadow:inset 0 0 0 .5px var(--grpe),0 1px 2px rgba(0,0,0,.12)}
+.act{border-radius:10px;background:var(--up)}
+.ah{display:grid;grid-template-columns:22px minmax(0,1fr) auto;align-items:center;padding:4px 6px 4px 4px}
+.grip{display:flex;align-items:center;justify-content:center;width:22px;height:38px;color:#6d7275;cursor:grab;touch-action:none}
+.grip svg{width:16px;height:16px}
+.at{display:grid;grid-template-columns:30px minmax(0,1fr);gap:11px;align-items:center;padding:5px 4px;border-radius:7px}
+.at>span:first-child{display:flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:7px;background:rgba(255,255,255,.08)}
+.at b{display:block;font-weight:600;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.at small{display:block;color:var(--muted);font-size:13px;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.act .btn{background:rgba(255,255,255,.12)}.act .btn:hover:not(:disabled){background:rgba(255,255,255,.17)}
+.act.solo .ah{grid-template-columns:minmax(0,1fr) auto;padding-left:9px}
+.act .ib:hover:not(:disabled){background:rgba(255,255,255,.09)}
+.act .chev svg{transition:transform .15s}.act.open .chev svg{transform:rotate(180deg)}
+.ab{display:flex;flex-direction:column;gap:14px;padding:6px 14px 16px}
+.act .seg,.act .keycap{--line:rgba(255,255,255,.07)}
+.act .btn.acc{background:var(--accg);color:var(--ink)}.act .btn.acc:hover:not(:disabled){background:#ff8048}
+.acts .act{border-radius:0;background:none;box-shadow:none}
+.acts .act:first-child{border-radius:10px 10px 0 0}.acts .act:last-child{border-radius:0 0 10px 10px}.acts .act:only-child{border-radius:10px}
+.acts .act+.act{border-top:1px solid var(--sep)}
+.acts .act.open{background:rgba(255,255,255,.03)}
+.acts .act.drag{border-radius:9px;border-color:transparent}
+.acts .ah{grid-template-columns:20px minmax(0,1fr) auto;min-height:48px;padding:4px 6px 4px 2px}
+.acts .act.solo .ah{grid-template-columns:minmax(0,1fr) auto;padding-left:8px}
+.acts .grip{width:20px;color:var(--faint);opacity:.7}.acts .grip:hover{opacity:1}
+.acts .at{grid-template-columns:28px minmax(0,1fr);gap:11px;padding:4px 4px 4px 2px}
+.acts .at>span.bdg{width:28px;height:28px;border-radius:7px;background:linear-gradient(180deg,var(--b1),var(--b2));box-shadow:inset 0 .5px 0 rgba(255,255,255,.4),0 1px 2px rgba(0,0,0,.35)}
+.acts .at b{font-weight:550}
+.acts .at small{font-size:12px}
+.acts .chev{color:var(--faint)}
+.acts .ab{gap:13px;padding:4px 14px 12px}
+.acts .at>span.bdg.app{background:linear-gradient(180deg,#303035,#17171a);box-shadow:inset 0 .5px 0 rgba(255,255,255,.2),0 0 0 .5px rgba(0,0,0,.55),0 1px 2px rgba(0,0,0,.4)}
+.afoot{display:flex;justify-content:space-between;gap:8px;margin-top:1px;padding-top:9px;border-top:1px solid var(--sep)}
+/* выбор действия: группы, у каждого цветная плитка и пояснение */
+.pkbox{padding:2px 0 6px;border-radius:10px;background:var(--grp);box-shadow:inset 0 0 0 .5px var(--grpe),0 1px 2px rgba(0,0,0,.12)}
+.pkhead{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:38px;padding:6px 14px 0}
+.pkhead .tbtn{margin:0 -8px 0 0}
+.pkbox h4{margin:0;padding:10px 14px 3px;color:var(--faint);font-size:11px;font-weight:600}
+.pk{display:grid;grid-template-columns:28px minmax(0,1fr);gap:11px;align-items:center;width:calc(100% - 12px);margin:0 6px;padding:5px 8px;border-radius:7px}
+.pk:hover{background:rgba(255,255,255,.09)}
+.pk .bdg{width:28px;height:28px;border-radius:7px}
+.pk b{display:block;font-weight:550;line-height:1.3}
+.pk small{display:block;color:var(--muted);font-size:12px;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Raycast: выбранная команда и список команд с поиском; заголовок группы липкий - подложка стеклянная,
+   поэтому строки под ним размыты, а не просвечивают */
+.rccur{display:grid;grid-template-columns:34px minmax(0,1fr) 18px;gap:11px;align-items:center;width:100%;min-height:52px;padding:7px 12px 7px 9px;border-radius:9px;background:var(--well);box-shadow:inset 0 0 0 1px var(--line)}
+.rccur:hover,.rccur.on{box-shadow:inset 0 0 0 1px #5b5f62}
+.rccur b{display:block;font-weight:600;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rccur small{display:block;color:var(--muted);font-size:13px;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rccur>svg{color:var(--muted);transition:transform .15s}.rccur.on>svg{transform:rotate(180deg)}
+.rci{display:flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:7px;background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.09));box-shadow:inset 0 .5px 0 rgba(255,255,255,.2);color:#ffa27a}
+.rci img{width:22px;height:22px}
+.rci img.appimg{width:17px;height:17px}   /* логотип Raycast - как везде (img.appimg ниже .rci img в старом порядке правил) */
+.rcpick{display:flex;flex-direction:column;gap:8px}
+.rclist{position:relative;max-height:300px;overflow:auto;padding-bottom:4px;border-radius:9px;background:var(--well);box-shadow:inset 0 0 0 1px var(--line)}
+.rclist h4{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:7px;margin:0;padding:9px 12px 5px;background:rgba(24,24,27,.62);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);color:var(--muted);font-size:12px;font-weight:600}
+.rclist h4 svg,.rclist h4 img{width:15px;height:15px}
+.rclist button{display:flex;align-items:baseline;gap:8px;width:100%;padding:6px 12px 6px 34px;line-height:1.3}
+.rclist button:hover{background:var(--hover)}
+.rclist button.on{background:var(--soft);box-shadow:inset 2px 0 0 var(--acc)}
+.rclist button b{flex:none;font-weight:500}
+.rclist button small{color:var(--faint);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* сочетание клавиш - клавишами */
+.combo{display:flex;align-items:center;gap:6px;flex-wrap:wrap;width:100%;min-height:58px;padding:9px 12px;border-radius:9px;background:var(--well);box-shadow:inset 0 0 0 1px var(--line);cursor:text}
+.combo:hover{box-shadow:inset 0 0 0 1px #5b5f62}
+.combo .go{color:var(--muted);font-size:13px;font-weight:500}
+.combo.rec{cursor:default;box-shadow:inset 0 0 0 2px var(--acc)}.combo.rec .go{color:#ffa27a}
+kbd{display:inline-flex;align-items:center;justify-content:center;min-width:28px;height:28px;padding:0 9px 2px;border-radius:6px;background:linear-gradient(180deg,rgba(255,255,255,.2),rgba(255,255,255,.12));box-shadow:inset 0 .5px 0 rgba(255,255,255,.3),inset 0 -2px 0 rgba(0,0,0,.3),0 1px 2px rgba(0,0,0,.3);font:600 13.5px var(--sans)}
+.foot{display:flex;gap:8px;justify-content:space-between;padding:10px 16px;background:rgba(0,0,0,.14);border-top:1px solid rgba(0,0,0,.4);box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+/* кнопка не выбрана: все шесть - группой строк, номер - колпачком */
+.klist{display:flex;flex-direction:column;gap:0;margin:2px 16px 20px;padding:0;border-radius:10px;background:var(--grp);box-shadow:inset 0 0 0 .5px var(--grpe),0 1px 2px rgba(0,0,0,.12)}
+.klist button{position:relative;display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:11px;align-items:center;padding:8px 12px;border-radius:0}
+.klist button:hover{background:var(--hover)}
+.klist button:first-child{border-radius:10px 10px 0 0}.klist button:last-child{border-radius:0 0 10px 10px}
+.klist button+button::before{content:"";position:absolute;top:0;left:53px;right:12px;height:1px;background:var(--sep)}
+.klist button>span:first-child{display:flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:7px;background:linear-gradient(180deg,#4a4a50,#2b2b30);box-shadow:inset 0 .5px 0 rgba(255,255,255,.25),0 0 0 .5px rgba(0,0,0,.5),0 1px 2px rgba(0,0,0,.4);font-size:13px;font-weight:650}
+.klist button.empty>span:first-child{background:none;box-shadow:inset 0 0 0 1px var(--line);color:var(--faint)}
+.klist b{display:block;font-size:13.5px;font-weight:550;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.klist small{display:block;color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.klist .empty b{color:var(--muted);font-weight:500}
+.klist svg{color:var(--faint)}

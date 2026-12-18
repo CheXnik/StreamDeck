@@ -4,3 +4,5 @@
 # 3D-модели: блокировка открытого файла и резервные копии SolidCraft
 .~*.lock
 *.bak
+claude-docs/plans/*
+!claude-docs/plans/.gitkeep

@@ -1,0 +1,26 @@
+/* ================= цвета, размеры, шрифт =================
+   Окно собрано, как программы Apple (macOS Sonoma): боковая панель во всю высоту (на ней кнопки окна), справа инспектор,
+   сверху единая панель инструментов. Свой характер - квадратность: переключатели, ползунки, индикаторы и образцы цвета -
+   скруглённые квадраты, как клавиши платы. Новое в окне красить этими переменными, а не сплошными цветами: панели -
+   стекло, сплошное легло бы тёмной заплаткой */
+:root{
+  color-scheme:dark;
+  --stage:#070605;                      /* темнота вокруг пятна лампы */
+  --dock:#0b0b0d;                       /* сплошной фон: только где под панелью нет сцены (узкое окно) */
+  /* Окно прозрачное (класс native или demo): сквозь шапку и панели видно то, что за окном - обои или другие окна,
+     размытые самой системой. --ga - непрозрачность подложки прямо с ползунка «Прозрачность панелей»: 1…0 (applyGlass) */
+  --glass:rgba(11,11,13,var(--ga,1));--hud:rgba(36,36,40,.52);--blur:blur(28px) saturate(180%);--edge:rgba(255,255,255,.1);
+  --up:rgba(255,255,255,.09);--raise:rgba(255,255,255,.16);--sel:rgba(255,255,255,.115);--hover:rgba(255,255,255,.06);--well:rgba(0,0,0,.2);--line:rgba(255,255,255,.1);
+  --sep:rgba(255,255,255,.085);--grp:rgba(255,255,255,.05);--grpe:rgba(255,255,255,.1);
+  --text:#f5f5f7;--muted:#a3a3aa;--faint:#7d7d85;
+  --acc:#ff6a2b;--ink:#1c0d04;--soft:rgba(255,106,43,.14);--accg:linear-gradient(180deg,#ff8549,#f45f1d);--hl:#e2561a;
+  --ok:#5bd68f;--bad:#ff8272;--warn:#f0c24f;
+  --ring:0 0 0 3px rgba(255,122,60,.5);
+  --push:inset 0 .5px 0 rgba(255,255,255,.2),0 0 0 .5px rgba(0,0,0,.3),0 1px 1.5px rgba(0,0,0,.28);
+  --seg:inset 0 0 0 .5px rgba(255,255,255,.08),inset 0 1px 2px rgba(0,0,0,.25);
+  --bar:52px;--left:296px;--right:412px;
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro",Onest,system-ui,"Segoe UI",Roboto,sans-serif;
+}
+/* демо в браузере: обоев не видно - за окном нарисованные, в духе Sonoma: холмы ночью */
+:root.demo{--blur:blur(28px) saturate(150%);background:#050610 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 1000' preserveAspectRatio='xMidYMid slice'%3E%3Cdefs%3E%3ClinearGradient id='s' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23030409'/%3E%3Cstop offset='.32' stop-color='%230a0c1f'/%3E%3Cstop offset='.5' stop-color='%23171531'/%3E%3Cstop offset='.62' stop-color='%232e1d3a'/%3E%3Cstop offset='.72' stop-color='%235a3038'/%3E%3C/linearGradient%3E%3CradialGradient id='g' cx='.7' cy='.62' r='.42'%3E%3Cstop offset='0' stop-color='%23ff9a6a' stop-opacity='.22'/%3E%3Cstop offset='1' stop-color='%23ffb37c' stop-opacity='0'/%3E%3C/radialGradient%3E%3ClinearGradient id='a' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%231b2238'/%3E%3Cstop offset='1' stop-color='%2310162a'/%3E%3C/linearGradient%3E%3ClinearGradient id='b' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%2312302e'/%3E%3Cstop offset='1' stop-color='%230a1d1c'/%3E%3C/linearGradient%3E%3ClinearGradient id='c' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%230f2e22'/%3E%3Cstop offset='1' stop-color='%23081a13'/%3E%3C/linearGradient%3E%3ClinearGradient id='d' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23071812'/%3E%3Cstop offset='1' stop-color='%23020806'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='1600' height='1000' fill='url%28%23s%29'/%3E%3Crect width='1600' height='1000' fill='url%28%23g%29'/%3E%3Cpath fill='url%28%23a%29' d='M0 610C210 540 390 585 570 605S900 520 1110 540 1450 500 1600 520V1000H0Z'/%3E%3Cpath fill='url%28%23b%29' d='M0 700C190 640 370 625 570 675S960 625 1180 635 1480 690 1600 665V1000H0Z'/%3E%3Cpath fill='url%28%23c%29' d='M0 795C240 725 430 750 650 785S1050 720 1270 732 1530 785 1600 775V1000H0Z'/%3E%3Cpath fill='url%28%23d%29' d='M0 895C270 835 520 852 770 885S1250 842 1600 862V1000H0Z'/%3E%3C/svg%3E") center/cover no-repeat}/* стекла нет (старый WebView) - подложки плотнее, чтобы текст читался */
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){:root,:root.demo{--glass:rgba(11,11,13,.96)!important}:root{--hud:rgba(30,30,33,.95)}}

@@ -1,5 +1,5 @@
 // ================================================ // ПРОШИВКА ПЛАТЫ ИЗ ПРОГРАММЫ
-// Прошивка платы вложена в программу при сборке: scripts/firmware.mjs собирает её PlatformIO, build.rs вкладывает
+// Прошивка платы вложена в программу при сборке: scripts/firmware.ts собирает её PlatformIO, build.rs вкладывает
 // образы (загрузчик, таблица разделов, boot_app0, сама прошивка) с их адресами во флеше.
 //
 // Прошивает программа сама, по тому же USB-порту, что и связь, - как `pio run -t upload` (espflash - то же, что esptool):
@@ -12,6 +12,7 @@ use espflash::flasher::Flasher;
 use espflash::image_format::Segment;
 use espflash::target::{Chip, ProgressCallbacks};
 use serde::Serialize;
+use ts_rs::TS;
 use serialport::{FlowControl, SerialPortType};
 use std::borrow::Cow;
 
@@ -22,10 +23,12 @@ mod bundled {
 const FW_ID_BYTES: usize = 8; // столько первых байт SHA-256 сборки плата шлёт в поле fw (FW_ID_BYTES в HostLink.h)
 
 /// Прошивка, вложенная в программу, - для окна
-#[derive(Serialize, Clone, Debug)]
+#[derive(TS, Serialize, Clone, Debug)]
+#[ts(export, rename = "Firmware")]
 #[serde(rename_all = "camelCase")]
 pub struct Bundled {
     pub fw: String, // сборка: как поле fw в state платы
+    #[ts(type = "number")] // в JSON - обычное число, не bigint
     pub built: u64, // когда собрана, мс с 1970
     pub size: usize,
 }

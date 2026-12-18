@@ -1,13 +1,39 @@
 {
   "name": "streamdeck-app",
   "private": true,
-  "version": "0.12.1",
+  "version": "0.13.1",
+  "type": "module",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
-    "build": "tauri build && node scripts/check-dmg.mjs"
+    "build": "tauri build && tsx scripts/check-dmg.ts",
+    "web:dev": "vite",
+    "web:build": "npm run check && vite build",
+    "demo": "vite --mode demo",
+    "demo:build": "vite build --mode demo --outDir dist-demo",
+    "check": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json && tsc --noEmit -p tsconfig.node.json",
+    "test": "vitest run",
+    "firmware": "tsx scripts/firmware.ts",
+    "bench": "tsx scripts/bench.ts",
+    "snap": "tsx scripts/snap.ts",
+    "snap:diff": "tsx scripts/snap-diff.ts"
+  },
+  "dependencies": {
+    "@preact/signals": "^2.12.0",
+    "@tauri-apps/api": "^2.13.0",
+    "preact": "^11.3.0",
+    "three": "0.187.0"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.13.0"
+    "@babel/core": "^7.28.0",
+    "@preact/preset-vite": "^2.10.6",
+    "@tauri-apps/cli": "^2.13.0",
+    "@types/node": "^20.19.0",
+    "@types/three": "0.187.0",
+    "playwright-core": "^1.66.1",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vite": "^6.4.6",
+    "vitest": "^3.2.7"
   }
 }

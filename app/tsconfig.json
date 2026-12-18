@@ -1,0 +1,22 @@
+{
+  // Окно (src/). Проверка типов: npm run check; сборку делает Vite, tsc только проверяет
+  "compilerOptions": {
+    "target": "es2022",
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "jsxImportSource": "preact",
+    "types": ["vite/client"],
+    "strict": true,
+    "noUnusedLocals": true,
+    "noFallthroughCasesInSwitch": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "noEmit": true
+  },
+  "include": ["src"],
+  // тесты (vitest) тянут типы Node - в коде окна им не место: тесты проверяет tsconfig.test.json
+  "exclude": ["src/**/*.test.ts"]
+}

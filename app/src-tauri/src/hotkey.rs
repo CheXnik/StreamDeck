@@ -275,7 +275,7 @@ mod tests {
         assert_eq!(parse("ї").unwrap().key, Some(Char(']')));
     }
 
-    // все «Готовые сочетания» из окна (SYS_KEYS в ui/index.html)
+    // все «Готовые сочетания» из окна (SYS_KEYS в src/lib/hotkeys.ts)
     #[test]
     fn ready_made_combos_parse() {
         for k in [

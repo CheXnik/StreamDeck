@@ -10,7 +10,7 @@
 
 | папка | что это |
 |---|---|
-| `app/` (здесь) | программа: Rust (`src-tauri/`) + окно `ui/` (страница `index.html` и 3D-вид `deck3d.js`) |
+| `app/` (здесь) | программа: Rust (`src-tauri/`) + окно `src/` (TypeScript, Preact, Vite; 3D-вид — three.js) |
 | `../firmware/` | прошивка платы, PlatformIO + Arduino; см. `../firmware/CLAUDE.md` |
 | `../3d models/` | корпус, колпачки, форма под светодиоды (`.sc` — SolidCraft, `.3mf`, `.stl`); `StreamDeck-ui.sc` — сборка для окна |
 
@@ -22,15 +22,21 @@
 ## Команды
 
 ```sh
-npm install
-npm run dev                  # окно сразу, отладочная сборка
-npm run build                # прошивка платы (scripts/firmware.mjs) + программа с ней: macOS - bundle/macos/StreamDeck.app и .dmg; Windows - bundle/nsis/…-setup.exe (в src-tauri/target/release/)
-node scripts/firmware.mjs    # только собрать прошивку и положить её образы в src-tauri/firmware/ (сам запускается перед tauri build)
-node scripts/check-dmg.mjs   # macOS: значки в окне .dmg на своих местах? нет - перепаковать (сам запускается после tauri build)
-cd src-tauri && cargo test   # тесты логики: сочетания, протокол, настройки, бинды, связь с ненастоящей платой (псевдотерминал)
+npm install                  # npm-кэш пользователя частью принадлежит root (давний sudo npm): при EACCES - npm_config_cache=<своя папка>
+npm run dev                  # программа с окном: Vite (порт 1420, правки окна видны сразу) + отладочная сборка Rust
+npm run build                # проверка типов, окно (Vite → dist/), прошивка платы (scripts/firmware.ts), программа с ними: macOS - bundle/macos/StreamDeck.app и .dmg; Windows - bundle/nsis/…-setup.exe (в src-tauri/target/release/)
+npm run check                # проверка типов: окно (tsconfig.json) и скрипты сборки (tsconfig.node.json)
+npm test                     # тесты логики окна (vitest: src/**/*.test.ts)
+npm run demo                 # окно в браузере с ненастоящей платой (src/demo): без программы и платы, http://localhost:1420
+npm run demo:build           # то же собранным в dist-demo/ (без сжатия): для артефакта с дизайном и сценария снимков
+npm run bench                # стенд замеров окна в WKWebView (../claude-docs/perf.md)
+npm run snap -- <папка>      # снимки окна: разметка и стили панелей во всех состояниях (сравнить - npm run snap:diff)
+npm run firmware             # только собрать прошивку и положить её образы в src-tauri/firmware/ (сам запускается перед tauri build)
+npx tsx scripts/check-dmg.ts # macOS: значки в окне .dmg на своих местах? нет - перепаковать (сам запускается после tauri build)
+cd src-tauri && cargo test   # тесты логики: сочетания, протокол, настройки, бинды, связь с ненастоящей платой (псевдотерминал); и типы для окна (ts-rs → src/gen/)
 cargo test real_capture -- --ignored --nocapture   # настоящий снимок всех мониторов этого компьютера (PNG в SHOT_DIR)
 cargo test real_raycast -- --ignored --nocapture   # расширения Raycast этого компьютера: ссылки команд и JSON, который получит окно
-python3 -I ../claude-docs/raycast-builtins.py      # встроенные команды Raycast из его кода -> константа RAYCAST в ui/index.html
+python3 -I ../claude-docs/raycast-builtins.py      # встроенные команды Raycast из его кода -> константа RAYCAST в src/lib/raycast.ts
 # с Windows: проверить, что код для Mac компилируется (запустить нельзя). Нужно: rustup target add aarch64-apple-darwin.
 # --config подменяет сборку кусочка на Objective-C (для неё нужен SDK Apple) - при проверке типов он не нужен
 cargo check --target aarch64-apple-darwin --all-targets --config 'target.aarch64-apple-darwin.objc2_exception_helper_0_1.rustc-link-search=[]'
@@ -73,11 +79,49 @@ swift scripts/dmg-background.swift [предпросмотр.png]   # фон о�
 | `protocol.rs` | сообщения платы (`FromDeck`) и команды ей, `PROTOCOL_VERSION`, `USB_VID/PID` |
 | `state.rs` | `Hub`: общие настройки, статус связи, журнал (300 строк); события окну |
 
-Остальное: `build.rs` вкладывает образы прошивки из `src-tauri/firmware/` (их кладёт `scripts/firmware.mjs`, в git их нет);
-`ui/index.html` — окно (HTML+CSS+JS в одном файле, без сборщика и фреймворков, `window.__TAURI__`
-через `withGlobalTauri`); `ui/deck3d.js` — 3D-вид StreamDeck (модуль, грузится из `index.html` через `import()`),
-`ui/model/streamdeck.glb` — его модель, `ui/rug.jpg` — узор ковра под ней, `ui/vendor/three/` — three.js (см. «3D-вид в окне»), `ui/fonts/` — шрифт окна Onest (OFL); `src-tauri/tauri.conf.json` — окно, бандл, подпись, DMG; `capabilities/default.json` — `core:default`;
-`src-tauri/Info.plist` (Tauri добавляет к своему) и `src-tauri/Entitlements.plist` — для разрешения «Автоматизация» (см. macOS).
+Остальное: `build.rs` вкладывает образы прошивки из `src-tauri/firmware/` (их кладёт `scripts/firmware.ts`, в git их нет);
+`src-tauri/tauri.conf.json` — окно, бандл, подпись, DMG, откуда брать окно (`devUrl` / `frontendDist`); `capabilities/default.json` — `core:default`;
+`src-tauri/Info.plist` (Tauri добавляет к своему) и `src-tauri/Entitlements.plist` — для разрешения «Автоматизация» (см. macOS);
+`src-tauri/.cargo/config.toml` — куда ts-rs пишет типы для окна (`TS_RS_EXPORT_DIR` = `../src/gen`).
+
+### Окно (`src/`, 0.13.0: TypeScript, Preact, Vite)
+До 0.13.0 окно было одним `ui/index.html` на 2800 строк (HTML+CSS+JS без сборщика). Теперь — модули на TS, компоненты на Preact,
+CSS у каждого компонента свой, собирает Vite. Разметка, классы и поведение перенесены как были (сверено снимками DOM и
+вычисленных стилей всех вкладок — сценарий в «Проверить без программы»).
+
+| где | что |
+|---|---|
+| `index.html` | точка входа Vite: `#root`, предзагрузка модели, ковра и шрифта (`public/`) |
+| `src/main.tsx` | запуск: порядок CSS (см. ниже), стекло, логотипы, окно (`App`), 3D начинает грузиться (`startView`), потом настройки от программы (`start`) |
+| `src/early.ts` | встраивается в `<head>` при сборке (`vite.config.ts`: `inlineEarly`): классы стекла до первой отрисовки, иначе панели мигнут |
+| `src/gen/` | **типы из Rust** (ts-rs, `#[derive(TS)]` в `config.rs`, `state.rs`, …): `Config`, `Action`, `Status`, `Snapshot`… Пишет их `cargo test`; руками не править, лежат в git |
+| `src/api/tauri.ts` | команды программы (`Commands`: аргументы и ответ каждой) и события (`Events`) — `invoke`/`listen` поверх `@tauri-apps/api` |
+| `src/lib/` | чистая логика без DOM и состояния, с тестами (`*.test.ts`): действия (`describe`, `summary`, `newAction`…), сочетания, Raycast (`RAYCAST`, ссылки), имена скриншотов, строки журналов, значки (`ICON`, `LOGOS`), `MAC`, `store` (localStorage) |
+| `src/state/` | состояние на сигналах `@preact/signals`: `app.ts` (настройки, связь, журнал), `config.ts` (`save`, отмена правок), `ui.ts` (что открыто), `nav.ts` (вкладки, выбор кнопки и страницы), `status.ts` (события программы, `start`), `catalogs.ts` (языки, мониторы, Raycast), `board.ts` (сон, прошивка, порты), `boardlog.ts`, `glass.ts`, `keyops.ts` (кнопка целиком, «Проверить»), `logos.ts`, `recorder.ts` |
+| `src/ui/` | общие элементы: `controls.tsx` (поле, ползунок, переключатель, сегменты, цвет, список, «Что ещё знать», плитки), `Icon.tsx`, `Pad.tsx` (раскладка 3×2), `menu.tsx` (`popMenu`), `toast.tsx`, `sortable.ts` (перестановка мышью) |
+| `src/app/` | каркас: `App.tsx` (сетка, панели всех вкладок), `Header.tsx`, `Problems.tsx` (плашки над моделью), `shortcuts.ts` (⌘1–3, ⌘Z, ⌘C/⌘V, Esc, правая кнопка) |
+| `src/keys/` | вкладка «Кнопки». Слева: `PagesPanel` (страницы, перестановка, меню), `PageCard` (название, цвет, своя подсветка — `LedLook`), `pageOps.ts`. Справа `EditorPanel`: «Цвет пластика», список шести кнопок (`KeyList`) или `KeyEditor` → `TrigEditor` (график `Wave`, события) → `ActionRow` → `ActionBody` (простые действия) и `bodies/` (сочетание, светодиод, скриншот, Claude Code, Raycast со списком команд); `Picker` — что добавить; `Recorder` — запись сочетания; `CodeInput` — поле без автозамены |
+| `src/board/` | вкладка «Плата»: `sections.ts` (список разделов, ракурс камеры у каждого), `BoardNav` (поиск и список, значения — `values.ts`), `BoardSection` + `grouped.tsx` (группы строк), `sections/` — раздел на файл |
+| `src/log/` | вкладка «Журнал»: `LogPanel` (журнал программы и платы, фильтр, поиск, скопировать, сохранить), `lines.tsx` (строки) |
+| `src/deck/` | 3D-вид: `deck3d.ts` (three.js), `types.ts` (что окно может сказать виду), `view.ts` (загрузка, камера, эффекты), `keyInfo.ts`, `Stage.tsx`, `Tools.tsx`, `LookPanel.tsx` |
+| `src/demo/` | ненастоящая плата (`board.ts`, подмена `@tauri-apps/api/mocks`), её настройки, вход для стенда замеров (`bench.ts`) — только в `--mode demo` |
+| `src/styles/` | шрифт, цвета и размеры (`tokens.css`), основа, размеры окна (`responsive.css` — последним) |
+| `public/` | как есть: `model/streamdeck.glb`, `rug.jpg`, `fonts/` (Onest, OFL) |
+
+- **Настройки — один изменяемый объект**, как в `config.rs`: правка меняет его на месте (`a.keys = v`), потом `save()` —
+  растёт счётчик `rev`, и всё, что читает настройки через `C()`, перерисовывается; через 250 мс настройки уходят программе
+  (`save(true)` — сразу). Так переносился старый код, и так проще, чем копировать настройки на каждую правку.
+- **Что видно — из сигналов**, а не перерисовкой руками: панели всех вкладок нарисованы всегда (невидимые — `hidden`).
+  Сверх перерисовки нужно немногое — это функции в `state/nav.ts` (`showTab`: камера, порты, журнал платы) и эффекты 3D-вида
+  (`deckEffects` в `deck/view.ts`: подписи кнопок, цвета, лента — вид получает их сам). Камеру двигают **после** перерисовки
+  (`moveCameraSoon`): свободное место между панелями меняется вместе с вкладкой.
+- **CSS** лежит рядом с компонентом (`*.css`), но порядок задан в `main.tsx` — как в старом файле: при равной силе
+  правил побеждает нижнее. Правила «база + вид Sonoma» сведены в одно. Медиазапросы — `styles/responsive.css`, последним.
+  Красить новое — переменными из `tokens.css` (стекло, см. «Вид macOS Sonoma»).
+- **Снимки окна** (`npm run snap -- <папка>`, сравнить — `npm run snap:diff -- <было> <стало> '#editor' …`): сценарий проходит
+  окно с демо-платой (все страницы, кнопки, события, действия, меню, разделы «Платы», журналы) и пишет разметку и вычисленные
+  стили каждой панели в 117 состояниях. Так проверено, что 0.13.0 выглядит и ведёт себя как 0.12.1. Переделываешь окно —
+  сними «как было» до правки и сравни после: разница должна быть только задуманная.
 
 ### Потоки
 - **главный (Tauri)** — окно, трей, команды окна. Функции языков ввода macOS вызываются только здесь (с другого потока
@@ -108,7 +152,7 @@ swift scripts/dmg-background.swift [предпросмотр.png]   # фон о�
   Размывает WindowServer закрытой функцией `CGSSetWindowBackgroundBlurRadius` (как iTerm2 и kitty) — команда `set_blur`
   (`blur_behind` в `main.rs`, функции ищутся `dlsym`: пропадут — программа всё равно запустится, окно получит ошибку,
   выключит ползунок, а программа включит `windowEffects` `sidebar`, как в 0.11). В App Store с ней не пустят — программа личная.
-  Сила — «Плата» → «Оформление» → «Размытие», 0–60 px, по умолчанию 30 (`blurPx` в `localStorage`, `applyBlur`).
+  Сила — «Плата» → «Оформление» → «Размытие», 0–60 px, по умолчанию 30 (`blurPx` в `localStorage`, `applyBlur` в `src/state/glass.ts`).
   **`backgroundColor` на macOS — почти прозрачный, альфа 1/255** (`glass_setup` при запуске): NSWindow заливает им себя
   целиком, и с непрозрачным `#070605` окно было бы глухим. Но и не 0: окно с совсем прозрачным фоном macOS считает
   «без формы» — углы 16 pt вместо обычных и жёсткая тёмная рамка по краю (0.12.0 так и вышла). В `tauri.conf.json` цвет
@@ -119,20 +163,23 @@ swift scripts/dmg-background.swift [предпросмотр.png]   # фон о�
   не NSNumber). Видны пиксели окна, тень и обводка, но не размытие под ним.
   `macOSPrivateApi` не нужен: с Tauri 2.12.1 прозрачность работает и без него (функция `macos-private-api` пустая).
   Программа сообщает `glass: "native"` в `get_state` (`glass()` в `main.rs` — по `transparent` и только на macOS); окно
-  запоминает это в `localStorage` (`glassMode`) и ставит класс `native` ещё до первой отрисовки, иначе панели мигнут.
+  запоминает это в `localStorage` (`glassMode`) и ставит класс `native` ещё до первой отрисовки (`src/early.ts`, встроен в `<head>`), иначе панели мигнут.
   Без `glass` (Windows: прозрачное окно не проверено) — панели сплошные. Плотность подложки — `--ga` (`applyGlass`):
   «Прозрачность панелей», 0–100 %, по умолчанию 70 %, хранится только в окне (`see` в `localStorage`).
   3D рисуется только между панелями (`setScissor`, холст с `alpha`), под стеклом видеокарта ничего не рисует.
 - **Вид macOS Sonoma (0.12.0, из артифакта).** Боковая панель во всю высоту окна, на ней кнопки окна macOS
   (`titleBarStyle: Overlay`, `hiddenTitle`), справа инспектор, сверху панель инструментов; меню «⋯» и по правой кнопке
   (`popMenu`), ⌘1–3 — вкладки, ⌘C/⌘V — кнопка, поиск разделов «Платы», настройки группами (`grouped`), выбор действия
-  по группам с логотипами Raycast и Claude (`LOGOS`, они же на колпачке — `img` в `deck3d.js`). Программа сообщает
+  по группам с логотипами Raycast и Claude (`LOGOS`, они же на колпачке — `img` в `deck3d.ts`). Программа сообщает
   `titlebar: "overlay"` (`titlebar()` в `main.rs`, только macOS) → класс `tl` (запомнен в `localStorage`, как `glassMode`).
   `trafficLightPosition` {20, 28} — центр кнопок окна на 26 px, середина шапки 52 px (`--bar`): замерено на macOS 27
   тем же расчётом, что у tao (`inset_traffic_lights`: верх кнопки = y − 9). Сменишь `--bar` — пересчитай y.
   Окно таскают за шапку и верх боковой панели (`data-tauri-drag-region="deep"`: за любое место, кроме кнопок и полей;
   без `deep` Tauri тащит, только если щёлкнули по самому элементу, а не по его детям), для этого в
   `capabilities/default.json` — `core:window:allow-start-dragging`. Не в фокусе окно так не тащится (ограничение Tauri, issue 4316): сначала щелчок.
+  Граница панелей — светлая волосяная линия в один пиксель экрана (`inset .5px` `rgba(255,255,255,.14)`) на всю высоту
+  панели, как у боковой панели «Системных настроек»; под шапкой линии нет, тени по краям стола (`.mid`) нет. Так с 0.13.1:
+  тёмные линии и тень по краям выглядели рамкой (человек прислал скриншот). При переносе дизайна из артефакта не вернуть.
   Цвета панелей — полупрозрачные переменные в `:root` (`--glass`, `--hud`, `--up`, `--raise`, `--sel`, `--hover`, `--well`,
   `--line`): новое в окне красить ими, а не сплошными `#2c3033`, иначе на стекле будут тёмные заплатки. Липкий заголовок
   в прокручиваемом списке — с `backdrop-filter`, иначе строки просвечивают сквозь него (`.rclist h4`).
@@ -204,7 +251,7 @@ swift scripts/dmg-background.swift [предпросмотр.png]   # фон о�
   В недоверенной папке Claude сначала спрашивает о доверии и файл не пишет — пробел в этот вопрос не уйдёт. Формат файла не документирован:
   сменится в новой версии Claude Code — запись просто не включится (предупреждение в журнале), смотреть сюда.
 
-### Raycast (`raycast.rs`, раздел «Raycast» в `ui/index.html`)
+### Raycast (`raycast.rs`, в окне — `src/lib/raycast.ts` и редактор действия в `src/keys/`)
 - **Вход в Raycast — только ссылки** (проверено на Raycast 2.18, macOS 27): порта нет, словаря AppleScript нет, App Intents —
   только фильтр фокуса, все базы в `~/Library/Application Support/com.raycast.macos/` зашифрованы. Ссылка команды — как
   «Copy Deeplink» (⇧⌘C): `raycast://extensions/<owner||author>/<name>/<команда>?arguments={json}&launchType=background&fallbackText=…`.
@@ -222,30 +269,30 @@ swift scripts/dmg-background.swift [предпросмотр.png]   # фон о�
   Нашлось — ошибка в окне (`explain` переводит известные). Формат журнала не документирован: сменится — ошибки просто не видны.
 - **Список команд в окне:** расширения из магазина — `catalog()` читает `~/.config/raycast/extensions/<uuid>/package.json`
   (команды, `mode`, `arguments`) и значок `assets/<icon>`, уменьшенный до 64 px (`thumb`, крейт `png`; оригиналы 512 px по 100+ КБ).
-  Встроенные (macOS) — константа `RAYCAST` в `index.html`, снята с кода Raycast скриптом `../claude-docs/raycast-builtins.py`:
+  Встроенные (macOS) — константа `RAYCAST` в `src/lib/raycast.ts`, снята с кода Raycast скриптом `../claude-docs/raycast-builtins.py`:
   команды только для Windows (`availability: Uf`), служебные и настройки убраны. Вышел новый Raycast — прогнать скрипт и заменить константу.
   Своё (квиклинки, сниппеты, AI-команды, скрипты) не прочитать — их берут ссылкой из Raycast.
 - Значок на колпачке — группы встроенной команды (`actIcon`: окна, система…), у остальных — ракета. «Проверить» с командой окон
   ждёт 2 с, как сочетания: иначе Left Half подвинул бы само окно программы.
 
-### 3D-вид в окне (`ui/deck3d.js`)
+### 3D-вид в окне (`src/deck/deck3d.ts`)
 - **Что показывает.** Модель StreamDeck под всем окном, на всех вкладках. На верху колпачков — значок первого действия
-  (значки lucide, `ICON` в `index.html`; сочетание клавиш — его знаками) и подпись (холст → текстура, шрифт Onest; светлое на тёмном
+  (значки lucide, `ICON` в `src/lib/icons.ts`; сочетание клавиш — его знаками) и подпись (холст → текстура, шрифт Onest; светлое на тёмном
   колпачке и наоборот), пустая кнопка — тонкий плюс. Нажатие с платы (`key`) опускает колпачок на 2.4 мм
   и светит акцентом, удержание — ярче и белая рамка, выбранная кнопка — рамка и номер акцентом (наклейки поверх подписи). Кабель USB воткнут, пока порт платы
   виден (`setPlugged`), пропал — вынимается. Ракурс «на просвет» (`inside`) показывает плату ESP32 внутри, при прошивке она
   пульсирует (`setFlashing`). Пластик (`printedPlastic`) — как
   напечатан: матовый, грани вверх шершавые (зерно и блёстки текстурного PEI в шейдере по координатам детали, без текстур).
   Щелчок по колпачку выбирает кнопку (`onPick`).
-- **Переключатели (0.9.2)** — в модели их нет, их строит `deck3d.js` (`switchGeometry`, `Loft`): корпус как у MX
+- **Переключатели (0.9.2)** — в модели их нет, их строит `deck3d.ts` (`switchGeometry`, `Loft`): корпус как у MX
   (юбка 15.6 мм закрывает дырку 14×14 в корпусе, верх Z 8.0 — внутри колпачка даже нажатого, нижняя половина под корпусом)
   и красный шток-крестик в колпачке (`stemGeometry`, едет с ним; виден только на просвет). Без них под колпачками были
   видны пустые дырки и просвет. Пластик литой (`moldedPlastic`: глаже, без зерна), под колпачком затемнён по высоте
   (`SHADE_APPLY`): остальной свет, кроме лампы, теней не даёт, и корпус светился бы там серой полосой.
   Сдвинул колпачки или `TRAVEL` — проверь, что верх переключателя не вылезает сквозь нажатый колпачок.
 - **Сцена (0.9.3, из артифакта): тёмная комната, стол из тёмного дуба, на нём ковёр, сверху лампа.** Размеры — в начале
-  `deck3d.js`: `RUG` (ковёр, мм; длиннее вширь — картинка сама ложится набок), `DESK` (задний край стола, толщина, кромка),
-  `LAMP` (где висит, конус, цвет). Стол — шейдер без картинок (доски, кольца, поры, лак), ковёр — `ui/rug.jpg` + узелки
+  `deck3d.ts`: `RUG` (ковёр, мм; длиннее вширь — картинка сама ложится набок), `DESK` (задний край стола, толщина, кромка),
+  `LAMP` (где висит, конус, цвет). Стол — шейдер без картинок (доски, кольца, поры, лак), ковёр — `public/rug.jpg` + узелки
   ворса в шейдере; оба освещает тот же конус, что `SpotLight` лампы (`LAMPLIGHT`). Лампа с тенью стоит на месте, за камерой
   едут только контровой (`rim`) и передний (`front`) свет; луч в воздухе — плоскость, повёрнутая к камере (`aimBeam`),
   сверху гаснет. Не загрузилась `rug.jpg` — устройство стоит прямо на столе. Провод упругий: форма — из угла наклона
@@ -266,16 +313,19 @@ swift scripts/dmg-background.swift [предпросмотр.png]   # фон о�
   колесо или щипок — ближе (в узком окне, которое листается, — только с ⌘/Ctrl), двойной щелчок по столу — как было.
   «Объём»/«Сверху» — в `localStorage` (`view`), цвета — в настройках (`look`). Рисует только когда что-то изменилось
   или движется (не крутит кадры впустую).
-- **Окно ↔ модуль:** `createDeckView({model, shot})` → `{el, onPick, onSnapshot, shotWanted, snapshot, setView, setFree, resetView, setPlugged,
-  setFlashing, setKeys, setLeds, setDots, showPage, press, setStripOptions, setLook, show}`. Окно кладёт `el` в `#stage` один раз
-  и зовёт `show()`; ракурс выбирает `moveCamera` (вкладка, раздел «Платы», «Объём»/«Сверху»).
-  Не загрузился модуль, модель или WebGL — `viewErr`, сообщение, и кнопки рисуются плоской сеткой `.flat`.
+- **Окно ↔ модуль:** `createDeckView({model, shot})` → `DeckView` (`src/deck/types.ts`: `el, onPick, onSnapshot, shotWanted, snapshot,
+  setView, setFree, resetView, setPlugged, setFlashing, setKeys, setLeds, setDots, showPage, press, setStripOptions, setLook, show`).
+  Связка — `src/deck/view.ts`: `loadView` кладёт `el` в `#stage` один раз и зовёт `show()`; ракурс выбирает `moveCamera`
+  (вкладка, раздел «Платы» — `view` в `src/board/sections.ts`, «Объём»/«Сверху»); подписи кнопок, цвета и ленту вид получает
+  сам — эффекты `deckEffects` следят за настройками, связью и выбором. Не загрузился модуль, модель или WebGL — `viewErr`,
+  сообщение, и кнопки рисуются плоской сеткой `.flat` (`Flat` в `Stage.tsx`).
 - **Загрузка.** Окно создаётся при запуске программы и при закрытии только прячется — модель грузится раз за запуск.
-  Чтобы и этот раз был незаметен: `modulepreload`/`preload` в `<head>` (модули three.js и модель — параллельно, ~0.25 с до вида
-  в Chrome), `createDeckView` стартует сразу при загрузке страницы (`viewLoading`), модель качается, пока готовятся свет и сцена,
+  Чтобы и этот раз был незаметен: модель, ковёр и шрифт — `preload` в `index.html`, `deck3d.ts` с three.js — отдельный кусок
+  сборки, его `import()` начинается в `main.tsx` сразу после первой отрисовки окна (`startView`), а не после настроек от
+  программы; модель качается, пока готовятся свет и сцена,
   шейдеры собираются до показа (`compileAsync`, и плата ESP32 тоже — её временно делают видимой), потом по кадру
   «на просвет» и обычный, пока холст не в окне (`xray`): плата, прозрачный проход и тени уходят в видеокарту заранее.
-  Вид снимает кадр общего вида или «сверху» (JPEG, до `SHOT_MAX` 1600 px) → `localStorage` `deckShot5`
+  Вид снимает кадр общего вида или «сверху» (JPEG, до `SHOT_MAX` 1600 px) → `localStorage` `deckShot6`
   (`{url, mode, w, h}`, `w`/`h` — размер элемента; сменилась сцена — новый номер, старые снимки окно стирает); при следующем запуске снимок виден сразу (класс `shot`),
   если открыта та же вкладка и окно того же размера. Без снимка камера при первом показе плавно подлетает.
   **Снимок — это 35–100 мс замершего окна** (чтение кадра с видеокарты + JPEG), поэтому снимается, когда окно прячут
@@ -302,21 +352,26 @@ swift scripts/dmg-background.swift [предпросмотр.png]   # фон о�
     текстуры залиты заранее `initTexture`). Раньше нажатие на плате другой кнопки (она же выбирается) перерисовывало
     две подписи 512×512 и грузило их в видеокарту посреди хода колпачка — кадр 35 мс. Подпись (`drawLabel`) перерисовывается
     только от текста, значка и цвета колпачка; новое, что меняется при нажатии, — тоже наклейкой, а не в подписи.
-- **three.js** — `ui/vendor/three/` (npm `three@0.187.0`, только нужные файлы: OrbitControls с 0.9.0 не нужен и убран; MIT), подключается import map в `<head>`
-  `index.html`: окну не нужны сеть, сборщик и npm-зависимости. Обновить — заменить файлы теми же путями из нового пакета.
-- **Модель** — `ui/model/streamdeck.glb`, выгружена из SolidCraft: `3d models/StreamDeck-ui.sc` (копия проекта для окна; оригинал
+- **three.js** — npm `three` (версия закреплена, 0.187.0; MIT) и `@types/three` той же версии: обновлять обе вместе.
+  Vite кладёт его вместе с `deck3d.ts` в отдельный кусок сборки: окно его не ждёт, он грузится `import()` сразу при запуске
+  (`startView`), параллельно с настройками. Окну по-прежнему не нужна сеть.
+- **Модель** — `public/model/streamdeck.glb`, выгружена из SolidCraft: `3d models/StreamDeck-ui.sc` (копия проекта для окна; оригинал
   `StreamDeck.sc` — для печати). Детали по именам: `case`, `ring`, `bottom` (корпус, красятся цветом корпуса), `esp32` (видна только на просвет),
   `keycap_1`…`keycap_6` (монолитные колпачки без ножки, отдельные тела в компоненте `keycaps`, низ на 4 мм выше
   верха корпуса). Перевыгрузить: `file.export` `format: glb`, эти 10 тел, `chord: 0.02` (≈ 10 тыс. треугольников, 0.5 МБ).
-  Размеры в начале `deck3d.js` (центры кнопок, верх колпачка, окошки ленты, середина корпуса) сняты с модели —
+  Размеры в начале `deck3d.ts` (центры кнопок, верх колпачка, окошки ленты, середина корпуса) сняты с модели —
   сдвинул детали в SolidCraft — поправь и их. Колпачки ходят по своей оси Z, поэтому они должны остаться отдельными узлами.
 - **Цвета — `config.look`:** `case`, `keys` (6 штук), `sameKeys` (в окне один цвет на все; при выборе пишется во все 6,
   а «Каждая своим» возвращает прежние, если общий цвет не трогали). `normalized()` чинит число и формат цветов (`#rrggbb`).
-- **Проверить без программы:** раздать `ui/` любым HTTP-сервером и открыть в Chrome/WebKit с подменённым `window.__TAURI__`
-  (`core.invoke` → `get_state` с настройками, `event.listen` — запомнить обработчики): так Claude снимал скриншоты видов
-  Playwright-ом, пока установленная программа запущена (вторая копия `npm run dev` просто покажет окно первой).
-  Готовая подмена (демо-плата, клавиши 1–6 нажимают кнопки) — `demo.js` в артифакте «StreamDeck — окно программы»
-  (https://claude.ai/artifact/S8rYnuKKdpsWqgB7TwxzLW): там же дизайн и правили. В артифакте three.js — с CDN, модель — вложением.
+- **Проверить без программы:** `npm run demo` — окно в браузере с ненастоящей платой (`src/demo/board.ts`: подмена
+  `@tauri-apps/api/mocks` — команды окна и события `status`/`key`/`log`, лента с индикаторами, журнал платы; клавиши 1–6 —
+  кнопки платы, `window.__deck.keyDown/keyUp(k)` — из кода; `window.__CFG` — свои настройки, `window.__DEMO_OPTS.glass` —
+  `''` без стекла). Так Claude снимает скриншоты Playwright-ом, пока установленная программа запущена (вторая копия
+  `npm run dev` просто покажет окно первой). `npm run demo:build` — то же собранным, без сжатия (`dist-demo/`).
+- **Артефакт с дизайном** «StreamDeck — окно программы» (https://claude.ai/artifact/S8rYnuKKdpsWqgB7TwxzLW): дизайн правили
+  там, а в программу переносили слиянием. С 0.13.0 в артефакт кладётся `dist-demo/` (собранное окно с демо-платой) и рядом
+  исходники `src/` для чтения; правки из артефакта переносятся в `.tsx`/`.css` — по разнице между артефактом и тем, что туда
+  положили. Первый такой перенос ещё не делали: уточнить порядок тогда.
 
 ### Технический журнал (`diag.rs`)
 - **Два журнала.** В окне — коротко и по-русски, для человека (`hub.log`). Технический — **по-английски, с уровнями**,
@@ -470,15 +525,15 @@ swift scripts/dmg-background.swift [предпросмотр.png]   # фон о�
 
 Менять **в программе и прошивке одним коммитом** и обновлять `../firmware/PROTOCOL.md`:
 - `PROTOCOL_VERSION` (`protocol.rs` ↔ `firmware/src/HostLink.h`) и формат сообщений;
-- `NUM_KEYS` = 6, `NUM_LEDS` = 5, `MAX_PAGES` = 8 (`config.rs`, `NUM_KEYS, NUM_LEDS` в `ui/index.html`) ↔ `firmware/src/config.hpp`;
+- `NUM_KEYS` = 6, `NUM_LEDS` = 5, `MAX_PAGES` = 8 (`config.rs`, `NUM_KEYS, NUM_LEDS` в `src/lib/platform.ts`) ↔ `firmware/src/config.hpp`;
 - порядок `Pattern` (`Solid, Blink, Breathe, Strobe, Run`) и `PressFx` (`Off, Flash, Run, Wave`) ↔ enum в `firmware/src/Effects.h` (уходят номерами);
 - `Device::default()` и пределы в `normalized()` ↔ `config.hpp` и `settingsFromJson` в `firmware/src/Store.cpp`;
 - `page_dots()`, `dim()`, `DOT_DIM` = 40 в `session.rs` ↔ `drawPage()` и `DOT_DIM` в `firmware/src/Effects.cpp`;
 - сборка в `state.fw`: `FW_ID_BYTES` = 8 и `app_hash()` в `flash.rs` ↔ `FW_ID_BYTES` и `hostBegin()` в `firmware/src/HostLink.*`;
 - узоры и эффекты ленты: `drawLeds()`, `drawPress()`, `keyPlace()`, `TAIL` в `firmware/src/Effects.cpp` ↔ раздел
-  «ЛЕНТА КАК В ПРОШИВКЕ» в `ui/deck3d.js` (модель в окне показывает ленту по тем же формулам);
+  «ЛЕНТА КАК В ПРОШИВКЕ» в `src/deck/deck3d.ts` (модель в окне показывает ленту по тем же формулам);
 - журнал платы: номера событий и смысл `a`/`b` (`describe` в `boardlog.rs`) ↔ `LogEv`, `LogCmd`, `LogBle` в `firmware/src/Log.h`
-  и таблица в `PROTOCOL.md`; `LOG_PROTO` = 5 и `SLEEP_PROTO` = 6 в `deck.rs` (и `SLEEP_PROTO` в `ui/index.html`),
+  и таблица в `PROTOCOL.md`; `LOG_PROTO` = 5 и `SLEEP_PROTO` = 6 в `deck.rs` (и `SLEEP_PROTO` в `src/state/board.ts`),
   `SLEEP_SET_PROTO` = 8 в `session.rs`;
 - время сна: `sleepSec` 5..300 (`normalized()`) ↔ `sleep` в `settingsFromJson` (`Store.cpp`), по умолчанию `SLEEP_SEC` = 10.
 
@@ -491,13 +546,17 @@ swift scripts/dmg-background.swift [предпросмотр.png]   # фон о�
 - Логику держать отдельно от портов, потоков и ОС (как `Session`, `hotkey::parse`, `lang::next_index`) и покрывать тестами
   в `#[cfg(test)] mod tests` того же файла. Связь целиком проверяется на псевдотерминале (`deck.rs`, `TTYPort::pair`).
 - macOS-функции — через `#[cfg(target_os = "macos")]` с запасным вариантом для других ОС; системные API вызываются напрямую через FFI, без лишних крейтов.
-- Окно — без сборщика и npm-зависимостей: правки прямо в `ui/index.html` (утилита `h(tag, props, ...kids)`, значки `ico(имя)` из `ICON`,
-  почти чёрные панели в духе macOS Sonoma, под ними сцена с лампой, шрифт системный (запасной и на колпачках — Onest),
-  акцент `#ff6a2b`, цвета — переменные в `:root`);
-  3D-вид — `ui/deck3d.js`, сторонний код — только копией в `ui/vendor/`.
-- Новая команда окна: функция в `main.rs` + `generate_handler!` + вызов `invoke(...)` в `ui/index.html`.
+- **Окно — TypeScript (strict) и Preact** (`src/`, см. «Окно»): компонент — файл `.tsx`, его CSS — рядом; значки — `<Icon name>`
+  из `ICON`; почти чёрные панели в духе macOS Sonoma, под ними сцена с лампой, шрифт системный (запасной и на колпачках — Onest),
+  акцент `#ff6a2b`, цвета — переменные из `styles/tokens.css`. Чистую логику — в `src/lib/` с тестами (vitest), состояние —
+  сигналами в `src/state/`. Типы данных программы не писать руками — они из Rust (`src/gen/`). Без `any`.
+  npm-пакеты — можно (сборка Vite), но окно не должно ходить в сеть: всё, что ему нужно, — в сборке или в `public/`.
+- Поменял структуру, которую видит окно (`Config`, `Action`, `Status`…), — `cargo test` перепишет `src/gen/`, и `npm run check`
+  покажет, где окно с ней не согласно.
+- Новая команда окна: функция в `main.rs` + `generate_handler!` + строка в `Commands` (`src/api/tauri.ts`) + вызов `invoke(...)`.
   Синхронная команда (`fn`) выполняется на **главном потоке**, а через него идут щелчки и прокрутка окна: что может
   занять время (порты, файлы, процессы) — `async fn` (как `list_ports`, её зовёт каждое открытие «Платы»).
   На главном потоке остаются только те, кому он нужен (`list_monitors`, `list_input_sources`).
-- Новое действие: вариант `Action` в `config.rs` (+ `describe()`), выполнение в `actions.rs`, редактор в `ui/index.html`
-  (`newAction`, `describe`, `actionBody`), тест разбора JSON в `config.rs`.
+- Новое действие: вариант `Action` в `config.rs` (+ `describe()`), выполнение в `actions.rs`, тест разбора JSON в `config.rs`;
+  `cargo test` (тип в `src/gen/`), в окне — `ACTIONS`, `ACT_GROUPS`, `ACT_INFO`, `newAction`, `describe` в `src/lib/actions.ts`
+  и редактор в `src/keys/bodies/`. Без редактора `npm run check` не пропустит: `newAction` перечисляет все типы.

@@ -1,0 +1,17 @@
+{
+  // Что работает в Node: настройки Vite и скрипты сборки (scripts/)
+  "compilerOptions": {
+    "target": "es2022",
+    "lib": ["es2023", "dom", "dom.iterable"],   // dom - для кода, который скрипты выполняют в странице (snap.ts)
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "types": ["node"],
+    "strict": true,
+    "noUnusedLocals": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "noEmit": true
+  },
+  "include": ["vite.config.ts", "scripts"]
+}

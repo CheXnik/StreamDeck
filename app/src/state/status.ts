@@ -1,0 +1,89 @@
+// ================================================ // СОБЫТИЯ ОТ ПРОГРАММЫ И ЗАПУСК ОКНА
+// status - связь с платой, key - нажатия на плате, log - журнал программы
+import { inApp, invoke, listen } from '../api/tauri';
+import type { KeyNote } from '../gen/KeyNote';
+import type { LogLine } from '../gen/LogLine';
+import type { Status } from '../gen/Status';
+import { deckView, loadView, waiting } from '../deck/view';
+import { NUM_KEYS, store } from '../lib/platform';
+import { toast } from '../ui/toast';
+import { autostart, C, config, down, held, info, programLog, status } from './app';
+import { refreshPorts } from './board';
+import { readBoard } from './boardlog';
+import { startHistory } from './config';
+import { applyBlur, applyGlass, glassMode } from './glass';
+import { selectKey, typing } from './nav';
+import { key, logTab, openAct, sel, tab } from './ui';
+
+export function onStatus(s: Status): void {
+  const prev = status.peek();
+  status.value = s;
+  if (!config.peek()) return;
+  const v = deckView.peek();
+  if (v) {
+    v.setDots(s.dots);
+    v.setPlugged(!!(s.connected || s.asleep || s.flash || s.port));
+    v.setFlashing(!!s.flash);
+    // сменилась страница - плата на время показывает её номер, модель тоже
+    if (s.connected && prev.connected && s.page !== prev.page) v.showPage();
+  }
+  // переключили страницу на плате - окно показывает её же
+  if (s.connected && (!prev.connected || s.page !== prev.page) && s.page !== sel.peek() && s.page < C().pages.length) {
+    sel.value = s.page;
+    openAct.value = null;
+  }
+  // плата пропала или вернулась, пока открыт её журнал: вернулась - забрать его заново, там есть причина перезагрузки
+  if (tab.peek() === 'log' && logTab.peek() === 'board' && !!prev.connected !== !!s.connected && s.connected) readBoard();
+}
+
+export function onKey(m: KeyNote): void {
+  const d = new Set(down.peek()), h = new Set(held.peek());
+  if (m.e === 'up') { d.delete(m.k); h.delete(m.k); } else { d.add(m.k); if (m.e === 'hold') h.add(m.k); }
+  down.value = d;
+  held.value = h;
+  if (m.e === 'down') deckView.peek()?.press(m.k);   // эффект нажатия плата рисует сама - модель повторяет
+  // нажали кнопку на плате - открыть её в редакторе (если сейчас ничего не печатают)
+  if (m.e === 'down' && tab.peek() === 'keys' && key.peek() !== m.k && !typing()) selectKey(m.k);
+}
+
+export function onLog(l: LogLine): void {
+  const log = programLog.peek().concat(l);
+  programLog.value = log.length > 500 ? log.slice(-500) : log;
+  if (l.level === 'error') toast(l.text);
+}
+
+/** Настройки и состояние от программы, подписка на события; дальше окно живёт событиями */
+export async function start(): Promise<void> {
+  if (!inApp()) {
+    waiting.value = { text: 'Это окно программы StreamDeck: открой его через саму программу.', shot: '' };
+    return;
+  }
+  await listen('status', onStatus);
+  await listen('key', onKey);
+  await listen('log', onLog);
+  const st = await invoke('get_state');
+  startHistory(st.config);
+  status.value = st.status;
+  programLog.value = st.log;
+  info.value = { configPath: st.configPath, shotFolder: st.shotFolder, logDir: st.logDir, version: st.version, firmware: st.firmware };
+  // прозрачно ли окно: знает только программа - запомнить, чтобы при следующем запуске не мигнуло (early.ts).
+  // Кнопки окна macOS лежат поверх окна (titleBarStyle: Overlay) - программа сообщает titlebar: 'overlay'. Тогда боковая
+  // панель идёт во всю высоту и кнопки окна - на ней, как в программах Apple. В демо кнопки окна нарисованы
+  const tl = st.titlebar === 'overlay' || st.glass === 'demo', fake = tl && st.titlebar !== 'overlay';
+  document.documentElement.classList.toggle('tl', tl);
+  document.documentElement.classList.toggle('fake', fake);
+  store.set('tl', tl ? '1' : '');
+  store.set('fake', fake ? '1' : '');
+  glassMode.value = st.glass === 'native' || st.glass === 'demo' ? st.glass : '';
+  store.set('glassMode', glassMode.value);
+  applyGlass();
+  applyBlur(true);
+  sel.value = st.status.connected && st.status.page < st.config.pages.length ? st.status.page : 0;
+  const k = store.get('key') === '' ? 1 : +store.get('key') || 0;   // последняя открытая кнопка; первый запуск - первая
+  key.value = k > NUM_KEYS ? 1 : k;
+  config.value = st.config;            // окно рисует настройки с этого момента
+  loadView();
+  refreshPorts();
+  if (tab.peek() === 'log' && logTab.peek() === 'board') readBoard();
+  invoke('get_autostart').then(v => { autostart.value = v; });
+}

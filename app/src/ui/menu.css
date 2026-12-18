@@ -1,0 +1,11 @@
+/* меню, как в macOS: у «⋯» и по правой кнопке; пункт под мышью - цветом акцента */
+.menu{position:fixed;z-index:50;min-width:236px;padding:5px;border-radius:10px;background:rgba(30,30,33,.8);-webkit-backdrop-filter:blur(30px) saturate(190%);backdrop-filter:blur(30px) saturate(190%);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.17),0 0 0 .5px rgba(0,0,0,.6),0 16px 44px rgba(0,0,0,.5);animation:menuin .12s ease-out}
+@keyframes menuin{from{opacity:0;transform:translateY(-3px)}}
+.menu button{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:8px;align-items:center;width:100%;height:24px;padding:0 9px 0 8px;border-radius:5px;font-size:13px;white-space:nowrap}
+.menu button:hover:not(:disabled),.menu button:focus-visible{outline:none;background:var(--hl);color:#fff}
+.menu button:disabled{color:var(--faint)}
+.menu svg.i{width:15px;height:15px}
+.menu .sc{color:var(--muted);font-size:12.5px;letter-spacing:.04em}
+.menu button:hover:not(:disabled) .sc{color:rgba(255,255,255,.8)}
+.menu hr{height:1px;margin:5px 9px;border:0;background:rgba(255,255,255,.12)}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.menu{background:rgba(44,44,48,.98)}}
