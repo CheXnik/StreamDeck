@@ -1,0 +1,437 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Deckling plugin manifest",
+  "description": "manifest.json of a Deckling plugin, API version 1. Rules the schema cannot express (unique ids, placeholders, permissions of template steps) are listed in sdk/PLUGINS.md, \"Checks beyond the schema\". Must agree with the Manifest type in sdk/src/api.ts.",
+  "type": "object",
+  "required": ["id", "name", "version", "api", "os", "icon", "actions"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string", "description": "This schema, for the editor. The app ignores it." },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$",
+      "maxLength": 64,
+      "description": "Reverse-DNS id, lowercase: com.example.weather. Never changes. deckling.* is for the official plugins."
+    },
+    "name": { "$ref": "#/definitions/text" },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$",
+      "description": "Semantic version: 1.2.3 or 1.2.3-beta.1. An update must have a greater version."
+    },
+    "api": { "const": 1, "description": "Plugin API version this manifest is written for. The app refuses a plugin with a newer API than its own." },
+    "os": { "$ref": "#/definitions/osList", "description": "Where the plugin works. The app refuses to install it elsewhere." },
+    "icon": { "$ref": "#/definitions/image", "description": "Path inside the package: SVG, or square PNG at least 128 px." },
+    "description": { "$ref": "#/definitions/text" },
+    "author": { "type": "string", "minLength": 1, "maxLength": 100 },
+    "homepage": { "type": "string", "pattern": "^https://", "description": "https URL." },
+    "color": { "$ref": "#/definitions/color", "description": "Accent for the plugin's tiles in the window." },
+    "app": {
+      "type": "object",
+      "description": "The program this plugin works with. Found if, on macOS, an app with bundleId is installed, or, on any OS, some program handles scheme: links. Used to suggest the plugin and to warn that the program is missing; never blocks installing.",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "bundleId": { "$ref": "#/definitions/bundleId", "description": "macOS bundle id: com.spotify.client." },
+        "scheme": { "type": "string", "pattern": "^[a-z][a-z0-9+.-]*$", "description": "URL scheme without the colon: spotify, obsidian." }
+      },
+      "anyOf": [{ "required": ["bundleId"] }, { "required": ["scheme"] }]
+    },
+    "permissions": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/definitions/permission" },
+      "description": "What the plugin may do beyond the harmless built-in actions. Shown and asked at install."
+    },
+    "main": { "$ref": "#/definitions/jsPath", "description": "The code inside the package (plugin.js). Required if any action has no template for some OS, or is an indicator." },
+    "settings": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/settingsField" },
+      "description": "Plugin-wide settings, on the plugin's card in the Plugins tab. Changing them restarts the plugin."
+    },
+    "actions": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/action" }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "required": ["actions"], "properties": { "actions": { "contains": { "type": "object", "not": { "required": ["run"] } } } } },
+      "then": { "required": ["main"] }
+    },
+    {
+      "if": { "required": ["actions"], "properties": { "actions": { "contains": { "type": "object", "required": ["indicator"], "properties": { "indicator": { "const": true } } } } } },
+      "then": { "required": ["main"] }
+    }
+  ],
+
+  "definitions": {
+    "text": {
+      "description": "Text for people: one string, or one per language ({\"en\": \"Play\", \"ru\": \"Играть\"}). The app shows its own language, else en, else the first.",
+      "anyOf": [
+        { "type": "string", "minLength": 1 },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$" },
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        }
+      ]
+    },
+    "color": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "description": "#rrggbb" },
+    "os": { "enum": ["mac", "windows"] },
+    "osList": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/definitions/os" } },
+    "bundleId": { "type": "string", "pattern": "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$" },
+    "path": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$",
+      "description": "Path inside the package with / between parts. No leading slash, no hidden files, no . or .. parts."
+    },
+    "image": { "allOf": [{ "$ref": "#/definitions/path" }, { "pattern": "\\.(svg|png)$" }] },
+    "jsPath": { "allOf": [{ "$ref": "#/definitions/path" }, { "pattern": "\\.js$" }] },
+    "placeholder": {
+      "type": "string",
+      "pattern": "^\\{\\{\\s*[A-Za-z][A-Za-z0-9_]*\\s*\\}\\}$",
+      "description": "{{key}}: the value of a field of this action, with its own type (number, boolean, text)."
+    },
+    "fieldKey": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$",
+      "description": "Name of the value: ctx.settings[key] in code, {{key}} in templates. Unique within the form."
+    },
+    "listName": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$" },
+
+    "permission": {
+      "anyOf": [
+        { "const": "keyboard", "description": "hotkey and text actions: press keys and type into any program. Shown with a warning." },
+        { "const": "shell", "description": "run and claude actions, sd.shell: run commands. Shown with a warning." },
+        { "type": "string", "pattern": "^open:[a-z][a-z0-9+.-]*$", "description": "open:<scheme>: open links of this scheme (open:obsidian, open:https). open:raycast covers the raycast action." },
+        { "type": "string", "pattern": "^applescript:[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$", "description": "applescript:<bundle id>: AppleScript to this one program (macOS)." },
+        { "type": "string", "pattern": "^net:(\\*\\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]{1,5})?$", "description": "net:<host>: sd.fetch to this host over https (http only for localhost and 127.0.0.1). net:*.example.com covers subdomains." },
+        { "type": "string", "pattern": "^fs\\.(read|write):\\{(home|appData|documents)\\}(/(?!\\.\\.?(/|$))[^/\\\\]+)*$", "description": "fs.read:<path>, fs.write:<path>: files under the path. Starts with {home}, {appData} or {documents}; / between parts on every OS. write includes read." }
+      ]
+    },
+
+    "action": {
+      "type": "object",
+      "required": ["id", "name"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][A-Za-z0-9-]{0,47}$",
+          "description": "Unique within the plugin, never changes: keys refer to it. In code, the key in definePlugin({ actions })."
+        },
+        "name": { "$ref": "#/definitions/text" },
+        "description": { "$ref": "#/definitions/text", "description": "One line under the name in the action picker." },
+        "icon": { "$ref": "#/definitions/image", "description": "Path inside the package; the plugin's icon if absent." },
+        "os": { "$ref": "#/definitions/osList", "description": "Narrower than the plugin's os: the action is hidden elsewhere." },
+        "fields": { "type": "array", "items": { "$ref": "#/definitions/actionField" }, "description": "The action's form; values are saved with each copy of the action on a key." },
+        "run": { "$ref": "#/definitions/template" },
+        "indicator": { "type": "boolean", "description": "Lights an LED from code (setState({ on })). The app adds an \"LED\" field so the person picks which one (or none). Needs main: state always comes from code, even when the key press runs a template." }
+      }
+    },
+
+    "template": {
+      "description": "Steps run in order, like a key's list: for every OS (an array) or per OS (an object). An OS without steps runs the action's code instead.",
+      "anyOf": [
+        { "$ref": "#/definitions/steps" },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": false,
+          "properties": { "mac": { "$ref": "#/definitions/steps" }, "windows": { "$ref": "#/definitions/steps" } }
+        }
+      ]
+    },
+    "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/step" } },
+
+    "step": {
+      "type": "object",
+      "required": ["type"],
+      "description": "A built-in action of the app, or applescript. Properties left out take the app's defaults. In string properties {{key}} inserts a field value, escaped for where it lands; a property that is only \"{{key}}\" takes the value with its type.",
+      "properties": {
+        "type": {
+          "enum": ["hotkey", "text", "open", "run", "media", "page", "led", "ledsAuto", "lang", "delay", "screenshot", "claude", "raycast", "applescript"]
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "hotkey" } } },
+          "then": {
+            "description": "Key combination. Needs the permission keyboard.",
+            "properties": {
+              "keys": { "type": "string", "description": "cmd+shift+4, ctrl, ⌘C. Physical keys: works with any keyboard layout." },
+              "mode": { "anyOf": [{ "enum": ["tap", "down", "up"] }, { "$ref": "#/definitions/placeholder" }], "description": "tap (default) presses and releases; down holds until an up of the same keys." },
+              "repeat": { "anyOf": [{ "type": "boolean" }, { "$ref": "#/definitions/placeholder" }], "description": "In hold: repeat the last key while the key is held." }
+            },
+            "propertyNames": { "enum": ["type", "keys", "mode", "repeat"] }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "text" } } },
+          "then": {
+            "description": "Types text. Needs the permission keyboard.",
+            "properties": { "text": { "type": "string" } },
+            "propertyNames": { "enum": ["type", "text"] }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "open" } } },
+          "then": {
+            "description": "Opens a link (needs open:<its scheme>) or a file or folder (needs read access to it). {{key}} inside a link is percent-encoded.",
+            "properties": { "target": { "type": "string" } },
+            "propertyNames": { "enum": ["type", "target"] }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "run" } } },
+          "then": {
+            "description": "Runs a shell command in the background. Needs the permission shell. {{key}} becomes one quoted argument.",
+            "properties": { "command": { "type": "string" } },
+            "propertyNames": { "enum": ["type", "command"] }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "media" } } },
+          "then": {
+            "description": "Media key.",
+            "required": ["key"],
+            "properties": { "key": { "anyOf": [{ "enum": ["playPause", "next", "prev", "volumeUp", "volumeDown", "mute"] }, { "$ref": "#/definitions/placeholder" }] } },
+            "propertyNames": { "enum": ["type", "key"] }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "page" } } },
+          "then": {
+            "description": "Switches the page of keys.",
+            "properties": { "to": { "type": "string", "description": "next (default), prev, first, or a page number from 1." } },
+            "propertyNames": { "enum": ["type", "to"] }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "led" } } },
+          "then": {
+            "description": "Indicator LED on the strip: lit on every page until turned off. In hold: lit while the key is held.",
+            "properties": {
+              "led": { "anyOf": [{ "type": "integer", "minimum": 0, "maximum": 5 }, { "$ref": "#/definitions/placeholder" }], "description": "1-5, or 0 for all five (default)." },
+              "mode": { "anyOf": [{ "enum": ["toggle", "on", "off"] }, { "$ref": "#/definitions/placeholder" }] },
+              "color": { "anyOf": [{ "$ref": "#/definitions/color" }, { "$ref": "#/definitions/placeholder" }] },
+              "color2": { "anyOf": [{ "$ref": "#/definitions/color" }, { "$ref": "#/definitions/placeholder" }], "description": "Second colour of blink and breathe." },
+              "pattern": { "anyOf": [{ "enum": ["solid", "blink", "breathe", "strobe", "run"] }, { "$ref": "#/definitions/placeholder" }] },
+              "ms": { "anyOf": [{ "type": "integer", "minimum": 0, "maximum": 65535 }, { "$ref": "#/definitions/placeholder" }], "description": "Period of the pattern." }
+            },
+            "propertyNames": { "enum": ["type", "led", "mode", "color", "color2", "pattern", "ms"] }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "ledsAuto" } } },
+          "then": { "description": "Turns off all indicators.", "propertyNames": { "enum": ["type"] } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "lang" } } },
+          "then": {
+            "description": "Input language (macOS).",
+            "properties": { "to": { "type": "string", "description": "next (default), last (like ⌃Space), or a layout id." } },
+            "propertyNames": { "enum": ["type", "to"] }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "delay" } } },
+          "then": {
+            "description": "Waits before the next step.",
+            "properties": { "ms": { "anyOf": [{ "type": "integer", "minimum": 0, "maximum": 10000 }, { "$ref": "#/definitions/placeholder" }] } },
+            "propertyNames": { "enum": ["type", "ms"] }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "screenshot" } } },
+          "then": {
+            "description": "Screenshot of a monitor into the person's screenshot folder or the clipboard.",
+            "properties": {
+              "monitor": { "type": "string", "description": "Empty (default): the monitor under the mouse." },
+              "to": { "anyOf": [{ "enum": ["file", "clipboard", "both"] }, { "$ref": "#/definitions/placeholder" }] }
+            },
+            "propertyNames": { "enum": ["type", "monitor", "to"] }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "claude" } } },
+          "then": {
+            "description": "Claude Code in a folder, in a new terminal window. Needs the permission shell.",
+            "properties": {
+              "folder": { "type": "string" },
+              "terminal": { "anyOf": [{ "enum": ["auto", "ghostty", "terminal"] }, { "$ref": "#/definitions/placeholder" }] },
+              "voice": { "anyOf": [{ "type": "boolean" }, { "$ref": "#/definitions/placeholder" }], "description": "In hold: dictate while the key is held." },
+              "key": { "type": "string", "description": "Claude Code's dictation key; space by default." }
+            },
+            "propertyNames": { "enum": ["type", "folder", "terminal", "voice", "key"] }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "raycast" } } },
+          "then": {
+            "description": "A Raycast command by its raycast:// link (macOS). Needs open:raycast.",
+            "properties": { "link": { "type": "string" }, "title": { "type": "string", "description": "Name for the window and the log." } },
+            "propertyNames": { "enum": ["type", "link", "title"] }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "applescript" } } },
+          "then": {
+            "description": "AppleScript inside tell application id \"<app>\" (macOS). Needs applescript:<app>. {{key}} becomes a quoted AppleScript string.",
+            "required": ["app", "script"],
+            "properties": {
+              "app": { "$ref": "#/definitions/bundleId", "description": "Bundle id of the program." },
+              "script": { "type": "string", "minLength": 1 },
+              "launch": { "anyOf": [{ "type": "boolean" }, { "$ref": "#/definitions/placeholder" }], "description": "Start the program if it is not running. Without it the step fails then." }
+            },
+            "propertyNames": { "enum": ["type", "app", "script", "launch"] }
+          }
+        }
+      ]
+    },
+
+    "fieldCommon": {
+      "type": "object",
+      "required": ["key", "type", "label"],
+      "properties": {
+        "key": { "$ref": "#/definitions/fieldKey" },
+        "label": { "$ref": "#/definitions/text" },
+        "hint": { "$ref": "#/definitions/text", "description": "One line under the field." },
+        "required": { "type": "boolean", "description": "The action is not run until the field is filled." },
+        "os": { "$ref": "#/definitions/osList", "description": "Show the field only on these systems." }
+      }
+    },
+    "actionField": {
+      "allOf": [
+        { "$ref": "#/definitions/fieldCommon" },
+        { "properties": { "type": { "enum": ["text", "number", "toggle", "select", "folder", "file", "color", "hotkey", "led"] } } },
+        { "$ref": "#/definitions/fieldRules" }
+      ]
+    },
+    "settingsField": {
+      "allOf": [
+        { "$ref": "#/definitions/fieldCommon" },
+        { "properties": { "type": { "enum": ["text", "number", "toggle", "select", "folder", "file", "color", "hotkey", "led", "secret", "oauth"] } } },
+        { "$ref": "#/definitions/fieldRules" }
+      ]
+    },
+    "option": {
+      "type": "object",
+      "required": ["value", "label"],
+      "additionalProperties": false,
+      "properties": { "value": { "type": "string" }, "label": { "$ref": "#/definitions/text" }, "hint": { "$ref": "#/definitions/text" } }
+    },
+    "fieldRules": {
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "text" } } },
+          "then": {
+            "properties": { "default": { "type": "string" }, "placeholder": { "$ref": "#/definitions/text" }, "multiline": { "type": "boolean" } },
+            "propertyNames": { "enum": ["key", "type", "label", "hint", "required", "os", "default", "placeholder", "multiline"] }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "number" } } },
+          "then": {
+            "properties": {
+              "default": { "type": "number" }, "min": { "type": "number" }, "max": { "type": "number" },
+              "step": { "type": "number", "exclusiveMinimum": 0 }, "unit": { "$ref": "#/definitions/text", "description": "Shown after the number: ms, %." }
+            },
+            "propertyNames": { "enum": ["key", "type", "label", "hint", "required", "os", "default", "min", "max", "step", "unit"] }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "toggle" } } },
+          "then": {
+            "properties": { "default": { "type": "boolean" } },
+            "propertyNames": { "enum": ["key", "type", "label", "hint", "required", "os", "default"] }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "select" } } },
+          "then": {
+            "required": ["options"],
+            "properties": {
+              "options": {
+                "description": "Fixed choices, or { \"list\": name } — a list the code builds (definePlugin({ lists })).",
+                "anyOf": [
+                  { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/option" } },
+                  { "type": "object", "required": ["list"], "additionalProperties": false, "properties": { "list": { "$ref": "#/definitions/listName" } } }
+                ]
+              },
+              "default": { "type": "string" },
+              "custom": { "type": "boolean", "description": "The person may also type a value that is not in the list." },
+              "placeholder": { "$ref": "#/definitions/text" }
+            },
+            "propertyNames": { "enum": ["key", "type", "label", "hint", "required", "os", "options", "default", "custom", "placeholder"] }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "folder" } } },
+          "then": {
+            "properties": { "access": { "enum": ["read", "write"], "description": "The plugin may read (or also write) files in the folder the person picked." } },
+            "propertyNames": { "enum": ["key", "type", "label", "hint", "required", "os", "access"] }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "file" } } },
+          "then": {
+            "properties": {
+              "access": { "enum": ["read", "write"], "description": "The plugin may read (or also write) the file the person picked." },
+              "extensions": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[A-Za-z0-9]+$" }, "description": "Without dots: [\"md\", \"txt\"]." }
+            },
+            "propertyNames": { "enum": ["key", "type", "label", "hint", "required", "os", "access", "extensions"] }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "color" } } },
+          "then": {
+            "properties": { "default": { "$ref": "#/definitions/color" } },
+            "propertyNames": { "enum": ["key", "type", "label", "hint", "required", "os", "default"] }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "hotkey" } } },
+          "then": {
+            "properties": { "default": { "type": "string", "description": "cmd+shift+k" } },
+            "propertyNames": { "enum": ["key", "type", "label", "hint", "required", "os", "default"] }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "led" } } },
+          "then": {
+            "properties": { "default": { "type": "integer", "minimum": 0, "maximum": 5, "description": "1-5, or 0 for all five." } },
+            "propertyNames": { "enum": ["key", "type", "label", "hint", "required", "os", "default"] }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "secret" } } },
+          "then": {
+            "description": "Password or API key, kept in the Keychain (Credential Manager on Windows). Code reads it with sd.secrets.get(key).",
+            "properties": { "placeholder": { "$ref": "#/definitions/text" } },
+            "propertyNames": { "enum": ["key", "type", "label", "hint", "required", "os", "placeholder"] }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "oauth" } } },
+          "then": {
+            "description": "Sign-in button: OAuth 2.0 authorization code with PKCE in the browser; tokens in the Keychain. Code gets a token with sd.oauth.token(key).",
+            "required": ["authorizeUrl", "tokenUrl", "clientId"],
+            "properties": {
+              "authorizeUrl": { "type": "string", "pattern": "^https://" },
+              "tokenUrl": { "type": "string", "pattern": "^https://", "description": "Its host must be in a net: permission." },
+              "clientId": { "type": "string", "minLength": 1, "description": "May be {{key}} of another settings field." },
+              "scopes": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+              "params": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Extra query parameters for the authorize URL; values may contain {{key}}." }
+            },
+            "propertyNames": { "enum": ["key", "type", "label", "hint", "required", "os", "authorizeUrl", "tokenUrl", "clientId", "scopes", "params"] }
+          }
+        }
+      ]
+    }
+  }
+}

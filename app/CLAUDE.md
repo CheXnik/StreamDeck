@@ -6,12 +6,13 @@
 
 ## Проект целиком
 
-Один git-репозиторий на весь проект — в корне `~/Projects/StreamDeck/` (ветка `main`). В нём три части:
+Один git-репозиторий на весь проект — в корне `~/Projects/StreamDeck/` (ветка `main`). В нём четыре части:
 
 | папка | что это |
 |---|---|
 | `app/` (здесь) | программа: Rust (`src-tauri/`) + окно `src/` (TypeScript, Preact, Vite; 3D-вид — three.js) |
 | `../firmware/` | прошивка платы, PlatformIO + Arduino; см. `../firmware/CLAUDE.md` |
+| `../sdk/` | плагины Deckling: `PLUGINS.md` (главный источник правды, по-английски), типы API `src/api.ts`, `manifest.schema.json`. В программе плагинов пока нет (план — `../claude-docs/plans/plugins.md`) |
 | `../3d models/` | корпус, колпачки, форма под светодиоды (`.sc` — SolidCraft, `.3mf`, `.stl`); `StreamDeck-ui.sc` — сборка для окна |
 
 У `firmware/` и `app/` свои `.gitignore` (сборка, кэши), общий — в корне.
@@ -560,3 +561,5 @@ CSS у каждого компонента свой, собирает Vite. Ра
 - Новое действие: вариант `Action` в `config.rs` (+ `describe()`), выполнение в `actions.rs`, тест разбора JSON в `config.rs`;
   `cargo test` (тип в `src/gen/`), в окне — `ACTIONS`, `ACT_GROUPS`, `ACT_INFO`, `newAction`, `describe` в `src/lib/actions.ts`
   и редактор в `src/keys/bodies/`. Без редактора `npm run check` не пропустит: `newAction` перечисляет все типы.
+  Новое действие — это и новый шаг шаблонов плагинов: добавить его в `../sdk/manifest.schema.json` (`step`, с теми же
+  значениями по умолчанию и вариантами) и решить, какое разрешение нужно плагину (таблица «Steps» в `../sdk/PLUGINS.md`).

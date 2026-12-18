@@ -1,0 +1,18 @@
+{
+  // Type check of the SDK, before it has its own package (stage 5):
+  //   app/node_modules/.bin/tsc -p sdk
+  // Same settings as plugin code: only ECMAScript and the runtime globals of src/globals.d.ts, no DOM, no Node.
+  "compilerOptions": {
+    "target": "es2022",
+    "lib": ["es2023"],
+    "types": [],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noUnusedLocals": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "noEmit": true
+  },
+  "include": ["src"]
+}
