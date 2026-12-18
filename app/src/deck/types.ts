@@ -33,8 +33,8 @@ export interface DeckView {
   onSnapshot: ((url: string, mode: string, w: number, h: number) => void) | null;
   /** нужен ли снимок кадра сейчас; нет - вид его и не снимает */
   shotWanted: (() => boolean) | null;
-  /** снять кадр сейчас (окно прячут), если он изменился - ответ придёт в onSnapshot */
-  snapshot(): void;
+  /** снять кадр сейчас (окно прячут), если он изменился - ответ придёт в onSnapshot. Обещание - снят и отдан */
+  snapshot(): Promise<void>;
   setView(name: string, ms?: number): void;
   setFree(f: Free, ms?: number): void;
   resetView(): void;

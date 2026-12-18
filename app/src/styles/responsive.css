@@ -50,4 +50,7 @@
   .wtabs{grid-template-columns:repeat(2,1fr)}
   .ltabs{gap:18px}.ltabs button{font-size:16px}#logTools .ib{width:36px}
   .ib{width:40px;height:40px}.ah{grid-template-columns:26px minmax(0,1fr) auto}
+  /* с кнопками окна Windows всё не влезает - без значка программы, кнопки уже */
+  :root.win .bar{grid-template-columns:auto 1fr;padding:0 0 0 8px}:root.win .brand{display:none}
+  :root.win .state{margin-right:116px}.wbtns button{width:38px}
 }

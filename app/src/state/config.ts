@@ -26,6 +26,9 @@ export function save(now?: boolean): Promise<void> | undefined {
   return undefined;
 }
 
+/** Дослать правку, которая ещё ждёт своих 250 мс (окно закрывают) */
+export async function saveWaiting(): Promise<void> { if (saveT) await saveNow(); }
+
 // ---------- отмена правок ----------
 let snap = '', past: string[] = [], future: string[] = [];
 /** Сколько шагов можно отменить и вернуть - для кнопок в шапке */
@@ -35,6 +38,14 @@ const paint = () => { history.value = { undo: past.length, redo: future.length }
 /** Настройки пришли от программы: с них начинается история правок */
 export function startHistory(c: Config): void {
   snap = JSON.stringify(c);
+}
+
+/** История правок строкой: на Windows закрытое окно уничтожается, и её хранит программа (state/window.ts) */
+export const packHistory = (): string => JSON.stringify({ past, future });
+export function unpackHistory(s: string): void {
+  if (!s) return;
+  ({ past, future } = JSON.parse(s));
+  paint();
 }
 
 function remember(): void {

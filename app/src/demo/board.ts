@@ -248,7 +248,7 @@ export function installDemo(): void {
         configPath: '~/Library/Application Support/local.streamdeck.host/config.json',
         shotFolder: '~/Pictures/Screenshots', logDir: '~/Library/Logs/local.streamdeck.host', version: '0.9.3',
         firmware: { fw: FWID, built: Date.now() - 2 * 3600e3, size: 1218560 },
-        glass: window.__DEMO_OPTS?.glass ?? 'demo', titlebar: '', plugins: clone(plugins()),
+        glass: window.__DEMO_OPTS?.glass ?? 'demo', titlebar: '', keep: '', plugins: clone(plugins()),
         pluginStates: nowAll().map(uid => ({ uid, plugin: SPOTIFY, state: nowState() })),
         pluginRuntime: [{ id: SPOTIFY, running: true, paused: null }, { id: COUNTER, running: true, paused: null }],
         dev: clone(dev),

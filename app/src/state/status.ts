@@ -6,18 +6,19 @@ import { inApp, invoke, listen } from '../api/tauri';
 import type { KeyNote } from '../gen/KeyNote';
 import type { LogLine } from '../gen/LogLine';
 import type { Status } from '../gen/Status';
-import { deckView, loadView, waiting } from '../deck/view';
+import { deckView, loadView, viewNow, waiting } from '../deck/view';
 import { NUM_KEYS, store } from '../lib/platform';
 import { toast } from '../ui/toast';
 import { autostart, C, config, down, held, info, programLog, status } from './app';
 import { refreshPorts } from './board';
 import { readBoard } from './boardlog';
 import { fixUids } from '../lib/plugins';
-import { save, startHistory } from './config';
-import { applyBlur, applyGlass, glassMode } from './glass';
+import { save, startHistory, unpackHistory } from './config';
+import { setGlass } from './glass';
 import { catalog, devMode, onPluginLog, onPluginState, pluginRuntime, setPluginStates, setPlugins, showPlugin, takeOpened } from './plugins';
 import { selectKey, typing } from './nav';
 import { key, logTab, openAct, sel, tab } from './ui';
+import { closing, showDrawn, winButtons } from './window';
 
 export function onStatus(s: Status): void {
   const prev = status.peek();
@@ -74,11 +75,13 @@ export async function start(): Promise<void> {
   await listen('catalog', c => { catalog.value = c; });
   await listen('opened', () => void takeOpened());
   await listen('music', c => { if (status.peek().music) deckView.peek()?.setLeds(c); });
+  await listen('closing', () => void closing());
   const st = await invoke('get_state');
   // у каждого действия плагина - свой uid (файл правили руками, старая копия кнопки): поправить до начала истории
   // правок, иначе ⌘Z вернул бы пустые; поправили - сохранить
   const fixed = fixUids(st.config);
   startHistory(st.config);
+  unpackHistory(st.keep);   // окно закрывали и открыли снова (Windows) - история отмены на месте
   status.value = st.status;
   programLog.value = st.log;
   info.value = { configPath: st.configPath, shotFolder: st.shotFolder, logDir: st.logDir, version: st.version, firmware: st.firmware };
@@ -90,10 +93,9 @@ export async function start(): Promise<void> {
   document.documentElement.classList.toggle('fake', fake);
   store.set('tl', tl ? '1' : '');
   store.set('fake', fake ? '1' : '');
-  glassMode.value = st.glass === 'native' || st.glass === 'demo' ? st.glass : '';
-  store.set('glassMode', glassMode.value);
-  applyGlass();
-  applyBlur(true);
+  winButtons(st.titlebar === 'windows');
+  setGlass(st.glass);
+  await listen('glass', setGlass);   // Windows: включили или выключили «Эффекты прозрачности»
   sel.value = st.status.connected && st.status.page < st.config.pages.length ? st.status.page : 0;
   const k = store.get('key') === '' ? 1 : +store.get('key') || 0;   // последняя открытая кнопка; первый запуск - первая
   key.value = k > NUM_KEYS ? 1 : k;
@@ -105,6 +107,7 @@ export async function start(): Promise<void> {
   config.value = st.config;            // окно рисует настройки с этого момента
   if (fixed) save();
   loadView();
+  if (st.titlebar === 'windows') void showDrawn().then(viewNow); else viewNow();
   refreshPorts();
   if (tab.peek() === 'log' && logTab.peek() === 'board') readBoard();
   invoke('get_autostart').then(v => { autostart.value = v; });

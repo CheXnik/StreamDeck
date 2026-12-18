@@ -22,7 +22,8 @@ description: >-
 
 ## Где журналы
 
-Папка: `~/Library/Logs/local.streamdeck.host/`. В окне программы — «Журнал» → значок папки.
+Папка: `~/Library/Logs/local.streamdeck.host/`, на Windows — `%LOCALAPPDATA%\local.streamdeck.host\logs\` (скрипту указать её:
+`logscan.py --dir "$LOCALAPPDATA/local.streamdeck.host/logs" sessions`, с `PYTHONUTF8=1`). В окне программы — «Журнал» → значок папки.
 
 | файл | что внутри |
 |---|---|

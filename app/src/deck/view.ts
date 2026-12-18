@@ -4,7 +4,7 @@
 // Ракурс зависит от вкладки и раздела настроек (moveCamera). Цвета корпуса и кнопок - в настройках (look)
 import { effect, signal } from '@preact/signals';
 import { sectionMeta } from '../board/sections';
-import { store } from '../lib/platform';
+import { MAC, store } from '../lib/platform';
 import { C, config, rev, status } from '../state/app';
 import { pickKey } from '../state/nav';
 import { section, tab, viewMode } from '../state/ui';
@@ -24,7 +24,7 @@ store.remove('deckShot:3d', 'deckShot:top', 'deckShot3', 'deckShot4', 'deckShot5
 
 /** Снимок последнего кадра: при запуске программы он виден сразу, пока 3D готовится. Годится, только если открыта
  *  та же вкладка и окно того же размера */
-function cachedShot(): string {
+export function cachedShot(): string {
   try {
     const s = JSON.parse(store.get(SHOT_KEY) || 'null'), r = document.getElementById('stage')!.getBoundingClientRect();
     return s && tab.value === 'keys' && s.mode === (viewMode.value === 'top' ? 'top' : 'home') && Math.abs(s.w - r.width) < 3 && Math.abs(s.h - r.height) < 3 ? s.url : '';
@@ -33,10 +33,18 @@ function cachedShot(): string {
 
 let loading: Promise<DeckView> | null = null;
 
-/** 3D-вид начинает грузиться сразу, вместе со страницей, а не после настроек от программы */
+/** Начать грузить 3D сейчас - там, где оно ждёт показа окна (startView) */
+export let viewNow = (): void => {};
+
+/** 3D-вид начинает грузиться сразу, вместе со страницей, а не после настроек от программы. На Windows - наоборот, когда
+ *  окно уже показано (start → viewNow): там оно создаётся заново при каждом открытии, а 3D занимает страницу на ~0,7 с,
+ *  и панели ждали бы его вместе с человеком. Пока 3D нет - снимок прошлого раза */
 export function startView(): void {
-  const shot = cachedShot();
-  loading = import('./deck3d').then(m => m.createDeckView({ model: '/model/streamdeck.glb', shot }));
+  const load = () => {
+    const shot = cachedShot();
+    return import('./deck3d').then(m => m.createDeckView({ model: '/model/streamdeck.glb', shot }));
+  };
+  loading = MAC ? load() : new Promise<void>(r => { viewNow = r; }).then(load);
   loading.catch(() => {});   // ошибку разберёт loadView
 }
 
@@ -51,7 +59,7 @@ export async function loadView(): Promise<void> {
     v.onSnapshot = (url, mode, w, h) => { if (tab.peek() === 'keys') store.set(SHOT_KEY, JSON.stringify({ url, mode, w, h })); };
     v.shotWanted = () => tab.peek() === 'keys';   // снимок нужен только «Кнопкам»: с них окно и открывается
     // окно закрыли (оно прячется в трей) - снять кадр сейчас: его уже не видно, и рывка от снимка тоже
-    document.addEventListener('visibilitychange', () => { if (document.hidden) v.snapshot(); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) void v.snapshot(); });
     const S = status.peek();
     v.setDots(S.dots);
     v.setPlugged(!!(S.connected || S.asleep || S.port));

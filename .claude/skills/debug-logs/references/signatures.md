@@ -87,3 +87,13 @@
   (`Store.cpp`) разошлись. `settings NOT saved to flash` у платы — не записалось во флеш.
 - `the board did not go to sleep` — после `sleep` плата осталась на связи дольше 5 с; `sleep refused: …` — плата не на связи
   или прошивка старше протокола 6.
+
+## Окно на Windows (цель `app`)
+- `window opened in N ms` — сколько человек ждал окно. Наготове — ~12 мс, с нуля — ~350, первый запуск новой версии — до ~800.
+  Заметно больше — что-то снова грузится до показа (`app/CLAUDE.md`, «Windows: окно есть, только когда нужно»).
+- `window kept ready for 5 s` → `window destroyed` — окно закрыли, и оно выгрузилось: так и должно быть. `window prepared in advance` —
+  навели мышь на значок в трее.
+- `the page was not drawn in time` — страница не загрузилась за 2 с, окно показано как есть: в нём ищи ошибку.
+  `the page did not answer in time` — зависла при закрытии: последняя правка (250 мс) могла не сохраниться.
+- `windows transparency effects changed: glass is off` — прозрачность выключили в самой Windows.
+  `window glass is not available` — Windows 10 или слой не создался: панели сплошные.

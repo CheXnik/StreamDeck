@@ -9,4 +9,4 @@ import type { PluginRuntime } from "./PluginRuntime";
 import type { PluginStateNote } from "./PluginStateNote";
 import type { Status } from "./Status";
 
-export type Snapshot = { config: Config, status: Status, log: Array<LogLine>, configPath: string, shotFolder: string, logDir: string, version: string, firmware: Firmware | null, glass: string, titlebar: string, plugins: Array<PluginInfo>, pluginStates: Array<PluginStateNote>, pluginRuntime: Array<PluginRuntime>, dev: DevMode, catalog: CatalogState, };
+export type Snapshot = { config: Config, status: Status, log: Array<LogLine>, configPath: string, shotFolder: string, logDir: string, version: string, firmware: Firmware | null, glass: string, titlebar: string, plugins: Array<PluginInfo>, pluginStates: Array<PluginStateNote>, pluginRuntime: Array<PluginRuntime>, dev: DevMode, catalog: CatalogState, keep: string, };

@@ -685,8 +685,8 @@ export async function createDeckView({ model, accent = '#ff6a2b', shot = '' }: {
     onSnapshot: null,
     /** нужен ли снимок кадра сейчас (функция окна); нет - вид его и не снимает */
     shotWanted: null,
-    /** снять кадр для следующего запуска сейчас (окно прячут), если он изменился - ответ придёт в onSnapshot */
-    snapshot() { snapshot(); },
+    /** снять кадр для следующего запуска сейчас (окно прячут), если он изменился - ответ придёт в onSnapshot. Обещание - снят и отдан */
+    async snapshot() { await snapshot(); },
     /** ракурс: home, top, strip, usb, inside (см. VIEWS) */
     setView(name, ms = 850) {
       const to: ViewName = name in VIEWS ? name as ViewName : 'home';
@@ -870,7 +870,7 @@ export async function createDeckView({ model, accent = '#ff6a2b', shot = '' }: {
   const looks = () => [viewName, W, H, free.l, free.r, plugged, caseMat.color.getHex(),
     ...keys.map(k => k.drawn + k.mesh.material.color.getHex() + (k.frame.visible ? (k.mark.visible ? 's' : 'h') : '')),
     ...leds.map(l => l.sig)].join('|');
-  function snapshot() {
+  async function snapshot(): Promise<void> {
     clearTimeout(shotTimer);
     if (!api.onSnapshot || !now3 || W < 2 || H < 2 || touched || tween || !(viewName === 'home' || viewName === 'top')) return;
     if (api.shotWanted && !api.shotWanted()) return;
@@ -890,12 +890,13 @@ export async function createDeckView({ model, accent = '#ff6a2b', shot = '' }: {
     const view = viewName, put = (url: string) => { try { api.onSnapshot!(url, view, w, h); } catch (e) { /* нет места - обойдёмся без снимка */ } };
     // JPEG - не в этой задаче, где можно: Chrome сжимает его в фоне, WebKit - не дольше, чем toDataURL
     if (!c.toBlob) return put(c.toDataURL('image/jpeg', 0.86));
-    c.toBlob(b => {
-      if (!b) return;
+    return new Promise<void>(done => c.toBlob(b => {
+      if (!b) return done();
       const fr = new FileReader();
-      fr.onload = () => put(fr.result as string);
+      fr.onload = () => { put(fr.result as string); done(); };
+      fr.onerror = () => done();
       fr.readAsDataURL(b);
-    }, 'image/jpeg', 0.86);
+    }, 'image/jpeg', 0.86));
   }
   function snapshotLater() {
     clearTimeout(shotTimer);

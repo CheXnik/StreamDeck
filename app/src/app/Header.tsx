@@ -1,5 +1,6 @@
 // ================================================ // ШАПКА
-// Значок и название, отменить/вернуть правку, вкладки, связь с платой (щелчок - раздел «Подключение»), луна сна
+// Значок и название, отменить/вернуть правку, вкладки, связь с платой (щелчок - раздел «Подключение»), луна сна;
+// на Windows в правом углу - кнопки окна (WinButtons)
 import { C, config, status } from '../state/app';
 import { sleepBoard, sleepState } from '../state/board';
 import { history, redo, undo } from '../state/config';
@@ -8,6 +9,7 @@ import { updates } from '../state/plugins';
 import { tab, type Tab } from '../state/ui';
 import { MAC } from '../lib/platform';
 import { Icon } from '../ui/Icon';
+import { WinButtons } from './WinButtons';
 import './Header.css';
 
 const TABS: [Tab, string, number][] = [['keys', 'Кнопки', 1], ['dev', 'Настройки', 2], ['log', 'Журнал', 3], ['plug', 'Плагины', 4]];
@@ -35,6 +37,7 @@ export function Header() {
         {ready ? <Conn /> : <button class="conn" id="connChip"><span class="led" id="dot" /><span id="connText">Нет платы</span></button>}
         <Moon ready={ready} />
       </div>
+      <WinButtons />
     </header>
   );
 }

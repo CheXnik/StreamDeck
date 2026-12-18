@@ -1,6 +1,6 @@
 [package]
 name = "streamdeck"
-version = "0.18.1"
+version = "0.19.0"
 description = "Программа для StreamDeck на ESP32-C3: бинды кнопок по страницам, подсветка"
 edition = "2021"
 
@@ -31,13 +31,20 @@ getrandom = "0.3"                                     # OAuth PKCE, crypto.getRa
 [dev-dependencies]
 jsonschema = { version = "0.66", default-features = false }   # тест: проверка манифеста в plugins.rs согласна с sdk/manifest.schema.json
 
-# Снимок экрана на Windows: DXGI Desktop Duplication (COM) и названия мониторов; реестр - есть ли программа плагина
-# (схема ссылок). Крейт уже был в сборке через Tauri
+# Windows: снимок экрана (DXGI Desktop Duplication, COM), названия мониторов, стекло окна; реестр - есть ли программа
+# плагина (схема ссылок). Крейт уже был в сборке через Tauri
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
+    "Foundation",
+    "Graphics_Effects",
+    "System",
+    "UI_Composition_Desktop",
+    "UI_ViewManagement",
     "Win32_Foundation",
+    "Win32_Graphics_Direct2D_Common",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dwm",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
@@ -46,9 +53,14 @@ windows = { version = "0.62", features = [
     "Win32_Security_Credentials",
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
+    "Win32_System_WinRT_Composition",
+    "Win32_System_WinRT_Graphics_Direct2D",
     "Win32_UI_HiDpi",
     "Win32_UI_WindowsAndMessaging",
 ] }
+windows-core = "0.62"                                 # из семейства windows: макрос implement, списки и векторы WinRT
+windows-collections = "0.3"
+windows-numerics = "0.3"
 
 # Снимок экрана на macOS: ScreenCaptureKit, CoreGraphics, названия мониторов из AppKit. Семейство objc2 уже было
 # в сборке через Tauri; новый только objc2-screen-capture-kit (из того же семейства)

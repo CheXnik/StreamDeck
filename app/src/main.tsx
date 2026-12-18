@@ -7,6 +7,7 @@ import './styles/tokens.css';
 import './styles/base.css';
 import './app/App.css';
 import './app/Header.css';
+import './app/WinButtons.css';
 import './ui/controls.css';
 import './keys/pages.css';
 import './keys/editor.css';

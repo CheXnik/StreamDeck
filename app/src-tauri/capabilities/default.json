@@ -1,7 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Окно настроек: свои команды программы и события (status, key, log); окно таскают за шапку (data-tauri-drag-region)",
+  "description": "Окно настроек: свои команды программы и события (status, key, log, glass); окно таскают за шапку (data-tauri-drag-region); на Windows кнопки окна рисует страница",
   "windows": ["main"],
-  "permissions": ["core:default", "core:window:allow-start-dragging"]
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close"
+  ]
 }

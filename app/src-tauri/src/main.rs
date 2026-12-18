@@ -20,6 +20,8 @@ mod deck;
 mod dev;
 mod diag;
 mod flash;
+#[cfg(windows)]
+mod glass_win;
 mod host;
 mod hotkey;
 mod lang;
@@ -37,6 +39,8 @@ mod shot;
 mod sound;
 mod state;
 mod thumb;
+#[cfg(windows)]
+mod window_win;
 
 use actions::{At, Hold, Job, MainThread, Reply, Trigger};
 use config::{Action, Config};
@@ -88,13 +92,14 @@ struct Snapshot {
     log_dir: String,
     version: &'static str,
     firmware: Option<flash::Bundled>, // прошивка платы, вложенная в программу (None - сборка без неё)
-    glass: &'static str,              // "native" - окно прозрачное, шапка и панели стеклом; "" - сплошные
-    titlebar: &'static str,           // "overlay" - кнопки окна macOS лежат поверх страницы; "" - обычная шапка системы
+    glass: &'static str, // "native" - окно прозрачное, шапка и панели стеклом; "off" - прозрачность выключена в Windows; "" - сплошные
+    titlebar: &'static str, // "overlay" - кнопки окна macOS лежат поверх страницы; "windows" - кнопки окна рисует страница; "" - шапка системы
     plugins: Vec<plugins::PluginInfo>, // установленные плагины (plugins.rs)
     plugin_states: Vec<plugin_host::PluginStateNote>, // состояния экземпляров на кнопках (подпись, картинка)
     plugin_runtime: Vec<plugin_host::PluginRuntime>,  // процессы плагинов: работают, на паузе
     dev: dev::DevMode,                                // режим разработчика плагинов: включён ли, какие папки
     catalog: catalog::CatalogState,                   // каталог плагинов: что можно поставить и обновить
+    keep: String, // что страница сохранила, когда окно закрывали (Windows: там окно уничтожается, window_win.rs)
 }
 
 fn main_window(app: &AppHandle) -> Option<&tauri::utils::config::WindowConfig> {
@@ -103,15 +108,23 @@ fn main_window(app: &AppHandle) -> Option<&tauri::utils::config::WindowConfig> {
 
 // Прозрачно ли окно: в tauri.conf.json у него transparent - тогда сквозь шапку и панели видно, что за окном (обои,
 // другие окна), размытое: силу размытия ставит окно командой set_blur. Берётся из настроек окна, чтобы окно и страница
-// не разошлись. Только macOS: на Windows прозрачное окно не проверено - там панели сплошные
+// не разошлись. Windows 11 - слоем glass_win.rs; "off" - там выключены «Эффекты прозрачности», тогда панели сплошные
 fn glass(app: &AppHandle) -> &'static str {
-    let on = main_window(app).is_some_and(|w| w.transparent);
-    if cfg!(target_os = "macos") && on { "native" } else { "" }
+    #[cfg(windows)]
+    return window_win::glass(app);
+    #[cfg(not(windows))]
+    {
+        let on = main_window(app).is_some_and(|w| w.transparent);
+        if cfg!(target_os = "macos") && on { "native" } else { "" }
+    }
 }
 
 // Кнопки окна macOS поверх страницы (titleBarStyle: Overlay): тогда окно кладёт боковую панель во всю высоту, а кнопки
-// окна - на неё, как в программах Apple. На Windows стиль шапки ни на что не влияет - там шапка системы, как была
+// окна - на неё, как в программах Apple. На Windows системной шапки нет (window_win.rs): кнопки окна рисует страница
 fn titlebar(app: &AppHandle) -> &'static str {
+    if cfg!(windows) {
+        return "windows";
+    }
     let on = main_window(app).is_some_and(|w| w.decorations && w.title_bar_style == tauri::TitleBarStyle::Overlay);
     if cfg!(target_os = "macos") && on { "overlay" } else { "" }
 }
@@ -132,10 +145,18 @@ fn set_blur(window: tauri::WebviewWindow, radius: u32) -> Result<(), String> {
         }
         err
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        let _ = window;
+        glass_win::set_blur(radius.min(100)).map_err(|e| {
+            diag::warn("app", format!("window blur failed: {e}"));
+            format!("Windows не дала размыть окно: {}", e.message())
+        })
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = (window, radius);
-        Err("Размытие окна есть только на macOS".into())
+        Err("Размытие окна есть только на macOS и Windows".into())
     }
 }
 
@@ -154,6 +175,14 @@ fn glass_setup(app: &AppHandle) {
     let Some(w) = app.get_webview_window("main") else { return };
     let _ = w.set_background_color(Some(tauri::window::Color(0, 0, 0, 1)));
     let _ = blur_behind(&w, BLUR_START);
+}
+
+// «Открыть настройки Windows» в «Оформлении»: Персонализация → Цвета, там «Эффекты прозрачности»
+#[tauri::command]
+fn open_transparency_settings(app: State<'_, App>) {
+    let actions = vec![Action::Open { target: "ms-settings:colors".into() }];
+    let at = At { key: 0, page: app.hosts.page() + 1, trigger: Trigger::Tap }; // не с кнопки: номера кнопок - 1..6
+    let _ = app.jobs.send(Job { actions, what: "Настройки прозрачности".into(), hold: Hold::No, at, reply: Reply::default() });
 }
 
 #[cfg(target_os = "macos")]
@@ -202,7 +231,32 @@ fn get_state(handle: AppHandle, app: State<'_, App>) -> Snapshot {
         plugin_runtime: app.hosts.runtime(),
         dev: app.dev.get(),
         catalog: app.catalog.state(),
+        #[cfg(windows)]
+        keep: window_win::kept(),
+        #[cfg(not(windows))]
+        keep: String::new(),
     }
+}
+
+// Windows: страница нарисована - окно можно показать (window_win.rs)
+#[tauri::command]
+async fn window_ready(app: AppHandle) {
+    #[cfg(windows)]
+    {
+        window_win::ready(&app);
+        show_plugin(&app.state::<App>());
+    }
+    #[cfg(not(windows))]
+    let _ = app;
+}
+
+// Windows: окно закрыли, и страница дослала всё несохранённое (событие closing)
+#[tauri::command]
+async fn close_window(app: AppHandle, keep: String) {
+    #[cfg(windows)]
+    window_win::finish(&app, keep);
+    #[cfg(not(windows))]
+    let _ = (app, keep);
 }
 
 // Мониторы для действия «Скриншот», слева направо. Без async: на macOS названия мониторов даёт только главный поток
@@ -453,6 +507,15 @@ fn dev_plugin_id(folder: &std::path::Path) -> String {
     plugins::list().into_iter().find(|p| p.dev.as_deref() == Some(f.as_str())).map_or_else(|| plugins::dev_key(folder), |p| p.id)
 }
 
+/// Какой плагин показать окну: на Windows окна может ещё не быть, и событие, посланное сразу, пропало бы
+static SHOW_PLUGIN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn show_plugin(app: &App) {
+    if let Some(id) = SHOW_PLUGIN.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        app.hub.send(UiEvent::ShowPlugin(id));
+    }
+}
+
 /// Второй запуск программы (deckling dev) или первый с такими аргументами: подключить или перечитать папку
 fn dev_arg(handle: &AppHandle, arg: dev::DevArg) {
     let Some(app) = handle.try_state::<App>() else { return }; // программа ещё запускается
@@ -466,7 +529,12 @@ fn dev_arg(handle: &AppHandle, arg: dev::DevArg) {
                         app.hub.log(Level::Warn, format!("Папка плагина {} подключена, но режим разработчика выключен — включи его на вкладке «Плагины»", folder.display()));
                     }
                     show_window(handle);
-                    app.hub.send(UiEvent::ShowPlugin(dev_plugin_id(&folder)));
+                    *SHOW_PLUGIN.lock().unwrap_or_else(|e| e.into_inner()) = Some(dev_plugin_id(&folder));
+                    #[cfg(windows)]
+                    if !window_win::loaded(handle) {
+                        return; // окно только создаётся: страница услышит, когда загрузится (window_ready)
+                    }
+                    show_plugin(&app);
                 }
                 Err(e) => app.hub.log(Level::Error, format!("Папка плагина не подключилась: {e}")),
             }
@@ -799,6 +867,9 @@ fn no_app_nap() {
 
 // ================================================ // ОКНО И ТРЕЙ
 fn show_window(app: &AppHandle) {
+    #[cfg(windows)]
+    window_win::open(app);
+    #[cfg(not(windows))]
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
@@ -824,6 +895,15 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }
+    #[cfg(windows)]
+    {
+        tray = tray.on_tray_icon_event(|tray, event| {
+            // не только Enter: мышь проскочила по значку быстро - следующее наведение придёт уже как Move
+            if !matches!(event, tauri::tray::TrayIconEvent::Leave { .. }) {
+                window_win::warm(tray.app_handle());
+            }
+        });
+    }
     tray.build(app)?;
     Ok(())
 }
@@ -836,6 +916,11 @@ fn main() {
         let dir = args.get(2).map(PathBuf::from).unwrap_or_default();
         std::process::exit(host::main(&dir));
     }
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut context = tauri::generate_context!();
+    // Windows: окно создаётся, когда его открывают (window_win.rs), а не при запуске
+    #[cfg(windows)]
+    context.config_mut().app.windows.iter_mut().for_each(|w| w.create = false);
     tauri::Builder::default()
         // второй запуск (например, ещё раз из Launchpad) не дерётся за порт, а показывает окно первого
         // deckling dev запускает программу ещё раз с папкой разработки: её - первой копии, окно не показывать
@@ -969,8 +1054,17 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            #[cfg(windows)]
+            match event {
+                WindowEvent::ScaleFactorChanged { .. } => glass_win::rescale(),
+                WindowEvent::Destroyed => window_win::destroyed(window.app_handle()),
+                _ => {}
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close(); // окно прячется, а программа продолжает слушать плату
+                #[cfg(windows)]
+                window_win::closing(window); // а потом и уничтожается
+                #[cfg(not(windows))]
                 let _ = window.hide();
                 window.app_handle().state::<App>().hosts.window(false);
             }
@@ -979,6 +1073,9 @@ fn main() {
             get_state,
             save_config,
             set_blur,
+            window_ready,
+            close_window,
+            open_transparency_settings,
             test_actions,
             set_page,
             set_fill,
@@ -1019,7 +1116,7 @@ fn main() {
             catalog_download,
             opened_files
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("не удалось запустить программу")
         .run(|app, event| {
             // macOS: щелчок по иконке в Dock, когда окно спрятано
@@ -1029,6 +1126,11 @@ fn main() {
                 // двойной щелчок по .deckling и «Открыть с помощью»: и когда программа запущена, и когда этим её запустили
                 tauri::RunEvent::Opened { urls } => open_files(app, urls.iter().filter_map(|u| u.to_file_path().ok()).collect()),
                 _ => {}
+            }
+            // Windows: окна нет, а программа работает дальше. С кодом (code) приходит «Выход» из трея - его не держим
+            #[cfg(windows)]
+            if let tauri::RunEvent::ExitRequested { api, code: None, .. } = &event {
+                api.prevent_exit();
             }
             #[cfg(not(target_os = "macos"))]
             let _ = (app, event);

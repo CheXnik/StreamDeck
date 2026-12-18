@@ -1,0 +1,12 @@
+/* Windows: системной шапки нет, кнопки окна - свои, в правом углу, как в Windows 11. app-region - шапка ведёт себя как
+   системная: тащить, двойной щелчок, меню окна по правой кнопке (macOS это свойство не знает и пропускает).
+   Узкое окно - в styles/responsive.css */
+.wbtns{display:none}
+:root.win .bar{app-region:drag}
+:root.win .bar button{app-region:no-drag}
+:root.win .state{margin-right:132px}
+:root.win .wbtns{position:absolute;top:0;right:0;display:flex;height:var(--bar)}
+.wbtns button{width:46px;color:var(--text);font:400 10px/1 "Segoe Fluent Icons","Segoe MDL2 Assets";text-align:center}
+.wbtns button:hover{background:rgba(255,255,255,.08)}.wbtns button:active{background:rgba(255,255,255,.05)}
+.wbtns button:last-child:hover{background:#c42b1c;color:#fff}.wbtns button:last-child:active{background:rgba(196,43,28,.9)}
+:root.idle .wbtns button:not(:hover){color:var(--faint)}

@@ -53,6 +53,10 @@ export interface Commands {
   read_board_log: [undefined, string];
   save_program_log: [{ text: string }, string];
   set_blur: [{ radius: number }, void];
+  // Windows: окно там создаётся и уничтожается (window_win.rs, state/window.ts)
+  open_transparency_settings: [undefined, void]; // параметры «Цвета»: там «Эффекты прозрачности»
+  window_ready: [undefined, void];               // страница нарисована - окно можно показать
+  close_window: [{ keep: string }, void];        // окно закрыли, всё дослано; keep вернётся в get_state
   list_plugins: [undefined, PluginInfo[]];
   read_plugin: [{ path: string }, PluginPreview];     // что в файле .deckling и какие разрешения он просит
   install_plugin: [{ path: string }, PluginInfo];
@@ -95,6 +99,8 @@ export interface Events {
   show_plugin: string;               // открыть вкладку «Плагины» на этом плагине (deckling dev подключил папку)
   catalog: CatalogState;             // каталог плагинов: получен, проверяется, поставили или удалили плагин
   opened: null;                      // открыли .deckling двойным щелчком: забрать opened_files
+  glass: string;                     // Windows: включили или выключили «Эффекты прозрачности» - как glass в get_state
+  closing: null;                     // Windows: окно закрыли - дослать несохранённое и ответить close_window
   music: number[];                   // кадр светомузыки: цвета ленты 0xRRGGBB, 40 раз в секунду (пока status.music)
 }
 
