@@ -21,7 +21,7 @@ export function sleepState(): { can: boolean; note: string } {
   const S = status.value;
   const old = S.connected && S.device && S.device.proto < SLEEP_PROTO;
   const note = S.asleep ? (S.connected ? 'Засыпает…' : 'Плата спит. Разбудит любая её кнопка.')
-    : old ? 'Прошивка платы засыпать по команде не умеет: прошей её («Плата» → «Прошивка»).'
+    : old ? 'Прошивка платы засыпать по команде не умеет: прошей её («Настройки» → «Прошивка»).'
     : S.flash ? 'Идёт прошивка платы.' : !S.connected ? 'Плата не на связи.' : '';
   return { can: !!S.connected && !S.flash && !old && !S.asleep, note };
 }

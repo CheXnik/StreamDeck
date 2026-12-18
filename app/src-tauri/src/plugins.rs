@@ -508,6 +508,13 @@ fn step_props(t: &str) -> Option<&'static [(&'static str, Prop, bool)]> {
             ("ms", Int(0, 65535), false),
         ],
         "ledsAuto" => &[],
+        "music" => &[
+            ("mode", Choice(&["toggle", "on", "off"]), false),
+            ("style", Choice(&["spectrum", "level", "pulse"]), false),
+            ("rainbow", Bool, false),
+            ("color", Color, false),
+            ("gain", Int(0, 100), false),
+        ],
         "lang" => &[("to", Str, false)],
         "delay" => &[("ms", Int(0, 10_000), false)],
         "screenshot" => &[("monitor", Str, false), ("to", Choice(&["file", "clipboard", "both"]), false)],
@@ -1689,7 +1696,7 @@ pub struct PluginField {
     pub list: Option<String>,       // список строит код плагина: окно просит его командой plugin_list
     pub custom: bool,
     pub extensions: Vec<String>,
-    pub redirect: Option<String>, // у oauth: адрес возврата, который вписывают в приложение у сервиса
+    pub redirect: Option<String>, // у oauth со своим Client ID человека: адрес возврата, который он вписывает в своё приложение у сервиса
 }
 
 #[derive(TS, Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -1805,7 +1812,9 @@ fn field_info(f: &Field) -> PluginField {
         },
         custom: f.custom,
         extensions: f.extensions.clone().unwrap_or_default(),
-        redirect: (f.kind == "oauth").then(|| crate::oauth::REDIRECT.to_string()),
+        // адрес возврата нужен человеку, только если приложение у сервиса - его (Client ID из поля настроек: {{поле}});
+        // Client ID автора плагина зашит в манифест - адрес автор уже вписал сам, человеку показывать нечего
+        redirect: (f.kind == "oauth" && f.client_id.as_deref().is_some_and(|c| c.contains("{{"))).then(|| crate::oauth::REDIRECT.to_string()),
     }
 }
 

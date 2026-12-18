@@ -1,8 +1,8 @@
 // ================================================ // ОБЩЕЕ СОСТОЯНИЕ
 // Настройки, состояние связи с платой и журнал. Их читают и меняют поток платы, поток действий и окно.
 // Всё, что меняется, сразу уходит в окно событиями: status, key, log; от плагинов - plugin_state, plugin_runtime;
-// режим разработчика плагинов - plugins, dev, plugin_log, show_plugin.
-use crate::config::Config;
+// режим разработчика плагинов - plugins, dev, plugin_log, show_plugin; кадры светомузыки - music.
+use crate::config::{Config, MusicLook};
 use crate::protocol::KeyEvent;
 use crate::session::{Fill, Look};
 use serde::Serialize;
@@ -29,6 +29,8 @@ pub struct Status {
     pub bt: bool,                   // плата подключена к компьютеру как Bluetooth-клавиатура: сочетания нажимает она
     pub flash: Option<FlashState>,  // плата прошивается из программы (flash.rs): что сейчас происходит
     pub asleep: bool,               // плата уснула на глазах у программы (усыпили из окна или сама): её нет, пока не нажмут кнопку
+    pub music: bool,                // лента сейчас светится в такт звуку (music.rs); её кадры - событием music
+    pub music_problem: Option<String>, // светомузыка включена, но звук не получить: почему - понятным языком
 }
 
 #[derive(TS, Serialize, Clone, Debug, PartialEq)]
@@ -91,6 +93,7 @@ pub enum UiEvent {
     PluginLog(crate::diag::PluginLogLine),                 // новая строка журнала плагина (только в режиме разработчика)
     ShowPlugin(String),                                    // открыть вкладку «Плагины» на этом плагине (deckling dev подключил папку)
     Catalog(crate::catalog::CatalogState),                 // каталог плагинов: получен, проверяется, поставили или удалили плагин
+    Music(Vec<u32>),                                       // кадр светомузыки - цвета ленты для 3D-вида (40 раз в секунду)
 }
 
 /// Куда отдавать события для окна (в программе - в Tauri, в тестах - никуда)
@@ -98,6 +101,7 @@ pub type Ui = Arc<dyn Fn(UiEvent) + Send + Sync>;
 
 struct Inner {
     config: Arc<Config>,
+    music: Option<MusicLook>, // светомузыку включили кнопкой (действие «Светомузыка»); None - выключена
     status: Status,
     log: VecDeque<LogLine>,
 }
@@ -114,7 +118,7 @@ pub struct Hub {
 
 impl Hub {
     pub fn new(config: Config, ui: Ui) -> Self {
-        let inner = Inner { config: Arc::new(config), status: Status::default(), log: VecDeque::new() };
+        let inner = Inner { config: Arc::new(config), music: None, status: Status::default(), log: VecDeque::new() };
         Hub { inner: Arc::new(Mutex::new(inner)), ui }
     }
 
@@ -128,6 +132,15 @@ impl Hub {
 
     pub fn set_config(&self, c: Config) {
         self.lock().config = Arc::new(c);
+    }
+
+    /// Светомузыка: как светится, если включена (её включают и выключают кнопкой; после запуска - выключена)
+    pub fn music(&self) -> Option<MusicLook> {
+        self.lock().music.clone()
+    }
+
+    pub fn set_music(&self, look: Option<MusicLook>) {
+        self.lock().music = look;
     }
 
     pub fn status(&self) -> Status {

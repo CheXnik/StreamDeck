@@ -23,18 +23,15 @@ export function CatalogCard({ c }: { c: CatalogPlugin }) {
         </header>
         {grouped([
           c.problem
-            ? <div class="note bad"><span>{c.problem}: этот плагин сюда не поставить.</span></div>
+            ? <div class="note bad"><span>{c.problem}</span></div>
             : (
-              <div class="note plgget">
-                <span>Программа скачает его с GitHub, сверит контрольную сумму SHA-256 с каталогом и перед установкой покажет, что плагину будет можно.</span>
+              <div class="btns">
                 <button class="btn acc" disabled={!!downloading.value || pluginBusy.value} onClick={() => installFromCatalog(c.id)}>
                   {busy ? 'Скачиваю…' : 'Установить'}
                 </button>
               </div>
             ),
-          !c.problem && c.appMissing && (
-            <div class="note warn"><span><b>{c.app} не найден на этом компьютере.</b> Плагин можно поставить, но то, для чего ему нужен {c.app}, не сработает, пока его не поставят.</span></div>
-          ),
+          !c.problem && c.appMissing && <div class="note warn"><span>{c.app} не найден на этом компьютере</span></div>,
           <h2>Разрешения</h2>,
           c.permissions.length ? c.permissions.map(x => (
             <div class="perm"><span>{x.text}</span>{x.warn && <small class="warn"><Icon name="alert" />{x.warn}</small>}</div>

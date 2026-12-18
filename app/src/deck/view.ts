@@ -102,6 +102,7 @@ export function deckEffects(): void {
   });
   // яркость и эффект нажатия - модель сразу как лента (после каждой правки, как save() раньше)
   effect(() => { void rev.value; const v = deckView.value; if (v && config.value) v.setStripOptions(config.value.device); });
-  // лента: программа присылает её целиком (status.leds), узоры 3D-вид крутит сам
-  effect(() => { const v = deckView.value; if (v) v.setLeds(status.value.leds || []); });
+  // лента: программа присылает её целиком (status.leds), узоры 3D-вид крутит сам. Пока играет светомузыка - её кадры
+  // (событие music, status.ts): иначе любое другое изменение состояния на кадр вернуло бы ленту без музыки
+  effect(() => { const v = deckView.value, s = status.value; if (v && !s.music) v.setLeds(s.leds || []); });
 }

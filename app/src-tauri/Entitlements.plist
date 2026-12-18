@@ -6,5 +6,9 @@
 <dict>
 	<key>com.apple.security.automation.apple-events</key>
 	<true/>
+	<!-- ввод звука: светомузыка слушает звук компьютера (Core Audio taps, music/mac.rs) - для hardened runtime это ввод
+	     звука, и без права он отдаёт тишину. Микрофон программа не открывает -->
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
 </dict>
 </plist>

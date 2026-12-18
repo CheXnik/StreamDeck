@@ -292,7 +292,7 @@ fn fetch(src: &Source, limit: u64, wait: Duration) -> R<Vec<u8>> {
                 e => e.text(),
             })?;
             if !(200..300).contains(&r.status) {
-                return Err(format!("сервер ответил {} на {u}", r.status));
+                return Err(format!("сервер ответил {}", r.status)); // адрес - в журнале (check), окну он ни к чему
             }
             Ok(r.body)
         }

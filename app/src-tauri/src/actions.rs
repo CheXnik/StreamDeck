@@ -29,7 +29,7 @@
 // кнопки (end_hold) поток зовёт её (end).
 use crate::claude::{self, Poll};
 use crate::diag;
-use crate::config::{color, Action, KeyMode, LedMode, Media, ShotTo};
+use crate::config::{color, Action, KeyMode, LedMode, Media, MusicLook, ShotTo};
 use crate::deck::DeckMsg;
 use crate::hotkey::{self, Combo, KeyName, Mod};
 use crate::lang;
@@ -190,6 +190,15 @@ struct Runner {
     held_runs: Vec<(u8, String, u64)>, // run плагинов в удержании: кнопка, плагин, номер run - на отпускание end
 }
 
+/// Светомузыка после действия «Светомузыка»: on - включена ли сейчас. None - выключена
+fn music_after(mode: LedMode, on: bool, look: MusicLook) -> Option<MusicLook> {
+    match mode {
+        LedMode::On => Some(look),
+        LedMode::Off => None,
+        LedMode::Toggle => (!on).then_some(look),
+    }
+}
+
 /// Сочетание, зажатое удержанием кнопки
 #[derive(Debug, Clone, PartialEq)]
 struct Held {
@@ -258,6 +267,14 @@ impl Runner {
             }
             Action::LedsAuto => {
                 let _ = self.deck.send(DeckMsg::ClearIndicators);
+                Ok(())
+            }
+            // светомузыку рисует поток music (music.rs): он видит это состояние на следующем кадре
+            Action::Music { mode, style, rainbow, color, gain } => {
+                let look = MusicLook { style: *style, rainbow: *rainbow, color: color.clone(), gain: (*gain).min(100) };
+                let now = music_after(*mode, self.hub.music().is_some(), look);
+                self.hub.log(Level::Info, if now.is_some() { "Светомузыка включена" } else { "Светомузыка выключена" });
+                self.hub.set_music(now);
                 Ok(())
             }
             Action::Lang { to } => {
@@ -641,7 +658,7 @@ pub fn open_keyboard_settings() {
 const TAP_HOLD: Duration = Duration::from_millis(40);
 
 /// Автоповтор как у клавиатуры с самыми быстрыми настройками Windows: первый повтор через 250 мс, дальше ~30 в секунду.
-/// Удержание и так начинается не сразу (после «удержание, мс» на вкладке «Плата»), поэтому ждать дольше незачем
+/// Удержание и так начинается не сразу (после «удержание, мс» на вкладке «Настройки»), поэтому ждать дольше незачем
 const REPEAT_DELAY: Duration = Duration::from_millis(250);
 const REPEAT_EVERY: Duration = Duration::from_millis(33);
 
@@ -1171,6 +1188,16 @@ mod tests {
         assert_eq!(k("f13"), Some(key_of(KeyName::F(13)).unwrap()));
         assert_eq!(k("ctrl"), Some(mod_key(Mod::Ctrl)));
         assert_eq!(k("ctrl+shift"), Some(mod_key(Mod::Shift)));
+    }
+
+    // «Вкл/выкл» - по тому, горит ли сейчас; «Включить» другим видом - сразу этим видом
+    #[test]
+    fn music_switch() {
+        let pulse = MusicLook { style: crate::config::MusicMode::Pulse, ..MusicLook::default() };
+        assert_eq!(music_after(LedMode::Toggle, false, pulse.clone()), Some(pulse.clone()));
+        assert_eq!(music_after(LedMode::Toggle, true, pulse.clone()), None);
+        assert_eq!(music_after(LedMode::On, true, pulse.clone()), Some(pulse.clone()));
+        assert_eq!(music_after(LedMode::Off, false, pulse), None);
     }
 
     #[test]

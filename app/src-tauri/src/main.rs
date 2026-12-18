@@ -23,6 +23,7 @@ mod flash;
 mod host;
 mod hotkey;
 mod lang;
+mod music;
 mod net;
 mod oauth;
 mod plugin_host;
@@ -115,7 +116,7 @@ fn titlebar(app: &AppHandle) -> &'static str {
     if cfg!(target_os = "macos") && on { "overlay" } else { "" }
 }
 
-// Сила размытия того, что за прозрачным окном, px (ползунок «Размытие»: «Плата» → «Оформление»). Штатные windowEffects
+// Сила размытия того, что за прозрачным окном, px (ползунок «Размытие»: «Настройки» → «Оформление»). Штатные windowEffects
 // macOS силу менять не дают, поэтому - закрытая функция WindowServer, как у iTerm2 и kitty. Ищется во время работы, а не
 // связывается жёстко: пропадёт в новой macOS - программа всё равно запустится. Тогда окно размывает системным эффектом
 // sidebar (как до 0.12.0), а окно получает ошибку и выключает ползунок. С закрытой функцией в App Store не пустят.
@@ -741,7 +742,7 @@ fn open_keyboard_settings() {
 }
 
 // async - не на главном потоке: перебор портов через IOKit занимает время, а окно зовёт его при каждом открытии
-// вкладки «Плата» - главный поток в это время не пропускал бы к окну щелчки и прокрутку
+// вкладки «Настройки» - главный поток в это время не пропускал бы к окну щелчки и прокрутку
 #[tauri::command]
 async fn list_ports() -> Vec<PortInfo> {
     deck::list_ports()
@@ -889,6 +890,7 @@ fn main() {
                     UiEvent::PluginLog(l) => handle.emit("plugin_log", l),
                     UiEvent::ShowPlugin(id) => handle.emit("show_plugin", id),
                     UiEvent::Catalog(c) => handle.emit("catalog", c),
+                    UiEvent::Music(c) => handle.emit("music", c),
                 };
             });
             let hub = Hub::new(config, ui);
@@ -949,6 +951,7 @@ fn main() {
             hosts.set_jobs(jobs.clone());
             let view = hosts.clone();
             deck::spawn(hub.clone(), jobs.clone(), deck_tx.clone(), deck_rx, Box::new(move |page| view.board(page)));
+            music::spawn(hub.clone(), deck_tx.clone());
             app.manage(App { hub, deck: deck_tx, jobs, hosts, dev, catalog, config_path, shot_folder, log_dir, capture: AtomicU64::new(0) });
 
             tray(app)?;

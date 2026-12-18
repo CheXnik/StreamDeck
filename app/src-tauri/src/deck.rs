@@ -12,7 +12,7 @@ use crate::diag;
 use crate::config::LedMode;
 use crate::protocol::{self, FromDeck, USB_PID, USB_VID};
 use crate::session::{Fill, Look, Out, Session};
-use crate::state::{DeviceInfo, FlashState, Hub, Level};
+use crate::state::{DeviceInfo, FlashState, Hub, Level, UiEvent};
 use serde::Serialize;
 use ts_rs::TS;
 use serde_json::Value;
@@ -53,6 +53,7 @@ pub enum DeckMsg {
     BoardLog(Sender<Result<BoardLog, String>>), // забрать журнал платы; ответ - когда заберётся весь
     Sleep(Sender<Result<(), String>>), // усыпить плату (до нажатия любой кнопки); ответ - команда ушла или отказ
     PluginLeds([Option<Look>; crate::config::NUM_LEDS]), // слой ленты «плагины» целиком (plugin_host.rs)
+    Music(Option<[u32; crate::config::NUM_LEDS]>), // кадр светомузыки (music.rs); None - тишина или её выключили
 }
 
 /// Журнал платы забирается: что уже пришло, кому ответить, когда ждали последний кусок
@@ -232,8 +233,26 @@ impl Deck {
             DeckMsg::BoardLog(reply) => return self.start_dump(reply),
             DeckMsg::Sleep(reply) => return self.start_sleep(reply),
             DeckMsg::PluginLeds(leds) => self.session.set_plugin_leds(leds, &cfg),
+            DeckMsg::Music(frame) => return self.music(frame),
         };
         self.sync_status(); // окно узнаёт раньше, чем уйдут команды плате
+        self.apply(outs);
+    }
+
+    // Кадр светомузыки: 40 раз в секунду, поэтому состояние окну - только когда музыка на ленте началась или кончилась,
+    // а сами кадры - отдельным лёгким событием (3D-вид показывает ленту вместе с ними)
+    fn music(&mut self, frame: Option<[u32; crate::config::NUM_LEDS]>) {
+        let cfg = self.hub.config();
+        let was = self.session.music_on();
+        let outs = self.session.set_music(frame, &cfg);
+        let on = self.session.music_on();
+        if on != was {
+            diag::info("music", if on { "the strip follows the sound" } else { "the strip is back to its usual look" });
+            self.sync_status();
+        }
+        if let Some(c) = self.session.music_strip(&cfg) {
+            self.hub.send(UiEvent::Music(c));
+        }
         self.apply(outs);
     }
 
@@ -243,7 +262,7 @@ impl Deck {
         let cfg = self.hub.config();
         let s = &self.session;
         let info = s.device.as_ref().map(|d| DeviceInfo { name: d.name.clone(), id: d.id.clone(), proto: d.proto, max: d.max, fw: d.fw.clone() });
-        let (page, fill, bt) = (s.page, s.fill, s.bt);
+        let (page, fill, bt, music) = (s.page, s.fill, s.bt, s.music_on());
         let (leds, dots) = (s.strip_looks(&cfg), s.page_dots_now(&cfg));
         self.hub.update_status(|st| {
             if info.is_some() {
@@ -256,6 +275,7 @@ impl Deck {
             st.bt = bt;
             st.leds = leds;
             st.dots = dots;
+            st.music = music;
         });
     }
 
@@ -355,7 +375,7 @@ impl Deck {
             _ if self.flashing.is_some() => Some("плата прошивается".to_string()),
             None => Some("плата не на связи".to_string()),
             Some(p) if p < LOG_PROTO => {
-                Some("прошивка платы старая и журнала не ведёт: прошей её (вкладка «Плата» → «Прошивка платы»)".to_string())
+                Some("прошивка платы старая и журнала не ведёт: прошей её (вкладка «Настройки» → «Прошивка платы»)".to_string())
             }
             Some(_) => None,
         };
@@ -399,7 +419,7 @@ impl Deck {
             _ if self.flashing.is_some() => Some("плата прошивается".to_string()),
             (None, _) | (_, None) => Some("плата не на связи".to_string()),
             (Some(p), _) if p < SLEEP_PROTO => {
-                Some("прошивка платы старая и не умеет засыпать по команде: прошей её (вкладка «Плата» → «Прошивка платы»)".to_string())
+                Some("прошивка платы старая и не умеет засыпать по команде: прошей её (вкладка «Настройки» → «Прошивка платы»)".to_string())
             }
             (Some(_), Some(_)) => None,
         };
@@ -751,6 +771,43 @@ mod tests {
         assert!(hub.status().bt, "окно и поток действий знают, что плата - клавиатура");
         tx.send(DeckMsg::Keyboard { mods: 0x09, keys: vec![] }).unwrap();
         assert_eq!(read_until(&mut fake, "kb"), serde_json::json!({"t":"kb","m":9,"k":[]}));
+    }
+
+    // светомузыка: кадры - плате одной командой leds, окну - событием music; состояние меняется только на начале и конце
+    #[test]
+    fn music_frames_to_board_and_window() {
+        let (mut fake, mut slave) = TTYPort::pair().expect("псевдотерминал");
+        fake.set_timeout(Duration::from_millis(100)).unwrap();
+        slave.set_timeout(READ_TIMEOUT).unwrap();
+        let mut slave = Some(slave);
+        let opener: Opener = Box::new(move |_| slave.take().map(|s| Box::new(s) as Box<dyn SerialPort>).ok_or_else(|| "порт уже отдан".into()));
+        let mut cfg = Config::default();
+        cfg.device.port = "fake".into();
+        let events = Arc::new(std::sync::Mutex::new(vec![]));
+        let seen = events.clone();
+        let hub = Hub::new(cfg, Arc::new(move |e| match e {
+            crate::state::UiEvent::Music(c) => seen.lock().unwrap().push(format!("music {c:x?}")),
+            crate::state::UiEvent::Status(s) => seen.lock().unwrap().push(format!("status music={}", s.music)),
+            _ => {}
+        }));
+        let (jobs_tx, _jobs) = mpsc::channel();
+        let (tx, rx) = channel();
+        spawn_with(hub.clone(), jobs_tx, tx.clone(), rx, opener, Arc::new(|_, _| Err("не нужна".into())), Box::new(|_| {}));
+        assert_eq!(read_line(&mut fake)["t"], "hello");
+        let state = r#"{"t":"state","name":"StreamDeck","id":"X","proto":8,"keys":6,"leds":5,"max":8,"p":0,"set":{}}"#;
+        fake.write_all(format!("{state}\n").as_bytes()).unwrap();
+        assert_eq!(read_until(&mut fake, "auto")["t"], "auto");
+        events.lock().unwrap().clear();
+
+        tx.send(DeckMsg::Music(Some([1, 2, 3, 4, 5]))).unwrap();
+        tx.send(DeckMsg::Music(Some([6, 7, 8, 9, 10]))).unwrap();
+        assert_eq!(read_until(&mut fake, "leds"), serde_json::json!({"t":"leds","c":[1,2,3,4,5]}));
+        assert_eq!(read_until(&mut fake, "leds")["c"], serde_json::json!([6, 7, 8, 9, 10]));
+        tx.send(DeckMsg::Music(None)).unwrap();
+        assert_eq!(read_until(&mut fake, "auto")["t"], "auto");
+        wait("музыка кончилась", || !hub.status().music);
+        let got = events.lock().unwrap().clone();
+        assert_eq!(got, ["status music=true", "music [1, 2, 3, 4, 5]", "music [6, 7, 8, 9, a]", "status music=false"]);
     }
 
     // журнал платы: программа просит кусками, пока не заберёт до end; плата молчит - отказ, а не вечное ожидание

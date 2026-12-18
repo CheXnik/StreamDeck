@@ -2,7 +2,7 @@
   "$schema": "../../sdk/manifest.schema.json",
   "id": "deckling.spotify",
   "name": "Spotify",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "api": 1,
   "os": ["mac", "windows"],
   "icon": "icon.svg",
@@ -13,11 +13,10 @@
   "permissions": ["applescript:com.spotify.client", "net:api.spotify.com", "net:accounts.spotify.com", "net:i.scdn.co"],
   "main": "plugin.js",
   "settings": [
-    { "key": "clientId", "type": "text", "label": "Client ID", "placeholder": "0a1b2c3d4e5f…",
-      "hint": { "en": "Of your own app at developer.spotify.com: Spotify lets an app in development mode sign in only people from its list. Needed for now playing on Windows and for the list of playlists", "ru": "Своего приложения на developer.spotify.com: приложение в режиме разработки Spotify пускает только людей из своего списка. Нужен для «Сейчас играет» на Windows и для списка плейлистов" } },
     { "key": "account", "type": "oauth", "label": { "en": "Spotify account", "ru": "Аккаунт Spotify" },
+      "hint": { "en": "For the list of your playlists (and now playing on Windows)", "ru": "Для списка своих плейлистов (и «Сейчас играет» на Windows)" },
       "authorizeUrl": "https://accounts.spotify.com/authorize", "tokenUrl": "https://accounts.spotify.com/api/token",
-      "clientId": "{{clientId}}",
+      "clientId": "250fd4296f094acfa33e6f0ae1fce86b",
       "scopes": ["user-read-playback-state", "user-read-currently-playing", "user-modify-playback-state", "playlist-read-private"] }
   ],
   "actions": [

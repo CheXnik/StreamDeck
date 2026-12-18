@@ -112,9 +112,9 @@ group('состояние на колпачке', () => {
     expect(when(new Date(2026, 11, 19, 9, 5).getTime(), now)).toBe('сегодня в 09:05');
     expect(when(new Date(2026, 11, 18, 23, 40).getTime(), now)).toBe('вчера в 23:40');
     expect(when(new Date(2026, 11, 2, 7, 0).getTime(), now)).toBe('02.12 в 07:00');
-    expect(catalogNote(null, false, null, 0, 0)).toContain('ещё не загружен');
-    expect(catalogNote(1, true, null, 4, 1)).toBe('Проверяю…');
-    expect(catalogNote(Date.now(), false, null, 4, 0)).toMatch(/^Всё из каталога уже установлено\. Проверен сегодня в /);
-    expect(catalogNote(Date.now(), false, 'Каталог не получен: нет связи', 4, 2)).toMatch(/^Каталог не получен: нет связи\. Показан каталог от сегодня/);
+    expect(catalogNote(null, false, null)).toBe('Ещё не проверен');
+    expect(catalogNote(1, true, null)).toBe('Проверяю…');
+    expect(catalogNote(new Date().setHours(1, 21), false, null)).toBe('Проверен сегодня в 01:21');
+    expect(catalogNote(1, false, 'сервер ответил 404')).toBe('Не удалось проверить: сервер ответил 404');
   });
 });

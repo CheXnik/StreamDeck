@@ -48,7 +48,7 @@ export function KeyEditor() {
       {menu ? '' : (
         <div class="foot">
           <button class="btn" disabled={!b[t].length} title="Выполнить действия этой вкладки сейчас" onClick={() => testActions(b[t], trigName(t).toLowerCase(), t === 'hold')}><Icon name="play" />Проверить</button>
-          {/* обратно в кнопку меню - здесь же, а не только на вкладке «Плата»: кнопка меню одна на все страницы */}
+          {/* обратно в кнопку меню - здесь же, а не только на вкладке «Настройки»: кнопка меню одна на все страницы */}
           <button class="btn ghost" onClick={() => setMenuKey(k)}
             title={'Будет листать страницы прямо на плате (удержание — на первую) на всех страницах. ' + (c.device.menuKey ? 'Сейчас это делает кнопка ' + c.device.menuKey : 'Её действия перестанут работать')}>
             <Icon name="page" />Сделать кнопкой меню</button>

@@ -49,7 +49,7 @@ export function PluginsNav() {
             class={'ib' + (cat.checking ? ' spin' : '')} onClick={() => { if (!cat.checking) void checkCatalog(); }} />
         </h3>
         {offered.map(offer)}
-        <p class={'plgcatnote hint' + (cat.error ? ' warn' : '')}>{catalogNote(cat.checked, cat.checking, cat.error, cat.plugins.length, offered.length)}</p>
+        <p class={'plgcatnote hint' + (cat.error ? ' warn' : '')}>{catalogNote(cat.checked, cat.checking, cat.error)}</p>
         {dev.on && <h3>Разработка</h3>}
         {dev.on && linked.map(item)}
         {dev.on && <button class="plglink" onClick={linkFolder}><span class="bdg"><Icon name="folder" /></span><span>Подключить папку…</span></button>}

@@ -10,7 +10,7 @@ import { MAC } from '../lib/platform';
 import { Icon } from '../ui/Icon';
 import './Header.css';
 
-const TABS: [Tab, string, number][] = [['keys', 'Кнопки', 1], ['dev', 'Плата', 2], ['log', 'Журнал', 3], ['plug', 'Плагины', 4]];
+const TABS: [Tab, string, number][] = [['keys', 'Кнопки', 1], ['dev', 'Настройки', 2], ['log', 'Журнал', 3], ['plug', 'Плагины', 4]];
 
 export function Header() {
   const ready = !!config.value;

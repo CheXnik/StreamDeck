@@ -11,6 +11,7 @@ import { langName, langs } from '../state/catalogs';
 import { Hint, More, Select, Slider, Tiles } from '../ui/controls';
 import { HotkeyBody } from './bodies/HotkeyBody';
 import { LedBody } from './bodies/LedBody';
+import { MusicBody } from './bodies/MusicBody';
 import { PluginBody } from './bodies/PluginBody';
 import { ScreenshotBody } from './bodies/ScreenshotBody';
 import { CodeInput } from './CodeInput';
@@ -51,6 +52,7 @@ export function ActionBody({ a, changed, hold }: { a: Action; changed: () => voi
         value={a.to} onChange={v => { a.to = v; changed(); }} aria-label="Какая страница" />
     );
     case 'led': return <LedBody a={a} changed={changed} hold={hold} />;
+    case 'music': return <MusicBody a={a} changed={changed} />;
     case 'ledsAuto': return <Hint>Гасит все индикаторы, зажжённые действиями «Светодиод»: лента снова показывает подсветку страницы.</Hint>;
     case 'delay': return <Slider label="Сколько ждать" min={50} max={5000} step={50} value={a.ms} fmt={v => v + ' мс'} onInput={v => { a.ms = v; changed(); }} />;
     case 'screenshot': return <ScreenshotBody a={a} changed={changed} />;
@@ -66,8 +68,7 @@ export function ActionBody({ a, changed, hold }: { a: Action; changed: () => voi
 function Legacy({ name, id }: { name: string; id: string }) {
   return (
     <div class="note">
-      <span>«{name}» теперь плагин. Поставь его из каталога на вкладке «Плагины» — программа сама перенесёт эту кнопку в него
-        со всеми настройками. Пока плагина нет, кнопка работает как раньше.</span>
+      <span>«{name}» теперь плагин: поставь его на вкладке «Плагины»</span>
       <button class="btn" onClick={() => { selectPlugin(CAT + id); showTab('plug'); }}>Открыть «Плагины»</button>
     </div>
   );

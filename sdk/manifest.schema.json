@@ -154,7 +154,7 @@
       "description": "A built-in action of the app, or applescript. Properties left out take the app's defaults. In string properties {{key}} inserts a field value, escaped for where it lands; a property that is only \"{{key}}\" takes the value with its type.",
       "properties": {
         "type": {
-          "enum": ["hotkey", "text", "open", "run", "media", "page", "led", "ledsAuto", "lang", "delay", "screenshot", "claude", "raycast", "applescript"]
+          "enum": ["hotkey", "text", "open", "run", "media", "page", "led", "ledsAuto", "music", "lang", "delay", "screenshot", "claude", "raycast", "applescript"]
         }
       },
       "allOf": [
@@ -229,6 +229,20 @@
         {
           "if": { "properties": { "type": { "const": "ledsAuto" } } },
           "then": { "description": "Turns off all indicators.", "propertyNames": { "enum": ["type"] } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "music" } } },
+          "then": {
+            "description": "Light music: the strip follows the sound the computer plays. macOS.",
+            "properties": {
+              "mode": { "anyOf": [{ "enum": ["toggle", "on", "off"] }, { "$ref": "#/definitions/placeholder" }], "description": "toggle (default), on, off." },
+              "style": { "anyOf": [{ "enum": ["spectrum", "level", "pulse"] }, { "$ref": "#/definitions/placeholder" }], "description": "spectrum (default): a band of frequencies per LED, bass on the left; level: fills with loudness; pulse: the whole strip flashes on bass beats." },
+              "rainbow": { "anyOf": [{ "type": "boolean" }, { "$ref": "#/definitions/placeholder" }], "description": "true (default): rainbow colours; false: everything in color." },
+              "color": { "anyOf": [{ "$ref": "#/definitions/color" }, { "$ref": "#/definitions/placeholder" }] },
+              "gain": { "anyOf": [{ "type": "integer", "minimum": 0, "maximum": 100 }, { "$ref": "#/definitions/placeholder" }], "description": "Sensitivity, %: how quiet a sound still lights up. Default 50." }
+            },
+            "propertyNames": { "enum": ["type", "mode", "style", "rainbow", "color", "gain"] }
+          }
         },
         {
           "if": { "properties": { "type": { "const": "lang" } } },

@@ -131,6 +131,10 @@ pub fn sleep() -> Value {
 pub fn kb(mods: u8, keys: &[u8]) -> Value {
     json!({"t": "kb", "m": mods, "k": keys})
 }
+/// Все светодиоды разом, просто цветом: кадр светомузыки (плата пишет серию таких кадров в журнал одной записью)
+pub fn leds(c: &[u32]) -> Value {
+    json!({"t": "leds", "c": c})
+}
 /// i: None - все светодиоды
 pub fn led(i: Option<u8>, c1: u32, c2: u32, pat: u8, ms: u16) -> Value {
     let mut v = json!({"t": "led", "c": [c1, c2], "pat": pat, "ms": ms});

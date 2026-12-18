@@ -252,7 +252,7 @@ function Update({ id }: { id: string }) {
   const busy = downloading.value === id;
   return (
     <div class="note plgget">
-      <span><b>В каталоге — версия {c.version}</b> (стоит {c.installed}). Если она просит новые разрешения, программа сначала их покажет.</span>
+      <span>Доступна версия {c.version}</span>
       <button class="btn acc" disabled={!!downloading.value || pluginBusy.value} onClick={() => updatePlugin(id)}>{busy ? 'Скачиваю…' : 'Обновить'}</button>
     </div>
   );

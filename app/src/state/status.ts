@@ -1,6 +1,7 @@
 // ================================================ // СОБЫТИЯ ОТ ПРОГРАММЫ И ЗАПУСК ОКНА
 // status - связь с платой, key - нажатия на плате, log - журнал программы, plugin_state и plugin_runtime - плагины с кодом,
-// catalog - каталог плагинов, opened - файл .deckling открыли двойным щелчком
+// catalog - каталог плагинов, opened - файл .deckling открыли двойным щелчком, music - кадр светомузыки (прямо 3D-виду:
+// 40 раз в секунду, через сигналы окно перерисовывало бы лишнее)
 import { inApp, invoke, listen } from '../api/tauri';
 import type { KeyNote } from '../gen/KeyNote';
 import type { LogLine } from '../gen/LogLine';
@@ -72,6 +73,7 @@ export async function start(): Promise<void> {
   await listen('show_plugin', showPlugin);
   await listen('catalog', c => { catalog.value = c; });
   await listen('opened', () => void takeOpened());
+  await listen('music', c => { if (status.peek().music) deckView.peek()?.setLeds(c); });
   const st = await invoke('get_state');
   // у каждого действия плагина - свой uid (файл правили руками, старая копия кнопки): поправить до начала истории
   // правок, иначе ⌘Z вернул бы пустые; поправили - сохранить

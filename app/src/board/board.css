@@ -1,4 +1,4 @@
-/* ================= «Плата»: слева поиск и разделы со значками на цветных плитках, справа группы строк ================= */
+/* ================= «Настройки»: слева поиск и разделы со значками на цветных плитках, справа группы строк ================= */
 .navfind{position:relative;flex:none;padding:12px 10px 4px}
 .navfind svg{position:absolute;left:18px;top:17.5px;width:14px;height:14px;color:var(--faint);pointer-events:none}
 .navfind input{min-height:26px;padding-left:27px;border-radius:7px;background:rgba(255,255,255,.07)}

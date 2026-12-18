@@ -10,7 +10,9 @@ img.plgico{display:block;width:22px;height:22px;border-radius:5.5px;object-fit:c
 .nav button .val.dim{color:var(--faint)}
 /* «Каталог» (0.17.0): заголовок с «Проверить», под списком - когда проверен или что не вышло */
 .nav h3.plgcathead{display:flex;align-items:center;justify-content:space-between;padding-right:2px}
-.plgcathead .ib{width:22px;height:22px;margin:-4px 0}
+/* кнопка в заголовке - не строка списка: сбросить то, что даёт строкам .nav button (сетка, отступы, высота) */
+.nav h3.plgcathead .ib{display:inline-flex;gap:0;width:22px;height:22px;min-height:0;margin:-4px 0;padding:0;border-radius:5px}
+.nav h3.plgcathead .ib:hover{background:var(--up)}
 .plgcathead .ib svg.i{width:13px;height:13px}
 .ib.spin svg.i{animation:plgspin 1s linear infinite}
 @keyframes plgspin{to{transform:rotate(360deg)}}

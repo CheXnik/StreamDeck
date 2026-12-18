@@ -183,7 +183,7 @@ Only in the plugin's `settings`:
 | `type` | what it is |
 |---|---|
 | `secret` | a password or API key. Kept in the Keychain (Credential Manager on Windows), never in the app's settings file. Code reads it with `sd.secrets.get(key)`; it is not in `sd.settings` |
-| `oauth` | a "Sign in" button. Properties: `authorizeUrl`, `tokenUrl`, `clientId` (required), `scopes`, `params`. The app runs OAuth 2.0 (authorization code with PKCE) in the browser and keeps the tokens in the Keychain; code gets a fresh access token with `sd.oauth.token(key)`. In `clientId` and `params` values `{{key}}` takes another settings field: a client id the person entered. The redirect URI to register with the provider is shown next to the button (`sd.oauth.redirectUri`): `http://127.0.0.1:47391/callback`, the same for all plugins; the app listens there only while someone signs in |
+| `oauth` | a "Sign in" button. Properties: `authorizeUrl`, `tokenUrl`, `clientId` (required), `scopes`, `params`. The app runs OAuth 2.0 (authorization code with PKCE) in the browser and keeps the tokens in the Keychain; code gets a fresh access token with `sd.oauth.token(key)`. In `clientId` and `params` values `{{key}}` takes another settings field: a client id the person entered. The redirect URI to register with the provider is `http://127.0.0.1:47391/callback` (`sd.oauth.redirectUri`), the same for all plugins; the app listens there only while someone signs in. Best: register one app yourself and put its client id into the manifest — then the person only presses "Sign in". When `clientId` takes a settings field (the person's own app), the window shows the redirect URI next to the button |
 
 Values are saved as JSON with each instance (action fields) or with the plugin (settings). A field the person has
 not touched has its `default`, or is absent.
@@ -219,6 +219,7 @@ A step is a built-in action of the app, written as in the app's settings (`Actio
 | `page` | `to`: `next`, `prev`, `first`, or a page number from 1 | — |
 | `led` | `led` (1–5, 0 — all), `mode` (`toggle`, `on`, `off`), `color`, `color2`, `pattern` (`solid`, `blink`, `breathe`, `strobe`, `run`), `ms` | — |
 | `ledsAuto` | — : turns off all indicators | — |
+| `music` | `mode` (`toggle`, `on`, `off`), `style` (`spectrum`, `level`, `pulse`), `rainbow`, `color`, `gain` (0–100): light music — the strip follows the sound the computer plays. macOS | — |
 | `lang` | `to`: `next`, `last` (like ⌃Space), or a layout id. macOS | — |
 | `delay` | `ms`, up to 10 000 | — |
 | `screenshot` | `monitor` (empty: under the mouse), `to` (`file`, `clipboard`, `both`) | — |
@@ -503,8 +504,8 @@ Windows; `DECKLING_APP` points to it elsewhere. The plugin's log comes from the 
 ## Permissions
 
 A plugin can do only what its manifest asks for, and the person agrees to it when installing. Built-in actions that
-cannot hurt need nothing: `media`, `page`, `led`, `ledsAuto`, `lang`, `delay`, `screenshot` (it saves into the
-person's own screenshot folder; the plugin does not see the picture).
+cannot hurt need nothing: `media`, `page`, `led`, `ledsAuto`, `music` (the plugin does not hear the sound), `lang`,
+`delay`, `screenshot` (it saves into the person's own screenshot folder; the plugin does not see the picture).
 
 | permission | allows | the install dialog says |
 |---|---|---|
@@ -701,8 +702,10 @@ export default definePlugin({
 
 On macOS Spotify is controlled with its own AppleScript and needs no sign-in. On Windows there is no AppleScript:
 playback keys go through the media keys, and everything else through the Spotify Web API, which needs a sign-in.
-Spotify lets an app in development mode sign in only people from its own list, so each person registers their own
-app at developer.spotify.com and enters its client id.
+The plugin's author registers one app at developer.spotify.com (redirect URI `http://127.0.0.1:47391/callback`) and puts
+its client id into the manifest: the person only presses "Sign in". Spotify lets an app of its Personal tier sign in at
+most 5 accounts; more needs its Business tier. (A plugin can also let each person enter their own client id:
+`"clientId": "{{clientId}}"` with a `text` settings field — then the window shows the redirect URI to register.)
 
 ```json
 {
@@ -717,11 +720,9 @@ app at developer.spotify.com and enters its client id.
   "permissions": ["applescript:com.spotify.client", "net:api.spotify.com", "net:accounts.spotify.com", "net:i.scdn.co"],
   "main": "plugin.js",
   "settings": [
-    { "key": "clientId", "type": "text", "label": "Client ID",
-      "hint": { "en": "Of your app at developer.spotify.com", "ru": "Своего приложения на developer.spotify.com" } },
     { "key": "account", "type": "oauth", "label": { "en": "Spotify account", "ru": "Аккаунт Spotify" },
       "authorizeUrl": "https://accounts.spotify.com/authorize", "tokenUrl": "https://accounts.spotify.com/api/token",
-      "clientId": "{{clientId}}", "scopes": ["user-read-playback-state", "user-modify-playback-state", "playlist-read-private"] }
+      "clientId": "0123456789abcdef0123456789abcdef", "scopes": ["user-read-playback-state", "user-modify-playback-state", "playlist-read-private"] }
   ],
   "actions": [
     { "id": "playPause", "name": { "en": "Play / pause", "ru": "Пауза / играть" },

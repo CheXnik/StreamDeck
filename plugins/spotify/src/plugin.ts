@@ -2,11 +2,12 @@
 // Пауза, треки, громкость - шаблоны в manifest.json (на macOS - AppleScript Spotify, на Windows - медиаклавиши).
 // Здесь - то, для чего нужен код:
 //   - «Сейчас играет»: название трека и обложка на колпачке, светодиод горит, пока играет. На macOS - AppleScript самого
-//     Spotify (без входа), на Windows - Web API: вход в аккаунт в настройках плагина (Client ID своего приложения);
+//     Spotify (без входа), на Windows - Web API: вход в аккаунт на карточке плагина («Войти»);
 //   - список плейлистов для «Включить плейлист» (Web API, на обеих системах; без входа ссылку можно вставить самому);
 //   - «Включить плейлист» на Windows (на macOS это делает шаблон).
-// Spotify пускает приложение в режиме разработки только для людей из его списка, поэтому у каждого - своё приложение
-// на developer.spotify.com, а адрес возврата в нём - sd.oauth.redirectUri (он же виден на карточке плагина).
+// Вход - приложение StreamDeck на developer.spotify.com (его Client ID - в manifest.json, адрес возврата
+// http://127.0.0.1:47391/callback зарегистрирован в нём). Человеку - только «Войти». Spotify пускает в приложение личного
+// уровня (Personal) не больше 5 аккаунтов: остальным он отвечает 403 «не зарегистрирован» - так и говорим.
 import { action, definePlugin, sd, SdError, type InstanceContext, type Option } from '@deckling/sdk';
 
 const SPOTIFY = 'com.spotify.client';
@@ -39,7 +40,13 @@ async function api<T>(path: string, init: { method?: string; body?: string } = {
   if (res.status === 204) return undefined;
   if (res.ok) return (await res.text()) ? res.json<T>() : undefined;
   if (res.status === 401) throw new SignIn(say('Spotify не пускает: войди заново на вкладке «Плагины»', 'Spotify refused: sign in again in the Plugins tab'), 'permission');
-  if (res.status === 403) throw new SdError(say('Spotify разрешает это только с Premium', 'Spotify allows this with Premium only'));
+  if (res.status === 403) {
+    const body = await res.text();
+    if (/not.*registered|developer dashboard/i.test(body)) {
+      throw new SdError(say('Spotify не пускает этот аккаунт в приложение StreamDeck', 'Spotify does not let this account into the StreamDeck app'), 'permission');
+    }
+    throw new SdError(say('Spotify разрешает это только с Premium', 'Spotify allows this with Premium only'));
+  }
   if (res.status === 404 && path.startsWith('/me/player')) {
     throw new SdError(say('Нет устройства, где играет Spotify: открой Spotify и включи что-нибудь', 'No device is playing Spotify: open it and play something'));
   }

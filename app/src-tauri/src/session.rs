@@ -6,7 +6,7 @@
 // из нажатия: пока кнопку держат, страницу могли переключить (PROTOCOL.md).
 // Удержание действует, пока кнопку держат (actions.rs): отпустили - Session шлёт конец удержания.
 //
-// Лента - пять слоёв, верхний закрывает нижние:
+// Лента - шесть слоёв, верхний закрывает нижние:
 //   1. заливка из окна, пока настраивают цвета: белым (баланс белого) или палитрой (выравнивание цветов).
 //      Снимается в окне или сменой страницы;
 //   2. светодиоды удержания - горят, пока держат кнопку;
@@ -15,10 +15,12 @@
 //      Изменил или удалил такое действие в настройках - его индикаторы гаснут сами;
 //   4. плагины - светодиоды действий-индикаторов плагинов (setState { on }), пока их экземпляр видим
 //      (plugin_host.rs считает слой целиком и присылает его);
-//   5. подсветка страницы - своя у страницы или точки с номером страницы.
-// Если нет ни заливки, ни удержания, ни индикаторов, ни плагинов, ни своей подсветки - ленту рисует плата сама (команда auto): так она
-// меняет точки страниц мгновенно, не дожидаясь программы. Иначе программа шлёт все 5 светодиодов, а точки
-// страниц рисует так же, как плата.
+//   5. светомузыка (music.rs) - кадры 40 раз в секунду, пока играет звук; в тишине слоя нет;
+//   6. подсветка страницы - своя у страницы или точки с номером страницы.
+// Если нет ни заливки, ни удержания, ни индикаторов, ни плагинов, ни музыки, ни своей подсветки - ленту рисует плата сама
+// (команда auto): так она меняет точки страниц мгновенно, не дожидаясь программы. Иначе программа шлёт все 5 светодиодов,
+// а точки страниц рисует так же, как плата. Пока играет музыка - одним кадром leds: узоры слоёв выше на это время
+// горят ровно своим первым цветом (кадр не умеет узоров, а слать по команде led на светодиод 40 раз в секунду - лавина).
 use crate::actions::{At, Hold, Job, Reply, Trigger};
 use crate::config::{color, Action, Config, Led, LedMode, MAX_PAGES, NUM_KEYS, NUM_LEDS};
 use crate::protocol::{self, DeckState, FromDeck, KeyEvent, PROTOCOL_VERSION};
@@ -78,6 +80,7 @@ pub struct Session {
     pub bt: bool,                        // плата подключена к компьютеру как Bluetooth-клавиатура
     overlay: [Option<Look>; NUM_LEDS],   // индикаторы
     plugins: [Option<Look>; NUM_LEDS],   // светодиоды плагинов (видимые индикаторы)
+    music: Option<[u32; NUM_LEDS]>,      // кадр светомузыки; None - она выключена или тишина
     held_leds: Vec<(u8, [Option<Look>; NUM_LEDS])>, // светодиоды удержания: кнопка и её светодиоды, последняя - сверху
     awaiting_set: bool,                  // отправили set, ждём state в ответ
     press_page: [Option<u8>; NUM_KEYS], // на какой странице нажали кнопку
@@ -95,6 +98,7 @@ impl Session {
             bt: false,
             overlay: [None; NUM_LEDS],
             plugins: [None; NUM_LEDS],
+            music: None,
             held_leds: vec![],
             awaiting_set: false,
             press_page: [None; NUM_KEYS],
@@ -274,6 +278,22 @@ impl Session {
         self.refresh(cfg, false)
     }
 
+    /// Кадр светомузыки (music.rs); None - тишина или её выключили: лента снова как без неё
+    pub fn set_music(&mut self, frame: Option<[u32; NUM_LEDS]>, cfg: &Config) -> Vec<Out> {
+        self.music = frame;
+        self.refresh(cfg, false)
+    }
+
+    /// Лента сейчас показывает музыку (а не заливку из окна и не то, что без неё)
+    pub fn music_on(&self) -> bool {
+        self.music.is_some() && self.fill == Fill::Off && self.device.is_some()
+    }
+
+    /// Что на ленте вместе с музыкой - цвета светодиодов для 3D-вида в окне. None - музыки на ленте нет
+    pub fn music_strip(&self, cfg: &Config) -> Option<Vec<u32>> {
+        self.music_on().then(|| self.looks_with(cfg, self.music.as_ref()).map(|l| l.map(|l| l.c1).to_vec()).unwrap_or_default())
+    }
+
     /// «Залить ленту белым» / «Показать палитру» из окна
     pub fn set_fill(&mut self, fill: Fill, cfg: &Config) -> Vec<Out> {
         self.fill = fill;
@@ -299,6 +319,11 @@ impl Session {
 
     /// Как должен светиться каждый светодиод. None - ленту рисует плата сама (точки страниц)
     fn looks(&self, cfg: &Config) -> Option<[Look; NUM_LEDS]> {
+        self.looks_with(cfg, self.music.as_ref())
+    }
+
+    /// То же с этим кадром музыки (None - как без неё)
+    fn looks_with(&self, cfg: &Config, music: Option<&[u32; NUM_LEDS]>) -> Option<[Look; NUM_LEDS]> {
         match self.fill {
             Fill::White => return Some([Look::solid(0xFF_FFFF); NUM_LEDS]),
             Fill::Palette => return Some(PALETTE.map(Look::solid)),
@@ -306,7 +331,7 @@ impl Session {
         }
         let custom = cfg.pages.get(self.page as usize).and_then(|p| p.leds.as_ref());
         let nothing = |l: &[Option<Look>; NUM_LEDS]| l.iter().all(Option::is_none);
-        if custom.is_none() && nothing(&self.overlay) && nothing(&self.plugins) && self.held_leds.is_empty() {
+        if custom.is_none() && nothing(&self.overlay) && nothing(&self.plugins) && self.held_leds.is_empty() && music.is_none() {
             return None;
         }
         let dots = page_dots(cfg, self.page, self.max_pages());
@@ -317,6 +342,7 @@ impl Session {
                 .find_map(|(_, l)| l[i])
                 .or(self.overlay[i])
                 .or(self.plugins[i])
+                .or_else(|| music.map(|m| Look::solid(m[i])))
                 .or_else(|| custom.and_then(|l| l.get(i)).map(Look::from_led))
                 .unwrap_or(Look::solid(dots[i]))
         }))
@@ -326,17 +352,19 @@ impl Session {
         match self.looks(cfg) {
             None => vec![protocol::auto()],
             Some(_) if self.fill == Fill::White => vec![protocol::led(None, 0xFF_FFFF, 0, 0, 1000)], // одной командой
+            Some(looks) if self.music_on() => vec![protocol::leds(&looks.map(|l| l.c1))], // кадр музыки - одной командой
             Some(looks) => looks.iter().enumerate().map(|(i, l)| protocol::led(Some(i as u8), l.c1, l.c2, l.pat, l.ms)).collect(),
         }
     }
 
     /// Что сейчас рисует лента (без эффекта нажатия и показа страницы - их плата добавляет сама): картинка программы
-    /// с узорами или точки страниц. Для 3D-вида в окне, он крутит узоры так же, как плата. Пусто - платы нет
+    /// с узорами или точки страниц. Для 3D-вида в окне, он крутит узоры так же, как плата. Пусто - платы нет.
+    /// Без музыки: её кадры окно получает отдельно (music_strip), иначе состояние менялось бы 40 раз в секунду
     pub fn strip_looks(&self, cfg: &Config) -> Vec<Look> {
         if self.device.is_none() {
             return vec![];
         }
-        match self.looks(cfg) {
+        match self.looks_with(cfg, None) {
             Some(looks) => looks.to_vec(),
             None => page_dots(cfg, self.page, self.max_pages()).map(Look::solid).to_vec(),
         }
@@ -822,6 +850,36 @@ mod tests {
         s.led_action(2, PURPLE, LedMode::Off, &cfg).unwrap();
         assert_eq!(s.strip_colors(&cfg)[1], 0x1DB954);
         assert_eq!(sends(&s.set_plugin_leds([None; NUM_LEDS], &cfg)), vec![protocol::auto()]);
+    }
+
+    // Светомузыка: кадр одной командой leds поверх точек страниц, под индикаторами; тишина - снова точки (auto)
+    #[test]
+    fn music_between_plugins_and_dots() {
+        let cfg = config();
+        let mut s = connected(&cfg);
+        let frame = [0x110000, 0x220000, 0x330000, 0x440000, 0x550000];
+        assert_eq!(sends(&s.set_music(Some(frame), &cfg)), vec![protocol::leds(&frame)]);
+        assert!(s.music_on());
+        assert_eq!(s.music_strip(&cfg), Some(frame.to_vec()));
+        // тот же кадр второй раз не уходит: связь держит пинг
+        assert!(sends(&s.set_music(Some(frame), &cfg)).is_empty());
+        // состояние для окна - без музыки (её кадры окно получает отдельно): точки страниц
+        assert_eq!(s.strip_colors(&cfg), vec![0x0060FF, dim(0x00D060), 0, 0, 0]);
+        // индикатор с узором закрывает свой светодиод ровным первым цветом - кадр leds узоров не умеет
+        let sent = sends(&s.led_action(2, PURPLE, LedMode::On, &cfg).unwrap());
+        assert_eq!(sent, vec![protocol::leds(&[0x110000, 0x8000FF, 0x330000, 0x440000, 0x550000])]);
+        // индикатор погас - снова только музыка; тишина - лента как без неё
+        s.clear_indicators(&cfg);
+        assert_eq!(sends(&s.set_music(None, &cfg)), vec![protocol::auto()]);
+        assert!(!s.music_on() && s.music_strip(&cfg).is_none());
+        // заливка из окна закрывает и музыку
+        s.set_music(Some(frame), &cfg);
+        assert_eq!(sends(&s.set_fill(Fill::White, &cfg)), vec![protocol::led(None, 0xFF_FFFF, 0, 0, 1000)]);
+        assert!(!s.music_on());
+        // индикатор с узором без музыки - снова узором
+        s.set_fill(Fill::Off, &cfg);
+        s.set_music(None, &cfg);
+        assert_eq!(sends(&s.led_action(2, PURPLE, LedMode::On, &cfg).unwrap())[1], led_cmd(1, PURPLE));
     }
 
     // Удалил или поменял действие «Светодиод» - его индикатор не должен остаться гореть

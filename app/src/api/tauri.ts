@@ -95,6 +95,7 @@ export interface Events {
   show_plugin: string;               // открыть вкладку «Плагины» на этом плагине (deckling dev подключил папку)
   catalog: CatalogState;             // каталог плагинов: получен, проверяется, поставили или удалили плагин
   opened: null;                      // открыли .deckling двойным щелчком: забрать opened_files
+  music: number[];                   // кадр светомузыки: цвета ленты 0xRRGGBB, 40 раз в секунду (пока status.music)
 }
 
 export function listen<K extends keyof Events>(ev: K, cb: (payload: Events[K]) => void) {

@@ -1,11 +1,21 @@
 # Сборка: Claude запускает её сам
 
-После правок Claude **сам** собирает то, что изменил, не спрашивая разрешения и не прося ничего закрыть.
+Когда задача закончена, Claude **сам** собирает то, что изменил, не спрашивая разрешения и не прося ничего закрыть.
+
+- **Один раз в конце задачи, а не после каждой правки** (просьба человека 2026-12-19: «хватит после каждой правки
+  ребилд делать»). Мелкие правки по ходу разговора (текст, подпись, стиль) — проверить (`npm run check`, `npm test`,
+  `cargo test`, демо) и сказать, что для них нужна пересборка; собрать — когда человек попросит или задача закончится.
+- **Программа — без установщика: `npm run build:app`** (только `StreamDeck.app`). Установщик `.dmg` (`npm run build`) —
+  только когда человек прямо просит установщик: при упаковке `.dmg` Finder открывает окно образа поверх всех окон,
+  чтобы расставить значки (create-dmg), и человек просил этого не делать (2026-12-19). Поставить `StreamDeck.app`:
+  выйти из StreamDeck (трей → Выход) и заменить `/Applications/StreamDeck.app`.
+  `build:app` сначала стирает `bundle/dmg/`: старый установщик той же версии без свежих правок оставался рядом, и человек
+  поставил из него (2026-12-19).
 
 | что менял | чем собрать | где результат |
 |---|---|---|
-| `app/` (Rust или окно `src/`) | `cd app && npm run build` | `app/src-tauri/target/release/bundle/macos/StreamDeck.app` и `bundle/dmg/*.dmg` |
-| `firmware/` | `~/.platformio/penv/bin/pio run -e esp32c3`, **и потом программу** (`npm run build`) | `firmware/.pio/build/esp32c3/` |
+| `app/` (Rust или окно `src/`) | `cd app && npm run build:app` (установщик — `npm run build`, только по просьбе) | `app/src-tauri/target/release/bundle/macos/StreamDeck.app` (и `bundle/dmg/*.dmg`) |
+| `firmware/` | `~/.platformio/penv/bin/pio run -e esp32c3`, **и потом программу** (`npm run build:app`) | `firmware/.pio/build/esp32c3/` |
 | `sdk/`, `plugins/` | в корне: `npm run sdk` (пакет), `npm test`, `npm run check`; плагины — `npm run plugins`; поменял версию своего плагина — `npm run catalog` | `sdk/dist/`, `plugins/dist/*.deckling`, `plugins/catalog.json` |
 
 - **Программа несёт прошивку в себе.** `npm run build` сам собирает прошивку (`scripts/firmware.ts`) и вкладывает её.

@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Tauri добавляет это к своему Info.plist. Без пояснения macOS не спрашивает разрешение «Автоматизация»
-     и молча отказывает: действие «Claude Code» не смогло бы открыть окно Ghostty или Терминала -->
+     и молча отказывает: действие «Claude Code» не смогло бы открыть окно Ghostty или Терминала.
+     NSAudioCaptureUsageDescription - текст в окне запроса «Запись системного аудио» (светомузыка, music/mac.rs):
+     без него macOS не спросит и будет отдавать тишину -->
 <plist version="1.0">
 <dict>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>StreamDeck открывает Claude Code в новом окне Ghostty или Терминала по нажатию кнопки.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>StreamDeck слушает звук компьютера, чтобы лента светилась в такт музыке. Звук никуда не записывается и не отправляется.</string>
 </dict>
 </plist>

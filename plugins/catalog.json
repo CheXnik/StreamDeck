@@ -87,16 +87,16 @@
     {
       "id": "deckling.spotify",
       "name": "Spotify",
-      "version": "1.1.1",
+      "version": "1.2.0",
       "api": 1,
       "os": [
         "mac",
         "windows"
       ],
       "minApp": "0.16.0",
-      "url": "https://github.com/CheXnik/StreamDeck/releases/download/plugins/spotify-1.1.1.deckling",
-      "sha256": "5a7c2d52cc6d6ae868b1eca5bb07ec7acfd0a974afcefdf73ab4b6313e163f59",
-      "size": 7063,
+      "url": "https://github.com/CheXnik/StreamDeck/releases/download/plugins/spotify-1.2.0.deckling",
+      "sha256": "cbb26e7d41d452cba7e84612aa6a971224e8b1bb77a1eed4b2aa507194b62db8",
+      "size": 7085,
       "description": {
         "en": "Playback, now playing and playlists. On macOS through Spotify itself, without a sign-in; on Windows with the media keys and the Spotify Web API",
         "ru": "Музыка, «Сейчас играет» и плейлисты. На macOS — через сам Spotify, без входа; на Windows — медиаклавишами и Web API Spotify"

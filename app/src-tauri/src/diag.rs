@@ -182,7 +182,8 @@ pub fn error(target: impl Into<Cow<'static, str>>, text: impl Into<String>) {
 /// их много, а смысла в них нет. Не JSON (текст загрузчика чипа) пишется: значит, плата перезагрузилась
 pub fn wire(out: bool, line: &str) {
     let line = line.trim_end();
-    let noise = ["{\"t\":\"ping\"", "{\"t\":\"pong\"", "{\"t\":\"log\""];
+    // кадры светомузыки (leds) идут 40 раз в секунду: когда она начинается и кончается, пишет поток платы
+    let noise = ["{\"t\":\"ping\"", "{\"t\":\"pong\"", "{\"t\":\"log\"", "{\"t\":\"leds\""];
     if line.is_empty() || noise.iter().any(|p| line.starts_with(p)) {
         return;
     }

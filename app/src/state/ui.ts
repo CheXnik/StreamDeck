@@ -41,7 +41,7 @@ export const lookAt = signal<'case' | 'keys' | number>('case');
 /** Открытый плагин (id); '' - первый в списке */
 export const plugSel = signal(store.get('plugin') || '');
 
-// ---------- «Плата» и «Журнал» ----------
+// ---------- «Настройки» и «Журнал» ----------
 /** Поиск разделов «Платы» */
 export const navQ = signal('');
 export type LogTab = 'app' | 'board';

@@ -119,13 +119,11 @@ export function stateOf(b: Binding, states: Record<string, PluginKeyState>): Plu
 }
 
 // ---------- каталог (0.17.0) ----------
-/** Под каталогом: когда проверен, что не вышло, всё ли уже стоит */
-export function catalogNote(checked: number | null, checking: boolean, error: string | null, total: number, offered: number): string {
+/** Под каталогом: когда проверен или что не вышло - коротко */
+export function catalogNote(checked: number | null, checking: boolean, error: string | null): string {
   if (checking) return 'Проверяю…';
-  if (error) return error + (checked ? '. Показан каталог от ' + when(checked) : '');
-  if (!checked) return 'Каталог ещё не загружен: программа проверит его через минуту после запуска, или нажми ↻';
-  const all = total && !offered ? 'Всё из каталога уже установлено. ' : '';
-  return all + 'Проверен ' + when(checked) + ', дальше — раз в сутки';
+  if (error) return 'Не удалось проверить: ' + error;
+  return checked ? 'Проверен ' + when(checked) : 'Ещё не проверен';
 }
 
 /** «сегодня в 14:02», «вчера в 09:15», «18.12 в 23:40» */

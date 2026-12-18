@@ -176,8 +176,14 @@ static void sendLog(uint32_t from) {
 
 
 // ================================================ // КОМАНДЫ ОТ ПРОГРАММЫ
-// Что из этого записать в журнал (кроме ping, kb и log: пингов слишком много, у kb своя запись)
+// Что из этого записать в журнал (кроме ping, kb и log: пингов слишком много, у kb своя запись).
+// Кадры светомузыки (leds) программа шлёт 40 раз в секунду: серия подряд - одна запись, иначе за полминуты
+// они вытеснили бы из журнала всё остальное
 static void logCmd(const char* t) {
+  static bool frames = false;            // последней записанной командой был leds
+  bool leds = !strcmp(t, "leds");
+  if (leds && frames) return;
+  frames = leds;
   if (!strcmp(t, "led")) return;         // у led своя запись - с подробностями (LG_LED)
   static const char* const NAMES[] = {"hello", "set", "page", "leds", "led", "auto", "defaults", "fx", "reboot", "sleep"};
   for (uint8_t i = 0; i < sizeof(NAMES) / sizeof(NAMES[0]); i++) {

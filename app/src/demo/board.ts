@@ -6,6 +6,8 @@
 // трек меняется каждые 8 с, его обложка и название - на колпачке, светодиод горит, пока «играет» (нажатие - пауза).
 // Режим разработчика включён: «Счётчик» из папки, его журнал пополняется каждые 6 с; «Подключить папку…» - «Привет, мир».
 // Каталог (0.17.0): настоящий plugins/catalog.json, у Spotify - «обновление» до 1.2.0; «Установить» и «Обновить» работают.
+// Светомузыка (0.18.0): включили кнопкой (действие «Светомузыка») или «Проверить» - «играет» всегда, кадры (событие music) -
+// из придуманного звука с бочкой дважды в секунду.
 // window.__CFG - свои настройки (стенд берёт настоящий config.json), window.__DEMO_OPTS.glass - '' без стекла
 import { emit } from '@tauri-apps/api/event';
 import { mockIPC } from '@tauri-apps/api/mocks';
@@ -54,6 +56,7 @@ export function installDemo(): void {
   const status: Status = {
     connected: true, port: PORT, device: { name: 'StreamDeck', id: 'C3-5A1F', proto: 6, max: 8, fw: FWID },
     page: 0, problem: null, fill: 'off', leds: [], dots: [], keyboard: true, bt: true, flash: null, asleep: false,
+    music: false, musicProblem: null,
   };
   let indicators: Record<number, LedLook> = {};
   let holdLeds: (LedLook | null)[] | null = null;
@@ -81,6 +84,14 @@ export function installDemo(): void {
     push();
   }
   setInterval(() => { track = (track + 1) % TRACKS.length; sendNow(); }, 8000);
+
+  // ---------- светомузыка: кадры, как прислала бы программа (music.rs), только из придуманного звука ----------
+  let music: Extract<Action, { type: 'music' }> | null = null;   // включили кнопкой: как светиться
+  setInterval(() => {
+    const on = !!music && status.connected && status.fill === 'off';
+    if (on !== status.music) { status.music = on; push(); }
+    if (on && live) emit('music', musicFrame(music!, (Date.now() - START) / 1000));
+  }, 25);
 
   // ---------- режим разработчика: папки разработки и журнал плагина ----------
   const COUNTER = 'com.example.counter', COUNTER_DIR = '~/Projects/deckling/counter', HELLO_DIR = '~/Projects/deckling/hello';
@@ -149,6 +160,18 @@ export function installDemo(): void {
     emit('status', clone(status));
   }
 
+  /** Кадр светомузыки в момент t, с: полосы качаются каждая в своём темпе, бочка дважды в секунду - в басе и пульсе */
+  function musicFrame(m: Extract<Action, { type: 'music' }>, t: number): number[] {
+    const kick = Math.exp(-(t % 0.5) / 0.12), one = num(m.color);
+    const band = (i: number) => Math.min(1, i ? 0.35 + 0.35 * Math.sin(t * (2.1 + i * 1.3) + i * 2) + 0.3 * Math.sin(t * 7.7 * i) : kick);
+    const paint = (c: number, b: number) => { const g = Math.max(0, Math.min(1, b)) ** 2; return g < 0.01 ? 0 : [16, 8, 0].reduce((s, sh) => s | (Math.round((c >> sh & 255) * g) << sh), 0); };
+    const hue = (h: number) => { const f = (n: number) => { const k = (n + h / 60) % 6; return Math.round(255 * (1 - Math.max(0, Math.min(k, 4 - k, 1)))); }; return f(5) << 16 | f(3) << 8 | f(1); };
+    const pick = (h: number) => (m.rainbow ? hue(h) : one);
+    if (m.style === 'level') { const x = (0.55 + 0.25 * Math.sin(t * 1.7) + 0.2 * kick) * 5; return [120, 95, 60, 30, 0].map((h, i) => paint(pick(h), x - i)); }
+    if (m.style === 'pulse') return Array(5).fill(paint(pick(Math.floor(t / 0.5) * 67), Math.max(kick, 0.2)));
+    return [0, 35, 120, 200, 275].map((h, i) => paint(pick(h), band(i)));
+  }
+
   function t0(): number { return START; }
   const LOG: LogLine[] = [];
   function log(text: string, level: LogLine['level'] = 'info', at = Date.now()): LogLine {
@@ -172,6 +195,7 @@ export function installDemo(): void {
           if (on) indicators[i] = look(a); else delete indicators[i];
         }
       } else if (a.type === 'ledsAuto') indicators = {};
+      else if (a.type === 'music') music = a.mode === 'on' || (a.mode !== 'off' && !music) ? clone(a) : null;
       else if (a.type === 'plugin' && a.plugin === SPOTIFY && a.action === 'nowPlaying') { playing = !playing; sendNow(); }
     }
     push();
@@ -234,7 +258,7 @@ export function installDemo(): void {
     save_config: a => { config = clone(a.config); push(); },
     set_page: a => { status.page = a.page; push(); },
     set_fill: a => { status.fill = a.fill; push(); },
-    test_actions: () => undefined,
+    test_actions: a => { run(a.actions, a.what); },
     capture_hotkeys: () => true,
     check_keyboard: () => true,
     list_ports: () => [{ name: PORT, deck: true, label: 'USB JTAG/serial debug unit' }],
@@ -302,7 +326,6 @@ export function installDemo(): void {
       secretKeys[a.id] = a.value ? [...l, a.key] : l;
     },
     plugin_sign_in: async a => {
-      if (!config.plugins[a.id]?.settings?.clientId) return Promise.reject('заполни поле «Client ID» в настройках плагина');
       await wait(1800);   // человек входит в браузере
       accounts[a.id] = [...(accounts[a.id] || []).filter(k => k !== a.key), a.key];
       say('Плагин Spotify: вход выполнен');

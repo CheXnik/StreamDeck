@@ -1,12 +1,13 @@
 {
   "name": "streamdeck-app",
   "private": true,
-  "version": "0.17.0",
+  "version": "0.18.1",
   "type": "module",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
     "build": "tauri build && tsx scripts/check-dmg.ts",
+    "build:app": "node -e \"require('fs').rmSync('src-tauri/target/release/bundle/dmg',{recursive:true,force:true})\" && tauri build --bundles app",
     "web:dev": "vite",
     "web:build": "npm run check && vite build",
     "demo": "vite --mode demo",

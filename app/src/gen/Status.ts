@@ -4,4 +4,4 @@ import type { Fill } from "./Fill";
 import type { FlashState } from "./FlashState";
 import type { LedLook } from "./LedLook";
 
-export type Status = { connected: boolean, port: string | null, device: DeviceInfo | null, page: number, problem: string | null, fill: Fill, leds: Array<LedLook>, dots: Array<number>, keyboard: boolean, bt: boolean, flash: FlashState | null, asleep: boolean, };
+export type Status = { connected: boolean, port: string | null, device: DeviceInfo | null, page: number, problem: string | null, fill: Fill, leds: Array<LedLook>, dots: Array<number>, keyboard: boolean, bt: boolean, flash: FlashState | null, asleep: boolean, music: boolean, musicProblem: string | null, };

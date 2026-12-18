@@ -2,9 +2,10 @@
 import type { KeyMode } from "./KeyMode";
 import type { LedMode } from "./LedMode";
 import type { Media } from "./Media";
+import type { MusicMode } from "./MusicMode";
 import type { Pattern } from "./Pattern";
 import type { ShotTo } from "./ShotTo";
 import type { TermApp } from "./TermApp";
 import type { JsonValue } from "./serde_json/JsonValue";
 
-export type Action = { "type": "hotkey", keys: string, mode: KeyMode, repeat?: boolean, } | { "type": "text", text: string, } | { "type": "open", target: string, } | { "type": "run", command: string, } | { "type": "media", key: Media, } | { "type": "page", to: string, } | { "type": "led", led: number, mode: LedMode, color: string, color2: string, pattern: Pattern, ms: number, } | { "type": "ledsAuto" } | { "type": "lang", to: string, } | { "type": "delay", ms: number, } | { "type": "screenshot", monitor: string, to: ShotTo, } | { "type": "claude", folder: string, terminal: TermApp, voice: boolean, key: string, } | { "type": "raycast", link: string, title: string, } | { "type": "plugin", plugin: string, action: string, uid: string, settings: { [key in string]: JsonValue }, led?: number, };
+export type Action = { "type": "hotkey", keys: string, mode: KeyMode, repeat?: boolean, } | { "type": "text", text: string, } | { "type": "open", target: string, } | { "type": "run", command: string, } | { "type": "media", key: Media, } | { "type": "page", to: string, } | { "type": "led", led: number, mode: LedMode, color: string, color2: string, pattern: Pattern, ms: number, } | { "type": "ledsAuto" } | { "type": "music", mode: LedMode, style: MusicMode, rainbow: boolean, color: string, gain: number, } | { "type": "lang", to: string, } | { "type": "delay", ms: number, } | { "type": "screenshot", monitor: string, to: ShotTo, } | { "type": "claude", folder: string, terminal: TermApp, voice: boolean, key: string, } | { "type": "raycast", link: string, title: string, } | { "type": "plugin", plugin: string, action: string, uid: string, settings: { [key in string]: JsonValue }, led?: number, };

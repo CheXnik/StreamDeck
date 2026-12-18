@@ -22,14 +22,14 @@ export type Trig = 'press' | 'tap' | 'hold' | 'release';
 export const ACTIONS: [ActionType, string][] = [
   ['hotkey', 'Сочетание клавиш'], ['text', 'Напечатать текст'], ['media', 'Музыка и звук'], ['open', 'Открыть'], ['run', 'Команда'], ['screenshot', 'Скриншот'],
   ...(MAC ? [['lang', 'Язык ввода'] as [ActionType, string]] : []), ['page', 'Страница'], ['led', 'Светодиод'],
-  ['ledsAuto', 'Погасить индикаторы'], ['delay', 'Пауза'],
+  ['ledsAuto', 'Погасить индикаторы'], ['music', 'Светомузыка'], ['delay', 'Пауза'],
 ];
 const LEGACY: Record<string, string> = { lang: 'Язык ввода', claude: 'Claude Code', raycast: 'Raycast' };
 export const actName = (t: string): string => (ACTIONS.find(a => a[0] === t) || [0, LEGACY[t] || t])[1];
 
 /** Группы в списке «что добавить» */
 export const ACT_GROUPS: [string, ActionType[]][] = [['Клавиатура', ['hotkey', 'text']], ['Компьютер', ['media', 'open', 'run', 'screenshot', 'lang']],
-  ['Плата', ['page', 'led', 'ledsAuto', 'delay']]];
+  ['Плата', ['page', 'led', 'ledsAuto', 'music', 'delay']]];
 
 /** Цвет плитки [сверху, снизу] и пояснение, что действие делает */
 export const ACT_INFO: Record<string, [string, string, string]> = {
@@ -39,6 +39,7 @@ export const ACT_INFO: Record<string, [string, string, string]> = {
   lang: ['#8592ff', '#515de9', 'Переключить раскладку'], claude: ['#ff9357', '#ee5d1c', 'Терминал с Claude в папке проекта'],
   raycast: ['#ff6b63', '#e0352b', 'Любая команда Raycast'], page: ['#cb85ff', '#9242ea', 'Перейти на другую страницу кнопок'],
   led: ['#ffc947', '#f59c0c', 'Зажечь или погасить индикатор'], ledsAuto: ['#9a9fa5', '#666b71', 'Вернуть ленте подсветку страницы'],
+  music: ['#d580ff', '#a83df0', 'Лента светится в такт звуку компьютера'],
   delay: ['#9a9fa5', '#666b71', 'Подождать перед следующим действием'],
   plugin: ['#9d8cff', '#6b55e0', 'Действие плагина'],
 };
@@ -48,7 +49,7 @@ export function newAction(type: ActionType): Action {
     hotkey: { type: 'hotkey', keys: '', mode: 'tap' }, text: { type: 'text', text: '' }, open: { type: 'open', target: '' }, run: { type: 'run', command: '' },
     media: { type: 'media', key: 'playPause' }, lang: { type: 'lang', to: 'last' }, page: { type: 'page', to: 'next' },
     led: { type: 'led', led: 0, mode: 'toggle', color: '#ff0000', color2: '#000000', pattern: 'solid', ms: 1000 },
-    ledsAuto: { type: 'ledsAuto' }, delay: { type: 'delay', ms: 200 }, screenshot: { type: 'screenshot', monitor: '', to: 'file' },
+    ledsAuto: { type: 'ledsAuto' }, music: { type: 'music', mode: 'toggle', style: 'spectrum', rainbow: true, color: '#a040ff', gain: 50 }, delay: { type: 'delay', ms: 200 }, screenshot: { type: 'screenshot', monitor: '', to: 'file' },
     claude: { type: 'claude', folder: '', terminal: 'auto', voice: true, key: 'space' },
     raycast: { type: 'raycast', link: '', title: '' },
     plugin: { type: 'plugin', plugin: '', action: '', uid: '', settings: {} },   // настоящее - newPluginAction (lib/plugins.ts)
@@ -121,6 +122,7 @@ export function describe(a: Action, ctx: DescribeCtx, mac = MAC): string {
     }
     case 'led': return (a.led ? 'светодиод ' + a.led : 'все') + { toggle: ', вкл/выкл', on: ', зажечь', off: ', погасить' }[a.mode || 'toggle'];
     case 'ledsAuto': return 'лента снова как у страницы';
+    case 'music': return { toggle: 'вкл/выкл', on: 'включить', off: 'выключить' }[a.mode || 'toggle'] + (a.mode === 'off' ? '' : ', ' + { spectrum: 'спектр', level: 'уровень', pulse: 'пульс' }[a.style]);
     case 'delay': return a.ms + ' мс';
     case 'screenshot': return (a.monitor ? ctx.monLabel(a.monitor) : 'монитор под курсором') + { file: ', в папку', clipboard: ', в буфер', both: ', в папку и буфер' }[a.to || 'file'];
     case 'claude': {

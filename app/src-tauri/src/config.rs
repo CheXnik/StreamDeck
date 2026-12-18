@@ -74,6 +74,39 @@ impl Default for Screenshots {
     }
 }
 
+// Как светится светомузыка (music.rs) - из действия «Светомузыка», которым её включили
+#[derive(Clone, Debug, PartialEq)]
+pub struct MusicLook {
+    pub style: MusicMode,
+    pub rainbow: bool, // каждый светодиод (или удар) своим цветом; false - всё цветом color
+    pub color: String,
+    pub gain: u8, // чувствительность, 0..100 %: чем больше, тем тише звук ещё светит
+}
+
+impl Default for MusicLook {
+    fn default() -> Self {
+        MusicLook { style: MusicMode::Spectrum, rainbow: true, color: default_music_color(), gain: DEFAULT_MUSIC_GAIN }
+    }
+}
+
+const DEFAULT_MUSIC_GAIN: u8 = 50;
+fn default_music_color() -> String {
+    "#a040ff".into()
+}
+fn default_music_gain() -> u8 {
+    DEFAULT_MUSIC_GAIN
+}
+
+#[derive(TS, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[ts(export)]
+#[serde(rename_all = "lowercase")]
+pub enum MusicMode {
+    #[default]
+    Spectrum, // эквалайзер: у каждого светодиода своя полоса частот, слева бас
+    Level,    // громкость: лента заполняется слева направо
+    Pulse,    // вся лента вспыхивает на ударах баса
+}
+
 // Куда девать скриншот
 #[derive(TS, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[ts(export)]
@@ -258,6 +291,20 @@ pub enum Action {
     },
     // погасить все индикаторы: лента снова показывает подсветку страницы
     LedsAuto,
+    // светомузыка (music.rs): лента светится в такт звуку компьютера. mode - вкл/выкл, включить, выключить; остальное -
+    // как светиться (включили другой кнопкой, пока горит, - светится так, как сказала она)
+    Music {
+        #[serde(default)]
+        mode: LedMode,
+        #[serde(default)]
+        style: MusicMode,
+        #[serde(default = "default_true")]
+        rainbow: bool,
+        #[serde(default = "default_music_color")]
+        color: String,
+        #[serde(default = "default_music_gain")]
+        gain: u8,
+    },
     // язык ввода macOS: "last" - как ⌃Space (предыдущий, подряд - дальше по недавним), "next" - следующий по кругу,
     // иначе id раскладки ("com.apple.keylayout.Russian")
     Lang {
@@ -424,6 +471,11 @@ impl Action {
                 }
             }
             Action::LedsAuto => "погасить все индикаторы".into(),
+            Action::Music { mode, .. } => match mode {
+                LedMode::Toggle => "светомузыка: вкл/выкл".into(),
+                LedMode::On => "включить светомузыку".into(),
+                LedMode::Off => "выключить светомузыку".into(),
+            },
             Action::Lang { to } => match to.as_str() {
                 "next" => "следующий язык".into(),
                 "last" => "предыдущий язык".into(),
@@ -794,6 +846,17 @@ mod tests {
         assert_eq!(color("nope"), 0);
         assert!(is_color("#5e43B7"));
         assert!(!is_color("5e43b7") && !is_color("#5e43b") && !is_color("#5e43bz") && !is_color("#5е43b7"));
+    }
+
+    #[test]
+    fn music_action() {
+        // как пишет окно; без полей - вкл/выкл спектром в радуге
+        let a: Action = serde_json::from_str(r##"{"type":"music","mode":"on","style":"pulse","rainbow":false,"color":"#ff8000","gain":70}"##).unwrap();
+        assert_eq!(a, Action::Music { mode: LedMode::On, style: MusicMode::Pulse, rainbow: false, color: "#ff8000".into(), gain: 70 });
+        let a: Action = serde_json::from_str(r#"{"type":"music"}"#).unwrap();
+        let d = MusicLook::default();
+        assert_eq!(a, Action::Music { mode: LedMode::Toggle, style: d.style, rainbow: d.rainbow, color: d.color, gain: d.gain });
+        assert_eq!(a.describe(), "светомузыка: вкл/выкл");
     }
 
     #[test]
