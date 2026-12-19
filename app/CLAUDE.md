@@ -49,7 +49,10 @@ cargo test official_plugins_run -- --ignored --nocapture   # код своих �
 python3 -I ../claude-docs/raycast-builtins.py      # встроенные команды Raycast из его кода -> константа RAYCAST в ../plugins/raycast/src/builtins.ts
 cargo test real_port -- --ignored --nocapture      # Windows: за сколько пинг уходит настоящей плате, старым портом и новым. Программу закрыть (трей → Выход)
 # с Windows: проверить, что код для Mac компилируется (запустить нельзя). Нужно: rustup target add aarch64-apple-darwin.
-# --config подменяет сборку кусочка на Objective-C (для неё нужен SDK Apple) - при проверке типов он не нужен
+# --config подменяет сборку кусочка на Objective-C (для неё нужен SDK Apple) - при проверке типов он не нужен.
+# QuickJS (rquickjs) собирает код на C, а компилятора для Mac тут нет: вместо него - пустышка ../../claude-docs/bench/fakecc.rs
+# (собрать rustc во временную папку). Перед командой: CC_aarch64_apple_darwin и AR_aarch64_apple_darwin - путь к fakecc.exe,
+# RUSTC_WRAPPER и CARGO_BUILD_RUSTC_WRAPPER - пустые (sccache пустышку не принимает)
 cargo check --target aarch64-apple-darwin --all-targets --config 'target.aarch64-apple-darwin.objc2_exception_helper_0_1.rustc-link-search=[]'
 scripts/signing-cert.sh      # один раз на Mac: сертификат подписи «StreamDeck Local Signing»
 npx tauri icon icon.svg      # все иконки из icon.svg
