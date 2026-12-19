@@ -3,6 +3,8 @@
 // код авторизации с PKCE (S256), без секрета приложения: его у программы на компьютере не сохранить.
 // Браузер возвращается на постоянный адрес REDIRECT (решение 0.15.0: панель Spotify не всегда даёт сохранить адрес
 // без порта, а другие сервисы требуют точного совпадения), программа слушает его только во время входа.
+// Порт занят - вход идёт через любой свободный (listen): адрес 127.0.0.1 с PKCE сервисы принимают с любым портом
+// (RFC 8252, 7.3; у Spotify - «Loopback addresses and port numbers»), совпасть должен путь.
 // Токены - в Связке ключей (secrets.rs, учётная запись oauth:<ключ>), не в config.json. Код плагина берёт свежий
 // токен sd.oauth.token(key): процесс плагина сам обновляет его refresh-токеном (token ниже), когда тот истекает.
 use crate::net;
@@ -121,13 +123,13 @@ pub fn pkce() -> (String, String) {
     (verifier, challenge)
 }
 
-pub fn authorize_url(c: &Client, challenge: &str, state: &str) -> R<Url> {
+pub fn authorize_url(c: &Client, redirect: &str, challenge: &str, state: &str) -> R<Url> {
     let mut u = Url::parse(&c.authorize).map_err(|e| format!("неверный authorizeUrl: {e}"))?;
     {
         let mut q = u.query_pairs_mut();
         q.append_pair("response_type", "code")
             .append_pair("client_id", &c.client_id)
-            .append_pair("redirect_uri", REDIRECT)
+            .append_pair("redirect_uri", redirect)
             .append_pair("code_challenge_method", "S256")
             .append_pair("code_challenge", challenge)
             .append_pair("state", state);
@@ -155,20 +157,24 @@ pub fn sign_in(plugin: &str, m: &Manifest, key: &str, settings: &Map<String, Val
     let token_url = Url::parse(&c.token).map_err(|e| format!("неверный tokenUrl: {e}"))?;
     token_allowed(m, &token_url)?;
     let cancel = Arc::new(AtomicBool::new(false));
+    // порт может быть ещё занят прошлым входом, который только что отменили: подождать его чуть-чуть
+    let mut wait = Duration::ZERO;
     if let Some(old) = current().lock().unwrap_or_else(|e| e.into_inner()).replace(cancel.clone()) {
         old.store(true, Ordering::SeqCst);
+        wait = Duration::from_millis(1500);
     }
-    let listener = bind()?;
+    let listener = listen(PORT, wait)?;
+    let redirect = redirect(&listener)?;
     let (verifier, challenge) = pkce();
     let state = base64url(&random(16));
-    open(authorize_url(&c, &challenge, &state)?.as_str())?;
-    crate::diag::info("oauth", format!("{plugin}: sign-in «{key}» started, waiting for the browser on {REDIRECT}"));
+    open(authorize_url(&c, &redirect, &challenge, &state)?.as_str())?;
+    crate::diag::info("oauth", format!("{plugin}: sign-in «{key}» started, waiting for the browser on {redirect}"));
     let code = wait_code(&listener, &state, &cancel, m.name.get())?;
     drop(listener);
     let reply = exchange(m, &token_url, &[
         ("grant_type", "authorization_code"),
         ("code", &code),
-        ("redirect_uri", REDIRECT),
+        ("redirect_uri", &redirect),
         ("client_id", &c.client_id),
         ("code_verifier", &verifier),
     ])?;
@@ -186,21 +192,28 @@ pub fn signed_in(plugin: &str, key: &str) -> bool {
     secrets::has(plugin, &secrets::oauth_account(key))
 }
 
-/// Порт может быть ещё занят прошлым входом, который только что отменили: подождать его чуть-чуть
-fn bind() -> R<TcpListener> {
-    let until = Instant::now() + Duration::from_millis(1500);
-    loop {
-        match TcpListener::bind(("127.0.0.1", PORT)) {
-            Ok(l) => {
-                l.set_nonblocking(true).map_err(|e| e.to_string())?;
-                return Ok(l);
-            }
+/// Слушать порт port, а не освободился за wait - любой свободный. Занят он не обязательно программой: на Windows
+/// бывает закрыт целый диапазон, 44620-48715, хотя в нём никто не слушает (os error 10048)
+fn listen(port: u16, wait: Duration) -> R<TcpListener> {
+    let until = Instant::now() + wait;
+    let l = loop {
+        match TcpListener::bind(("127.0.0.1", port)) {
+            Ok(l) => break l,
             Err(_) if Instant::now() < until => std::thread::sleep(Duration::from_millis(100)),
             Err(e) => {
-                return Err(format!("порт {PORT} занят другой программой ({e}) — вход возвращается на {REDIRECT}. Закрой её и попробуй снова"))
+                crate::diag::warn("oauth", format!("port {port} is not available ({e}): signing in through a free one"));
+                break TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("не открылся порт для ответа браузера: {e}"))?;
             }
         }
-    }
+    };
+    l.set_nonblocking(true).map_err(|e| e.to_string())?;
+    Ok(l)
+}
+
+/// Адрес, на который вернётся браузер: REDIRECT, только порт - тот, что слушаем
+fn redirect(l: &TcpListener) -> R<String> {
+    let port = l.local_addr().map_err(|e| e.to_string())?.port();
+    Ok(format!("http://127.0.0.1:{port}/callback"))
 }
 
 /// Ждать браузер на REDIRECT: ?code=…&state=… (или ?error=…). Другие запросы (значок страницы) - 404
@@ -319,6 +332,7 @@ pub fn token(plugin: &str, m: &Manifest, key: &str, settings: &Map<String, Value
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::io::Read;
 
     fn manifest() -> Manifest {
         let v = json!({"id": "x.y", "name": "Сервис", "version": "1.0.0", "api": 1, "os": ["mac"], "icon": "i.svg",
@@ -348,13 +362,34 @@ mod tests {
         let s = json!({"cid": " abc "}).as_object().unwrap().clone();
         let c = client(&m, "acc", &s).unwrap();
         assert_eq!(c.client_id, "abc");
-        let u = authorize_url(&c, "CH", "ST").unwrap();
+        let u = authorize_url(&c, REDIRECT, "CH", "ST").unwrap();
         assert_eq!(
             u.as_str(),
             "https://accounts.example.com/authorize?response_type=code&client_id=abc&redirect_uri=http%3A%2F%2F127.0.0.1%3A47391%2Fcallback\
              &code_challenge_method=S256&code_challenge=CH&state=ST&scope=a+b+c&show_dialog=true"
         );
         assert!(client(&m, "nope", &s).is_err());
+    }
+
+    // порт занят - вход идёт через другой, и браузер возвращается именно на него
+    #[test]
+    fn busy_port_does_not_stop_sign_in() {
+        let busy = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = busy.local_addr().unwrap().port();
+        let l = listen(port, Duration::ZERO).unwrap();
+        let to = Url::parse(&redirect(&l).unwrap()).unwrap();
+        assert_eq!((to.host_str(), to.path()), (Some("127.0.0.1"), "/callback"));
+        let free = to.port().unwrap();
+        assert_ne!(free, port);
+        let browser = std::thread::spawn(move || {
+            let mut s = TcpStream::connect(("127.0.0.1", free)).unwrap();
+            s.write_all(b"GET /callback?code=C&state=ST HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").unwrap();
+            let mut page = String::new();
+            s.read_to_string(&mut page).unwrap();
+            page
+        });
+        assert_eq!(wait_code(&l, "ST", &AtomicBool::new(false), "Сервис").unwrap(), "C");
+        assert!(browser.join().unwrap().starts_with("HTTP/1.1 200"));
     }
 
     #[test]

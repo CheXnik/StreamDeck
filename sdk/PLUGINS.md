@@ -183,7 +183,7 @@ Only in the plugin's `settings`:
 | `type` | what it is |
 |---|---|
 | `secret` | a password or API key. Kept in the Keychain (Credential Manager on Windows), never in the app's settings file. Code reads it with `sd.secrets.get(key)`; it is not in `sd.settings` |
-| `oauth` | a "Sign in" button. Properties: `authorizeUrl`, `tokenUrl`, `clientId` (required), `scopes`, `params`. The app runs OAuth 2.0 (authorization code with PKCE) in the browser and keeps the tokens in the Keychain; code gets a fresh access token with `sd.oauth.token(key)`. In `clientId` and `params` values `{{key}}` takes another settings field: a client id the person entered. The redirect URI to register with the provider is `http://127.0.0.1:47391/callback` (`sd.oauth.redirectUri`), the same for all plugins; the app listens there only while someone signs in. Best: register one app yourself and put its client id into the manifest — then the person only presses "Sign in". When `clientId` takes a settings field (the person's own app), the window shows the redirect URI next to the button |
+| `oauth` | a "Sign in" button. Properties: `authorizeUrl`, `tokenUrl`, `clientId` (required), `scopes`, `params`. The app runs OAuth 2.0 (authorization code with PKCE) in the browser and keeps the tokens in the Keychain; code gets a fresh access token with `sd.oauth.token(key)`. In `clientId` and `params` values `{{key}}` takes another settings field: a client id the person entered. The redirect URI to register with the provider is `http://127.0.0.1:47391/callback` (`sd.oauth.redirectUri`), the same for all plugins; the app listens there only while someone signs in. If that port is not available, the app uses any free one: with PKCE providers accept any port on `127.0.0.1` (RFC 8252, 7.3), the path stays the same. Best: register one app yourself and put its client id into the manifest — then the person only presses "Sign in". When `clientId` takes a settings field (the person's own app), the window shows the redirect URI next to the button |
 
 Values are saved as JSON with each instance (action fields) or with the plugin (settings). A field the person has
 not touched has its `default`, or is absent.
@@ -934,7 +934,8 @@ for the thread that waits for it. Hold: `Hold::End` sends `end`.
 - Visibility: the current page is the board's, or without the board the one open in the window. The window is "open"
   while it is shown (closing it only hides it). The LED layer of plugins is computed here and sent to the board thread
   (`Session::looks`: above page lighting and dots, below indicators, held keys and the window's fill).
-- Sign-in (`oauth.rs`): PKCE with S256, the browser comes back to `http://127.0.0.1:47391/callback`; tokens are kept as
+- Sign-in (`oauth.rs`): PKCE with S256, the browser comes back to `http://127.0.0.1:47391/callback` (port taken: to any
+  free port, same path; `listen`); tokens are kept as
   JSON (`access`, `refresh`, `expires`) under the account `oauth:<key>`, so `sd.secrets` refuses keys that start with
   `oauth:`. The host refreshes an expired token itself; a refused refresh signs out.
 - Window commands: `plugin_list`, `plugin_secrets` (which secrets are set and which sign-ins are done — never the
