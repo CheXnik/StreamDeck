@@ -4,23 +4,24 @@
 // Монитор с HDR снимается 16-битным кадром (scRGB), как его собрала Windows: попросить у неё 8 бит - она сама
 // отрежет всё, что ярче, и снимок выйдет пересвеченным. Обычный PNG из него делает shot/hdr.rs.
 // Названия мониторов, их постоянные id и белый SDR - из DisplayConfig, как в «Параметрах → Дисплей».
-use super::hdr::{half_rows, DEFAULT_WHITE, SCRGB_NITS};
+use super::hdr::{half_rows, SCRGB_NITS};
 use super::{bgra_to_rgba, rotate, rotate_px, Frame, HdrFrame, Monitor, Shot};
 use crate::diag;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::mem::size_of;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use windows::core::Interface;
 use windows::Win32::Devices::Display::{
     DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig, DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL,
     DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER,
-    DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SDR_WHITE_LEVEL, DISPLAYCONFIG_SOURCE_DEVICE_NAME,
+    DISPLAYCONFIG_DEVICE_INFO_TYPE, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SDR_WHITE_LEVEL, DISPLAYCONFIG_SOURCE_DEVICE_NAME,
     DISPLAYCONFIG_TARGET_DEVICE_NAME, QDC_ONLY_ACTIVE_PATHS,
 };
-use windows::Win32::Foundation::{E_ACCESSDENIED, ERROR_SUCCESS, HMODULE, POINT};
+use windows::Win32::Foundation::{E_ACCESSDENIED, ERROR_SUCCESS, HMODULE, LUID, POINT};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11CreateDevice, ID3D11Texture2D, D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ,
+    D3D11CreateDevice, ID3D11Device, ID3D11Texture2D, D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ,
     D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
@@ -28,13 +29,16 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_MODE_ROTATION_ROTATE180, DXGI_MODE_ROTATION_ROTATE270, DXGI_MODE_ROTATION_ROTATE90, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput, IDXGIOutput1, IDXGIOutput5, IDXGIOutput6, IDXGIResource,
+    CreateDXGIFactory1, IDXGIAdapter1, IDXGIDevice, IDXGIFactory1, IDXGIOutput, IDXGIOutput1, IDXGIOutput5, IDXGIOutput6, IDXGIOutputDuplication, IDXGIResource,
     DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_NOT_CURRENTLY_AVAILABLE, DXGI_ERROR_SESSION_DISCONNECTED, DXGI_ERROR_UNSUPPORTED,
     DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO, DXGI_OUTPUT_DESC,
 };
 use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+/// Белый SDR, если Windows его не сказала: опорный белый BT.2408
+const DEFAULT_WHITE: f32 = 203.0;
 
 /// На время работы со снимком поток «знает масштаб каждого монитора» (Per-Monitor V2): без этого DuplicateOutput1
 /// отказывает (DXGI_ERROR_UNSUPPORTED), а координаты и размеры приходят пересчитанными под 100 %.
@@ -89,6 +93,12 @@ pub fn cursor_monitor() -> Option<String> {
 }
 
 pub fn capture(m: &Monitor) -> Result<Shot, String> {
+    capture_on(m, None)
+}
+
+/// То же на готовом устройстве видеокарты: завести своё - самая долгая часть снимка. Монитор подключён к другой видеокарте -
+/// всё равно своё
+pub fn capture_on(m: &Monitor, ready: Option<&ID3D11Device>) -> Result<Shot, String> {
     let _dpi = DpiAware::new();
     let names = display_names();
     let o = outputs()?.into_iter().find(|o| monitor(o, &names).id == m.id).ok_or("монитор отключился")?;
@@ -99,16 +109,54 @@ pub fn capture(m: &Monitor) -> Result<Shot, String> {
         }
         white = DEFAULT_WHITE;
     }
+    let d3d = match ready.filter(|d| is_of(d, &o.adapter)) {
+        Some(d) => d.clone(),
+        None => device(&o.adapter)?,
+    };
+    let turn = turn(&wide(&o.desc.DeviceName));
+    let _mine = turn.lock().unwrap_or_else(PoisonError::into_inner);
     // Дубликат экрана теряется, когда меняется режим экрана (игра ушла на весь экран, окно UAC) - тогда ещё раз
     let mut last = String::new();
     for _ in 0..3 {
-        match grab(&o, white) {
+        match grab(&d3d, &o, white) {
             Ok(f) => return Ok(f),
             Err(Grab::Again(e)) => last = e,
             Err(Grab::Fail(e)) => return Err(e),
         }
     }
     Err(last)
+}
+
+/// Очередь к монитору. Windows даёт программе один дубликат экрана на монитор, а второму отказывает (E_INVALIDARG): снимок
+/// монитора, пока открывается область, не удался бы - пусть подождёт (это миллисекунды)
+fn turn(gdi: &str) -> Arc<Mutex<()>> {
+    static ALL: Mutex<BTreeMap<String, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
+    ALL.lock().unwrap_or_else(PoisonError::into_inner).entry(gdi.to_string()).or_default().clone()
+}
+
+fn device(adapter: &IDXGIAdapter1) -> Result<ID3D11Device, String> {
+    let mut d3d = None;
+    unsafe {
+        D3D11CreateDevice(
+            adapter,
+            D3D_DRIVER_TYPE_UNKNOWN, // видеокарта задана сама (adapter)
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut d3d),
+            None,
+            None,
+        )
+    }
+    .map_err(|e| format!("видеокарта не отвечает: {e}"))?;
+    d3d.ok_or_else(|| "видеокарта не отвечает".into())
+}
+
+/// Устройство заведено на этой видеокарте
+fn is_of(d3d: &ID3D11Device, adapter: &IDXGIAdapter1) -> bool {
+    let its = || unsafe { d3d.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc() };
+    matches!((its(), unsafe { adapter.GetDesc1() }), (Ok(a), Ok(b)) if a.AdapterLuid == b.AdapterLuid)
 }
 
 fn outputs() -> Result<Vec<Output>, String> {
@@ -148,6 +196,11 @@ fn monitor(o: &Output, names: &HashMap<String, Display>) -> Monitor {
     }
 }
 
+/// Заголовок запроса к DisplayConfig: что узнать и о ком. T - структура ответа, её размер Windows сверяет
+fn header<T>(kind: DISPLAYCONFIG_DEVICE_INFO_TYPE, adapter: LUID, id: u32) -> DISPLAYCONFIG_DEVICE_INFO_HEADER {
+    DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: kind, size: size_of::<T>() as u32, adapterId: adapter, id }
+}
+
 /// GDI-имя выхода (\\.\DISPLAY1) -> название монитора, путь устройства и белый SDR
 fn display_names() -> HashMap<String, Display> {
     let mut map = HashMap::new();
@@ -162,22 +215,13 @@ fn display_names() -> HashMap<String, Display> {
             return map;
         }
         for p in &paths[..np as usize] {
+            let (from, to) = (&p.sourceInfo, &p.targetInfo);
             let mut src = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
-                header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
-                    r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
-                    size: size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32,
-                    adapterId: p.sourceInfo.adapterId,
-                    id: p.sourceInfo.id,
-                },
+                header: header::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>(DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, from.adapterId, from.id),
                 ..Default::default()
             };
             let mut tgt = DISPLAYCONFIG_TARGET_DEVICE_NAME {
-                header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
-                    r#type: DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
-                    size: size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32,
-                    adapterId: p.targetInfo.adapterId,
-                    id: p.targetInfo.id,
-                },
+                header: header::<DISPLAYCONFIG_TARGET_DEVICE_NAME>(DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, to.adapterId, to.id),
                 ..Default::default()
             };
             if DisplayConfigGetDeviceInfo(&mut src.header) != 0 || DisplayConfigGetDeviceInfo(&mut tgt.header) != 0 {
@@ -185,12 +229,7 @@ fn display_names() -> HashMap<String, Display> {
             }
             // белый SDR: насколько ярко окна светят на HDR-экране («Яркость SDR-содержимого»); 1000 = 80 нит
             let mut white = DISPLAYCONFIG_SDR_WHITE_LEVEL {
-                header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
-                    r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL,
-                    size: size_of::<DISPLAYCONFIG_SDR_WHITE_LEVEL>() as u32,
-                    adapterId: p.targetInfo.adapterId,
-                    id: p.targetInfo.id,
-                },
+                header: header::<DISPLAYCONFIG_SDR_WHITE_LEVEL>(DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL, to.adapterId, to.id),
                 ..Default::default()
             };
             let white = if DisplayConfigGetDeviceInfo(&mut white.header) == 0 { white.SDRWhiteLevel as f32 / 1000.0 * SCRGB_NITS } else { 0.0 };
@@ -214,37 +253,16 @@ fn fail(what: &'static str) -> impl Fn(windows::core::Error) -> Grab {
     move |e| Grab::Fail(format!("{what}: {e}"))
 }
 
-/// Пиксели, как их отдала видеокарта
-enum Px {
-    Rgba(Vec<u8>),  // 8 бит
-    Half(Vec<u16>), // HDR: half float, scRGB
-}
-
-fn grab(o: &Output, white: f32) -> Result<Shot, Grab> {
+fn grab(d3d: &ID3D11Device, o: &Output, white: f32) -> Result<Shot, Grab> {
     unsafe {
-        let (mut device, mut ctx) = (None, None);
-        D3D11CreateDevice(
-            &o.adapter,
-            D3D_DRIVER_TYPE_UNKNOWN, // видеокарта задана сама (adapter)
-            HMODULE::default(),
-            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-            None,
-            D3D11_SDK_VERSION,
-            Some(&mut device),
-            None,
-            Some(&mut ctx),
-        )
-        .map_err(fail("видеокарта не отвечает"))?;
-        let (device, ctx) = device.zip(ctx).ok_or(Grab::Fail("видеокарта не отвечает".into()))?;
-
         // Output5 (Windows 10 1703+) - с выбором формата: монитор с HDR - 16 бит, как его собрала Windows (8 бит она
         // сделала бы сама, обрезав всё яркое). Отказал - старый DuplicateOutput (только 8 бит)
         let formats: &[DXGI_FORMAT] =
             if o.hdr { &[DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_B8G8R8A8_UNORM] } else { &[DXGI_FORMAT_B8G8R8A8_UNORM] };
-        let new = o.output.cast::<IDXGIOutput5>().ok().map(|o5| o5.DuplicateOutput1(&device, 0, formats));
+        let new = o.output.cast::<IDXGIOutput5>().ok().map(|o5| o5.DuplicateOutput1(d3d, 0, formats));
         let dup = match new {
             Some(Ok(d)) => d,
-            _ => o.output.cast::<IDXGIOutput1>().map_err(fail("снимок экрана не поддерживается"))?.DuplicateOutput(&device).map_err(dxgi_error)?,
+            _ => o.output.cast::<IDXGIOutput1>().map_err(fail("снимок экрана не поддерживается"))?.DuplicateOutput(d3d).map_err(dxgi_error)?,
         };
 
         let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
@@ -263,10 +281,38 @@ fn grab(o: &Output, white: f32) -> Result<Shot, Grab> {
             diag::debug("shot", format!("{}: {skipped} frames without a picture skipped", wide(&o.desc.DeviceName)));
         }
         let tex: ID3D11Texture2D = res.ok_or(Grab::Again("экран не отдал кадр".into()))?.cast().map_err(fail("кадр"))?;
+        // Повёрнутый в настройках монитор отдаёт кадр в положении матрицы: возвращаем его как на экране.
+        // Rotation - насколько повёрнуто изображение, поэтому крутим обратно (не проверено на повёрнутом мониторе)
+        let back = match dup.GetDesc().Rotation {
+            r if r == DXGI_MODE_ROTATION_ROTATE90 => 270,
+            r if r == DXGI_MODE_ROTATION_ROTATE180 => 180,
+            r if r == DXGI_MODE_ROTATION_ROTATE270 => 90,
+            _ => 0,
+        };
+        read(d3d, &dup, &tex, |src, pitch, desc| {
+            let (w, h) = (desc.Width, desc.Height);
+            if desc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT {
+                return Shot::Sdr(rotate(Frame { width: w, height: h, rgba: bgra_to_rgba(src, w, h, pitch) }, back));
+            }
+            let (px, width, height) = rotate_px(half_rows(src, w, h, pitch), w, h, 4, back);
+            if o.hdr {
+                Shot::Hdr(HdrFrame { width, height, px, white, peak: o.peak })
+            } else {
+                // 16 бит бывает и без HDR: Windows так собирает экран, когда сама следит за цветом (ACM). Белый там - 1.0
+                Shot::Sdr(HdrFrame { width, height, px, white: SCRGB_NITS, peak: 0.0 }.to_sdr().0)
+            }
+        })
+    }
+}
+
+/// Кадр живёт в памяти видеокарты: скопировать туда, где его прочитает процессор, отпустить экран (dup) и отдать пиксели f -
+/// (байты, шаг строки, размер и формат)
+fn read<R>(d3d: &ID3D11Device, dup: &IDXGIOutputDuplication, tex: &ID3D11Texture2D, f: impl FnOnce(&[u8], usize, &D3D11_TEXTURE2D_DESC) -> R) -> Result<R, Grab> {
+    unsafe {
+        let ctx = d3d.GetImmediateContext().map_err(fail("видеокарта не отвечает"))?;
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         tex.GetDesc(&mut desc);
-        // кадр живёт в памяти видеокарты - копия, которую можно прочитать процессором
-        let staging_desc = D3D11_TEXTURE2D_DESC {
+        let copy_desc = D3D11_TEXTURE2D_DESC {
             MipLevels: 1,
             ArraySize: 1,
             SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
@@ -276,43 +322,18 @@ fn grab(o: &Output, white: f32) -> Result<Shot, Grab> {
             MiscFlags: 0,
             ..desc
         };
-        let mut staging: Option<ID3D11Texture2D> = None;
-        device.CreateTexture2D(&staging_desc, None, Some(&mut staging)).map_err(fail("нет памяти под кадр"))?;
-        let staging = staging.ok_or(Grab::Fail("нет памяти под кадр".into()))?;
-        ctx.CopyResource(&staging, &tex);
+        let mut copy: Option<ID3D11Texture2D> = None;
+        d3d.CreateTexture2D(&copy_desc, None, Some(&mut copy)).map_err(fail("нет памяти под кадр"))?;
+        let copy = copy.ok_or(Grab::Fail("нет памяти под кадр".into()))?;
+        ctx.CopyResource(&copy, tex);
         let _ = dup.ReleaseFrame();
 
         let mut map = D3D11_MAPPED_SUBRESOURCE::default();
-        ctx.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut map)).map_err(fail("кадр не читается"))?;
+        ctx.Map(&copy, 0, D3D11_MAP_READ, 0, Some(&mut map)).map_err(fail("кадр не читается"))?;
         let pitch = map.RowPitch as usize;
-        let src = std::slice::from_raw_parts(map.pData as *const u8, pitch * desc.Height as usize);
-        let px = if desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT {
-            Px::Half(half_rows(src, desc.Width, desc.Height, pitch))
-        } else {
-            Px::Rgba(bgra_to_rgba(src, desc.Width, desc.Height, pitch))
-        };
-        ctx.Unmap(&staging, 0);
-
-        // Повёрнутый в настройках монитор отдаёт кадр в положении матрицы: возвращаем его как на экране.
-        // Rotation - насколько повёрнуто изображение, поэтому крутим обратно (не проверено на повёрнутом мониторе)
-        let back = match dup.GetDesc().Rotation {
-            r if r == DXGI_MODE_ROTATION_ROTATE90 => 270,
-            r if r == DXGI_MODE_ROTATION_ROTATE180 => 180,
-            r if r == DXGI_MODE_ROTATION_ROTATE270 => 90,
-            _ => 0,
-        };
-        Ok(match px {
-            Px::Rgba(rgba) => Shot::Sdr(rotate(Frame { width: desc.Width, height: desc.Height, rgba }, back)),
-            Px::Half(px) => {
-                let (px, width, height) = rotate_px(px, desc.Width, desc.Height, 4, back);
-                if o.hdr {
-                    Shot::Hdr(HdrFrame { width, height, px, white, peak: o.peak })
-                } else {
-                    // 16 бит бывает и без HDR: Windows так собирает экран, когда сама следит за цветом (ACM). Белый там - 1.0
-                    Shot::Sdr(HdrFrame { width, height, px, white: SCRGB_NITS, peak: 0.0 }.to_sdr().0)
-                }
-            }
-        })
+        let r = f(std::slice::from_raw_parts(map.pData as *const u8, pitch * desc.Height as usize), pitch, &desc);
+        ctx.Unmap(&copy, 0);
+        Ok(r)
     }
 }
 
@@ -400,6 +421,21 @@ mod tests {
         }
     }
 
+    // Область и снимок монитора почти одновременно: на монитор программе положен один дубликат экрана. Картинки не пишет.
+    // Вручную: cargo test real_two_at_once -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn real_two_at_once() {
+        // устройство готово заранее: иначе потоки разошлись бы, пока каждый заводит своё
+        let d3d = device(&outputs().unwrap()[0].adapter).unwrap();
+        for m in super::super::monitors().unwrap() {
+            for _ in 0..5 {
+                let got = std::thread::scope(|s| [(); 3].map(|_| s.spawn(|| capture_on(&m, Some(&d3d)).map(|_| ()))).map(|j| j.join().unwrap()));
+                assert_eq!(got, [Ok(()), Ok(()), Ok(())], "{}", m.title());
+            }
+        }
+    }
+
     // Что Windows отдаёт прямо сейчас: режим монитора, формат и время кадров, сколько в них чёрного. Картинки не пишет.
     // Вручную, когда снимок странный (игра на весь экран): cargo test real_probe -- --ignored --nocapture; PROBE_SEC - сколько секунд
     #[test]
@@ -423,11 +459,9 @@ mod tests {
     }
 
     fn probe(o: &Output, formats: &[DXGI_FORMAT]) -> String {
+        let d3d = device(&o.adapter).unwrap();
         unsafe {
-            let (mut device, mut ctx) = (None, None);
-            D3D11CreateDevice(&o.adapter, D3D_DRIVER_TYPE_UNKNOWN, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut device), None, Some(&mut ctx)).unwrap();
-            let (device, ctx) = (device.unwrap(), ctx.unwrap());
-            let dup = if formats.is_empty() { o.output.cast::<IDXGIOutput1>().unwrap().DuplicateOutput(&device) } else { o.output.cast::<IDXGIOutput5>().unwrap().DuplicateOutput1(&device, 0, formats) };
+            let dup = if formats.is_empty() { o.output.cast::<IDXGIOutput1>().unwrap().DuplicateOutput(&d3d) } else { o.output.cast::<IDXGIOutput5>().unwrap().DuplicateOutput1(&d3d, 0, formats) };
             let dup = match dup {
                 Ok(d) => d,
                 Err(e) => return format!("не даёт: {e}"),
@@ -440,28 +474,20 @@ mod tests {
                     continue;
                 }
                 let tex: ID3D11Texture2D = res.unwrap().cast().unwrap();
-                let mut desc = D3D11_TEXTURE2D_DESC::default();
-                tex.GetDesc(&mut desc);
-                let sd = D3D11_TEXTURE2D_DESC { MipLevels: 1, ArraySize: 1, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, Usage: D3D11_USAGE_STAGING, BindFlags: 0, CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32, MiscFlags: 0, ..desc };
-                let mut st: Option<ID3D11Texture2D> = None;
-                device.CreateTexture2D(&sd, None, Some(&mut st)).unwrap();
-                let st = st.unwrap();
-                ctx.CopyResource(&st, &tex);
-                let _ = dup.ReleaseFrame();
-                let mut map = D3D11_MAPPED_SUBRESOURCE::default();
-                ctx.Map(&st, 0, D3D11_MAP_READ, 0, Some(&mut map)).unwrap();
-                let bpp = if desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT { 8 } else { 4 };
-                let (mut black, mut all) = (0u32, 0u32);
-                for y in (0..desc.Height).step_by(24) {
-                    let row = std::slice::from_raw_parts((map.pData as *const u8).add((y * map.RowPitch) as usize), (desc.Width * bpp) as usize);
-                    for px in row.chunks_exact(bpp as usize).step_by(24) {
-                        all += 1;
-                        // альфа не в счёт: последний канал
-                        black += px[..bpp as usize * 3 / 4].iter().all(|b| *b <= 2) as u32;
+                let seen = read(&d3d, &dup, &tex, |src, pitch, desc| {
+                    let bpp = if desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT { 8 } else { 4 };
+                    let (mut black, mut all) = (0u32, 0u32);
+                    for y in (0..desc.Height as usize).step_by(24) {
+                        for px in src[y * pitch..][..desc.Width as usize * bpp].chunks_exact(bpp).step_by(24) {
+                            all += 1;
+                            // альфа не в счёт: последний канал
+                            black += px[..bpp * 3 / 4].iter().all(|b| *b <= 2) as u32;
+                        }
                     }
-                }
-                ctx.Unmap(&st, 0);
-                out += &format!(" формат {} present={} накоплено={} чёрного {}%;", desc.Format.0, (info.LastPresentTime != 0) as u8, info.AccumulatedFrames, black * 100 / all);
+                    (desc.Format.0, black * 100 / all)
+                });
+                let Ok((format, black)) = seen else { panic!("кадр не прочитался") };
+                out += &format!(" формат {format} present={} накоплено={} чёрного {black}%;", (info.LastPresentTime != 0) as u8, info.AccumulatedFrames);
             }
             out
         }
@@ -480,17 +506,18 @@ mod tests {
         assert!(!list.is_empty(), "ни у одного монитора не включён HDR");
         for (i, o) in list.iter().enumerate() {
             let white = names.get(&wide(&o.desc.DeviceName)).map_or(0.0, |d| d.white);
-            let Ok(Shot::Hdr(h)) = grab(o, white) else { panic!("монитор {i}: нет кадра HDR") };
+            let d3d = device(&o.adapter).unwrap();
+            let Ok(Shot::Hdr(h)) = grab(&d3d, o, white) else { panic!("монитор {i}: нет кадра HDR") };
             let as_old = Output { adapter: o.adapter.clone(), output: o.output.clone(), desc: o.desc, hdr: false, peak: o.peak };
-            let Ok(Shot::Sdr(old)) = grab(&as_old, white) else { panic!("монитор {i}: нет 8-битного кадра") };
-            let (ours, tone) = h.to_sdr();
+            let Ok(Shot::Sdr(old)) = grab(&d3d, &as_old, white) else { panic!("монитор {i}: нет 8-битного кадра") };
+            let (ours, squeezed) = h.to_sdr();
             write_png(&dir.join(format!("hdr-{i}-ours.png")), &ours).unwrap();
             write_png(&dir.join(format!("hdr-{i}-windows.png")), &old).unwrap();
             hdr::write_png(&dir.join(format!("hdr-{i} HDR.png")), &h).unwrap();
             let px = |f: &Frame| f.rgba.len() as f64 / 4.0;
             let mean = |f: &Frame| f.rgba.chunks_exact(4).map(|p| p[0] as f64 + p[1] as f64 + p[2] as f64).sum::<f64>() / px(f) / 3.0;
             let clipped = |f: &Frame| f.rgba.chunks_exact(4).filter(|p| p[..3].contains(&255)).count() as f64 * 100.0 / px(f);
-            println!("монитор {i}: белый SDR {white} нит, монитор до {} нит, {tone:?}", o.peak);
+            println!("монитор {i}: белый SDR {white} нит, монитор до {} нит, сжато до {squeezed:?}", o.peak);
             println!("  наш перевод:   средняя яркость {:.1}, канал в 255 у {:.1} % пикселей", mean(&ours), clipped(&ours));
             println!("  Windows 8 бит: средняя яркость {:.1}, канал в 255 у {:.1} % пикселей", mean(&old), clipped(&old));
         }

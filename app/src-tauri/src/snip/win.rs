@@ -4,7 +4,7 @@
 // Что значит щелчок или клавиша, решает Editor (snip.rs), здесь - только окна, ввод и рисование.
 //
 // Всё живёт в своём потоке «snip» и вместе с ним исчезает: окна, видеопамять, кадры. Открыто одновременно одно выделение.
-use super::{crop, mosaic, pt, Act, Area, Ask, Btn, Editor, Key, Mark, Pointer, Pt, Shape, Tool, COLORS};
+use super::{crop, left, mosaic, pt, Act, Area, Ask, Btn, Editor, Key, Mark, Pointer, Pt, Shape, Tool, COLORS};
 use crate::config::ShotTo;
 use crate::diag;
 use crate::shot::{self, DpiAware, Frame, Monitor};
@@ -14,7 +14,7 @@ use std::mem::{size_of, ManuallyDrop};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows::core::{w, Interface, PCWSTR};
 use windows::Win32::Foundation::{HMODULE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -23,7 +23,7 @@ use windows::Win32::Graphics::Direct2D::Common::{
 };
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
-use windows::Win32::Graphics::Direct3D11::{D3D11CreateDevice, ID3D11Device, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION};
+use windows::Win32::Graphics::Direct3D11::{D3D11CreateDevice, ID3D11Device, ID3D11Multithread, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION};
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK, DWMWA_TRANSITIONS_FORCEDISABLED};
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_ALPHA_MODE_IGNORE, DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC};
@@ -47,10 +47,18 @@ const CHOSEN: u32 = 0xe2561a; // --hl: выбранный инструмент
 const FONT: PCWSTR = w!("Segoe UI");
 const HINT: &str = "Выдели область мышью   ·   Ctrl+A — весь монитор   ·   Esc — закрыть";
 const ESC_HOTKEY: i32 = 1;
+/// Сколько ждать после смены режима экрана, прежде чем открыть заново: игра сворачивается не сразу
+const MODE_SETTLE: Duration = Duration::from_millis(700);
+
+// Свои сообщения циклу talk (см. proc)
+const WM_FOCUS: u32 = WM_APP; // фокус пришёл или ушёл
+const WM_MODE: u32 = WM_APP + 1; // сменился режим экрана
+const WM_SHUT: u32 = WM_APP + 2; // окно закрывают (Alt+F4)
 
 static OPEN: AtomicBool = AtomicBool::new(false);
 
-/// Пока жив - выделение открыто. Снимается и при ошибке, и при панике: кнопка не должна «залипнуть»
+/// Пока жив - выделение на экране. Снимается вместе с окнами (Windows), при ошибке и при панике: кнопка не должна «залипнуть»,
+/// даже если буфер обмена, звук или папка потом отвечают долго
 struct Opened;
 
 impl Opened {
@@ -73,9 +81,26 @@ pub fn open(ask: Ask) -> Result<(), String> {
     thread::Builder::new()
         .name("snip".into())
         .spawn(move || {
-            let _opened = opened;
-            if let Err(e) = session(&ask, false, |_| {}) {
-                (ask.fail)(e);
+            let (mut opened, mut again) = (opened, 2);
+            loop {
+                match session(&ask, opened, false, |_| {}) {
+                    Ok(End::Picture { m, frame, to, there }) => (ask.done)(m, frame, left(to, there)),
+                    Ok(End::Cancel) => {}
+                    // игра на весь экран свернулась под нашими окнами, и разрешение сменилось: снимок уже не тот. Ничего
+                    // не выделили - открыть заново, когда экран успокоится; выделили - сказать, а не исчезнуть молча
+                    Ok(End::Mode { untouched: true }) if again > 0 => {
+                        diag::info("shot", "area: the display mode changed, opening again");
+                        again -= 1;
+                        thread::sleep(MODE_SETTLE);
+                        if let Some(o) = Opened::take() {
+                            opened = o;
+                            continue;
+                        }
+                    }
+                    Ok(End::Mode { .. }) => (ask.fail)("сменился режим экрана, и выделение закрылось: открой его ещё раз".into()),
+                    Err(e) => (ask.fail)(e),
+                }
+                return;
             }
         })
         .map(|_| ())
@@ -84,22 +109,28 @@ pub fn open(ask: Ask) -> Result<(), String> {
 
 
 // ================================================ // СЕАНС
-/// Снять мониторы, показать окна и ждать человека. hidden - для тестов: окна есть, но их не видно и фокус не забирают;
-/// started - окна готовы
-fn session(ask: &Ask, hidden: bool, started: impl FnOnce(&[HWND])) -> Result<(), String> {
+/// Чем кончилось выделение
+enum End {
+    /// Готовая картинка: куда её и лежит ли она уже в буфере обмена
+    Picture { m: Monitor, frame: Frame, to: ShotTo, there: bool },
+    Cancel,
+    /// Сменился режим экрана; untouched - человек ещё ничего не выделил
+    Mode { untouched: bool },
+}
+
+/// Снять мониторы, показать окна и ждать человека. Возвращается, когда окон на экране уже нет.
+/// hidden - для тестов: окна есть, но их не видно и фокус не забирают; started - окна готовы
+fn session(ask: &Ask, opened: Opened, hidden: bool, started: impl FnOnce(&[HWND])) -> Result<End, String> {
     let _dpi = DpiAware::new();
     let start = Instant::now();
-    // видеокарта просыпается, пока снимаются мониторы
-    let (gpu, shots, shot_ms) = thread::scope(|s| {
-        let shots = s.spawn(|| (shot::capture_all(), start.elapsed().as_millis()));
-        let gpu = Gpu::new();
-        let (shots, ms) = shots.join().unwrap_or_else(|_| (Err("снимок экрана не удался".into()), 0));
-        (gpu, shots, ms)
-    });
-    let (gpu, shots) = (gpu.map_err(broken)?, shots?);
+    // Почти всё время открытия - просыпается видеокарта. Поэтому устройство одно на всех: и снимает мониторы, и рисует
+    let gpu = Gpu::new().map_err(broken)?;
+    let gpu_ms = start.elapsed().as_millis();
+    let shots = shot::capture_all(&gpu.d3d)?;
+    let shot_ms = start.elapsed().as_millis() - gpu_ms;
 
     // окна уничтожаются последними, когда на них уже никто не рисует: panes объявлен после них
-    let mut windows = Windows { list: vec![], before: unsafe { GetForegroundWindow() }, esc: false };
+    let mut windows = Windows { list: vec![], before: unsafe { GetForegroundWindow() }, esc: false, _opened: opened };
     let mut panes = vec![];
     for (m, frame) in shots {
         let hwnd = window(&m).map_err(broken)?;
@@ -117,44 +148,50 @@ fn session(ask: &Ask, hidden: bool, started: impl FnOnce(&[HWND])) -> Result<(),
             cloak(p.hwnd, false);
         }
         let at = under_cursor(&panes).unwrap_or(0);
-        windows.esc = !to_front(panes[at].hwnd);
+        to_front(panes[at].hwnd);
+        windows.keep_esc();
     }
-    diag::info("shot", format!("area: opened on {} monitor(s) in {} ms (capture {shot_ms} ms)", panes.len(), start.elapsed().as_millis()));
+    diag::info("shot", format!("area: opened on {} monitor(s) in {} ms (graphics {gpu_ms} ms, capture {shot_ms} ms)", panes.len(), start.elapsed().as_millis()));
     started(&windows.list);
 
     // буфер обмена - в своём потоке: большая картинка кладётся десятки мс, а рука уже ведёт мышь дальше
     let (tx, rx) = mpsc::channel::<Frame>();
-    let end = thread::scope(|s| {
+    thread::scope(move |s| {
         let copy = &ask.copy;
-        s.spawn(move || rx.into_iter().for_each(copy));
-        let r = talk(ask.to, &mut panes, &mut windows, &tx);
-        drop(tx); // дождаться: иначе ранняя копия могла бы лечь поверх готовой картинки
-        r
+        let copier = s.spawn(move || {
+            let mut there = false;
+            while let Ok(f) = rx.recv() {
+                there = copy(rx.try_iter().last().unwrap_or(f)); // пока клали прошлую, накопилось несколько - нужна только последняя
+            }
+            there
+        });
+        let mut end = talk(ask.to, &mut panes, &mut windows, &tx);
+        // сначала освободить экран и кнопку, потом ждать буфер обмена: он бывает медленным, а то и занят другой программой
+        drop(panes);
+        drop(windows);
+        drop(tx); // но дождаться: иначе ранняя копия могла бы лечь поверх готовой картинки, да и вышло ли - видно только теперь
+        let put = copier.join().unwrap_or(false);
+        if let Ok(End::Picture { there, .. }) = &mut end {
+            *there &= put;
+        }
+        end
     })
-    .map_err(broken)?;
-    drop(panes);
-    drop(windows); // экран свободен раньше, чем пишется файл
-    if let Some((m, frame, to)) = end {
-        (ask.done)(m, frame, to);
-    }
-    Ok(())
+    .map_err(broken)
 }
 
 fn broken(e: windows::core::Error) -> String {
     format!("выделение области сломалось: {e}")
 }
 
-type End = Option<(Monitor, Frame, Option<ShotTo>)>;
-
 /// Ввод до «Готово» или «Закрыть»
 fn talk(to: ShotTo, panes: &mut [Pane], windows: &mut Windows, copies: &mpsc::Sender<Frame>) -> windows::core::Result<End> {
     let mut msg = MSG::default();
     let mut half: Option<u16> = None; // первая половина знака из двух (эмодзи)
-    let mut copied: Option<(usize, Area)> = None; // что уже в буфере обмена
+    let mut copied: Option<(usize, Area)> = None; // что отдано в буфер обмена последним
     loop {
         let r = unsafe { GetMessageW(&mut msg, None, 0, 0) }.0;
         if r <= 0 {
-            return Ok(None); // WM_QUIT: сменился режим экрана или окно закрыли снаружи
+            return Ok(End::Cancel);
         }
         if msg.message == WM_HOTKEY {
             (msg.hwnd, msg.message, msg.wParam, msg.lParam) = (panes[0].hwnd, WM_KEYDOWN, WPARAM(VK_ESCAPE.0 as usize), LPARAM(0));
@@ -175,9 +212,6 @@ fn talk(to: ShotTo, panes: &mut [Pane], windows: &mut Windows, copies: &mpsc::Se
                 continue;
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
-                if windows.esc {
-                    windows.free_esc(); // щелчок дал окну фокус: Esc теперь придёт сам
-                }
                 if panes.iter().enumerate().any(|(i, p)| i != over && p.ed.drawn()) {
                     continue; // на другом мониторе уже нарисовано - щелчок здесь это не сотрёт
                 }
@@ -210,6 +244,12 @@ fn talk(to: ShotTo, panes: &mut [Pane], windows: &mut Windows, copies: &mpsc::Se
                 let i = chosen.unwrap_or(over);
                 (i, panes[i].ed.wheel((msg.wParam.0 >> 16) as i16 > 0))
             }
+            WM_FOCUS => {
+                windows.keep_esc();
+                continue;
+            }
+            WM_MODE => return Ok(End::Mode { untouched: chosen.is_none() }),
+            WM_SHUT => return Ok(End::Cancel),
             WM_KEYDOWN => {
                 unsafe {
                     let _ = TranslateMessage(&msg); // буквы придут отдельно, WM_CHAR
@@ -251,18 +291,11 @@ fn talk(to: ShotTo, panes: &mut [Pane], windows: &mut Windows, copies: &mpsc::Se
                     copied = sel;
                 }
             }
-            Act::Cancel => return Ok(None),
+            Act::Cancel => return Ok(End::Cancel),
             Act::Done(other) => {
                 let p = &panes[i];
-                let to = other.unwrap_or(to);
-                // эта самая картинка уже в буфере обмена - второй раз не класть: в истории буфера (Win+V) была бы парой
                 let there = !p.ed.drawn() && copied.is_some() && copied == p.ed.sel.map(|s| (i, s));
-                let to = match to {
-                    ShotTo::Both if there => Some(ShotTo::File),
-                    ShotTo::Clipboard if there => None,
-                    to => Some(to),
-                };
-                return Ok(Some((p.m.clone(), p.picture()?, to)));
+                return Ok(End::Picture { m: p.m.clone(), frame: p.picture()?, to: other.unwrap_or(to), there });
             }
         }
     }
@@ -319,23 +352,35 @@ fn show_pointer(p: Pointer) {
 struct Windows {
     list: Vec<HWND>,
     before: HWND,
-    esc: bool, // Esc взят на всю систему: окно не получило фокус
+    esc: bool, // Esc взят на всю систему: фокус не у нас
+    _opened: Opened,
 }
 
 impl Windows {
-    fn free_esc(&mut self) {
-        self.esc = false;
+    /// Фокус у нашего окна - Esc придёт сам. У чужого (не дали при открытии или забрали потом: мессенджер, установщик) -
+    /// взять Esc на всю систему: экран закрыт нами, и без клавиш выделение было бы не закрыть
+    fn keep_esc(&mut self) {
         unsafe {
-            let _ = UnregisterHotKey(None, ESC_HOTKEY);
+            if self.list.contains(&GetForegroundWindow()) {
+                self.free_esc();
+            } else if !self.esc {
+                self.esc = RegisterHotKey(None, ESC_HOTKEY, MOD_NOREPEAT, VK_ESCAPE.0 as u32).is_ok();
+            }
+        }
+    }
+
+    fn free_esc(&mut self) {
+        if std::mem::take(&mut self.esc) {
+            unsafe {
+                let _ = UnregisterHotKey(None, ESC_HOTKEY);
+            }
         }
     }
 }
 
 impl Drop for Windows {
     fn drop(&mut self) {
-        if self.esc {
-            self.free_esc();
-        }
+        self.free_esc();
         unsafe {
             if self.list.contains(&GetForegroundWindow()) && !self.before.is_invalid() {
                 let _ = SetForegroundWindow(self.before);
@@ -347,16 +392,24 @@ impl Drop for Windows {
     }
 }
 
+/// Эти сообщения приходят мимо очереди, а разбирает всё цикл talk: переложить туда. Не PostQuitMessage: его отметка
+/// пережила бы сеанс и закрыла следующий
 extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let tell = |own: u32| unsafe {
+        let _ = PostMessageW(Some(hwnd), own, WPARAM(0), LPARAM(0));
+    };
     match msg {
-        // мониторы переключились или окно закрывают (Alt+F4): снимок уже не тот - закончить
-        WM_DISPLAYCHANGE | WM_CLOSE => unsafe {
-            PostQuitMessage(0);
-            LRESULT(0)
-        },
-        WM_ERASEBKGND => LRESULT(1),
-        _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+        WM_DISPLAYCHANGE => tell(WM_MODE),
+        WM_CLOSE => tell(WM_SHUT),
+        WM_ERASEBKGND => return LRESULT(1),
+        _ => {
+            if msg == WM_ACTIVATE {
+                tell(WM_FOCUS);
+            }
+            return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
+        }
     }
+    LRESULT(0)
 }
 
 /// Окно на весь монитор, пока невидимое (cloak)
@@ -396,17 +449,14 @@ fn cloak(hwnd: HWND, on: bool) {
 }
 
 /// Дать окну клавиатуру. Кнопку нажали на плате, а не в нашем окне, поэтому Windows может не пустить вперёд:
-/// пустое движение мыши от имени программы снимает запрет (так делает PowerToys). Не вышло - берём хотя бы Esc
-/// на всю систему, иначе закрыть окно с клавиатуры было бы нельзя; false - так и случилось
-fn to_front(hwnd: HWND) -> bool {
+/// пустое движение мыши от имени программы снимает запрет (так делает PowerToys). Не вышло - Esc возьмёт keep_esc
+fn to_front(hwnd: HWND) {
     unsafe {
         SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], size_of::<INPUT>() as i32);
         let _ = SetForegroundWindow(hwnd);
-        if GetForegroundWindow() == hwnd {
-            return true;
+        if GetForegroundWindow() != hwnd {
+            diag::warn("shot", "area: Windows did not give the focus, Esc is taken as a hotkey");
         }
-        diag::warn("shot", "area: Windows did not give the focus, Esc is taken as a hotkey");
-        RegisterHotKey(None, ESC_HOTKEY, MOD_NOREPEAT, VK_ESCAPE.0 as u32).is_err()
     }
 }
 
@@ -502,6 +552,8 @@ impl Gpu {
             }
             made?;
             let d3d: ID3D11Device = d3d.ok_or_else(windows::core::Error::empty)?;
+            // мониторы снимаются на нём каждый в своём потоке, а контекст у устройства один
+            let _ = d3d.GetImmediateContext()?.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
             let device: IDXGIDevice = d3d.cast()?;
             let dxgi: IDXGIFactory2 = device.GetAdapter()?.GetParent()?;
             let factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
@@ -629,33 +681,30 @@ impl Canvas {
         if !ed.drawn() {
             return Ok(crop(&self.frame, s)); // пометок нет - пиксели как есть
         }
-        self.shoot(s, |c| c.marks(ed, s))
+        self.shoot(s, || self.marks(ed, s))
     }
 
     /// Нарисовать экран и поверх него what в память и прочитать область a
-    fn shoot(&self, a: Area, what: impl FnOnce(&Canvas) -> windows::core::Result<()>) -> windows::core::Result<Frame> {
+    fn shoot(&self, a: Area, what: impl FnOnce() -> windows::core::Result<()>) -> windows::core::Result<Frame> {
         let (width, height) = (a.w().round() as u32, a.h().round() as u32);
         let size = D2D_SIZE_U { width, height };
         unsafe {
-            let target = self.ctx.CreateBitmap(size, None, 0, &bitmap_props(DXGI_FORMAT_R8G8B8A8_UNORM, false, D2D1_BITMAP_OPTIONS_TARGET))?;
+            let target = self.ctx.CreateBitmap(size, None, 0, &bitmap_props(DXGI_FORMAT_B8G8R8A8_UNORM, false, D2D1_BITMAP_OPTIONS_TARGET))?;
             self.ctx.SetTarget(&target);
             self.ctx.BeginDraw();
             self.ctx.SetTransform(&Matrix3x2::translation(-a.l, -a.t));
             self.ctx.DrawBitmap(&self.screen, None, 1.0, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None, None);
-            let done = what(self);
+            let done = what();
             self.ctx.SetTransform(&Matrix3x2::identity());
             let ended = self.ctx.EndDraw(None, None);
             self.ctx.SetTarget(None::<&ID2D1Image>);
             ended.and(done)?;
-            let read = self.ctx.CreateBitmap(size, None, 0, &bitmap_props(DXGI_FORMAT_R8G8B8A8_UNORM, false, D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW))?;
+            let read = self.ctx.CreateBitmap(size, None, 0, &bitmap_props(DXGI_FORMAT_B8G8R8A8_UNORM, false, D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW))?;
             read.CopyFromBitmap(None, &target, None)?;
             let map = read.Map(D2D1_MAP_OPTIONS_READ)?;
-            let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
-            for y in 0..height as usize {
-                rgba.extend_from_slice(std::slice::from_raw_parts(map.bits.add(y * map.pitch as usize), width as usize * 4));
-            }
+            let pitch = map.pitch as usize;
+            let rgba = shot::bgra_to_rgba(std::slice::from_raw_parts(map.bits, pitch * height as usize), width, height, pitch);
             read.Unmap()?;
-            rgba.chunks_exact_mut(4).for_each(|p| p[3] = 255);
             Ok(Frame { width, height, rgba })
         }
     }
@@ -713,7 +762,7 @@ impl Canvas {
     }
 
     fn arrow(&self, a: Pt, b: Pt, wide: f32, rgb: u32) -> windows::core::Result<()> {
-        let len = (b.x - a.x).hypot(b.y - a.y);
+        let len = a.far(b);
         if len < 1.0 {
             return Ok(());
         }
@@ -804,7 +853,7 @@ impl Canvas {
 
     fn bar(&self, ed: &Editor) -> windows::core::Result<()> {
         let Some(bar) = ed.bar() else { return Ok(()) };
-        let k = self.k;
+        let k = bar.k;
         self.pill(bar.area.grow(k), 12.0 * k, 0x000000, 0.35);
         self.pill(bar.area, 11.0 * k, PANEL, 0.98);
         self.ring(bar.area.grow(-0.5 * k), 10.5 * k, 0xffffff, 0.12, k);
@@ -831,7 +880,7 @@ impl Canvas {
                 Btn::Size(i) => self.pill(around([2.5, 4.5, 7.0][*i]), 7.0 * k, TEXT, if ed.size == *i { 1.0 } else { 0.38 }),
                 _ => {
                     let off = (*b == Btn::Undo && !ed.can_undo()) || (*b == Btn::Redo && !ed.can_redo());
-                    self.icon(*b, mid, off)?;
+                    self.icon(*b, mid, off, k)?;
                 }
             }
         }
@@ -844,7 +893,7 @@ impl Canvas {
         Ok(())
     }
 
-    fn icon(&self, b: Btn, mid: Pt, off: bool) -> windows::core::Result<()> {
+    fn icon(&self, b: Btn, mid: Pt, off: bool, k: f32) -> windows::core::Result<()> {
         let doc = self.icons.borrow().get(&(b, off)).cloned();
         let doc = match doc {
             Some(d) => d,
@@ -860,7 +909,7 @@ impl Canvas {
                 d
             }
         };
-        let z = 19.0 / 24.0 * self.k; // значок 19 px в кнопке 34
+        let z = 19.0 / 24.0 * k; // значок 19 px в кнопке 34
         unsafe {
             self.ctx.SetTransform(&Matrix3x2 { M11: z, M12: 0.0, M21: 0.0, M22: z, M31: mid.x - 12.0 * z, M32: mid.y - 12.0 * z });
             self.ctx.DrawSvgDocument(&doc);
@@ -910,7 +959,7 @@ mod tests {
     fn screen(gpu: &Gpu, w: u32, h: u32, k: f32) -> Frame {
         let plain = Frame { width: w, height: h, rgba: (0..w * h).flat_map(|i| [24, (30 + i / w * 40 / h) as u8, 58, 255]).collect() };
         let c = Canvas::new(gpu, plain, k).unwrap();
-        c.shoot(Area::new(0.0, 0.0, w as f32, h as f32), |c| {
+        c.shoot(Area::new(0.0, 0.0, w as f32, h as f32), || {
             c.pill(Area::new(120.0 * k, 90.0 * k, w as f32 - 160.0 * k, h as f32 - 130.0 * k), 10.0 * k, 0xf6f6f8, 1.0);
             for i in 0..12 {
                 c.text(pt(160.0 * k, (120.0 + 34.0 * i as f32) * k), "Счёт № 4817 от 12 декабря — секретный ключ sk-1234-abcd", 17.0 * k, 0x26262b, false)?;
@@ -927,7 +976,7 @@ mod tests {
     }
 
     fn seen(c: &Canvas, ed: &Editor) -> Frame {
-        c.shoot(Area::new(0.0, 0.0, ed.w, ed.h), |c| c.scene(ed)).unwrap()
+        c.shoot(Area::new(0.0, 0.0, ed.w, ed.h), || c.scene(ed)).unwrap()
     }
 
     fn drag(ed: &mut Editor, path: &[(f32, f32)]) {
@@ -997,24 +1046,47 @@ mod tests {
         }
     }
 
+    // Узкий монитор с крупным масштабом: панель мельче, но вся на экране. С SHOT_DIR - PNG
+    #[test]
+    fn draws_the_bar_on_a_narrow_monitor() {
+        let (gpu, w, h, k) = (Gpu::new().unwrap(), 1080, 1920, 1.75);
+        let c = Canvas::new(&gpu, screen(&gpu, w, h, k), k).unwrap();
+        let mut ed = Editor::new(w, h, k);
+        drag(&mut ed, &[(300.0, 400.0), (900.0, 1100.0)]);
+        let f = seen(&c, &ed);
+        save("snip-narrow.png", &f);
+        let done = ed.bar().unwrap().items.iter().find(|(b, _)| *b == Btn::Done).unwrap().1;
+        let (x, y) = ((done.l + 6.0) as usize, done.mid().y as usize);
+        assert_eq!(f.rgba[(y * w as usize + x) * 4..][..3], [0xff, 0x6a, 0x2b], "«Готово» на экране");
+    }
+
     // Весь путь с настоящими окнами, но невидимыми: фокус не забирают, на экране ничего нет. Щелчки - сообщениями окну.
     // Снимает экран этого компьютера, поэтому вручную: cargo test real_area -- --ignored --nocapture
     #[test]
     #[ignore]
     fn real_area_session() {
-        type Got = Arc<Mutex<(Vec<Frame>, Vec<(Monitor, Frame, Option<ShotTo>)>)>>;
-        let got: Got = Arc::default();
-        let (a, b) = (got.clone(), got.clone());
+        let copies: Arc<Mutex<Vec<Frame>>> = Arc::default();
+        let put = copies.clone();
         let mut ask = Ask {
             to: ShotTo::Both,
-            copy: Box::new(move |f| a.lock().unwrap().0.push(f)),
-            done: Box::new(move |m, f, to| b.lock().unwrap().1.push((m, f, to))),
-            fail: Box::new(|e| panic!("{e}")),
+            copy: Box::new(move |f| {
+                // медленный буфер обмена: экран и кнопка освобождаются, не дожидаясь его
+                let t = Instant::now();
+                while OPEN.load(Ordering::SeqCst) {
+                    assert!(t.elapsed().as_secs() < 5, "окна ждут буфер обмена");
+                    thread::sleep(Duration::from_millis(1));
+                }
+                let mut put = put.lock().unwrap();
+                put.push(f);
+                put.len() != 4 // четвёртый раз буфер обмена «занят»
+            }),
+            done: Box::new(|_, _, _| {}),
+            fail: Box::new(|_| {}),
         };
         let post = |h: HWND, msg: u32, wp: usize, x: i32, y: i32| unsafe { PostMessageW(Some(h), msg, WPARAM(wp), LPARAM((y << 16 | x) as isize)).unwrap() };
-        let run = |ask: &Ask, marks: bool| {
+        let run = |ask: &Ask, marks: bool, last: u32| {
             let t = Instant::now();
-            session(ask, true, |windows| {
+            let end = session(ask, Opened::take().unwrap(), true, |windows| {
                 println!("окна готовы за {:?}", t.elapsed());
                 // не «фокус не сменился»: человек в это время работает и сам переключает окна
                 assert!(!windows.contains(&unsafe { GetForegroundWindow() }), "фокус забрало окно теста");
@@ -1029,23 +1101,28 @@ mod tests {
                     post(h, WM_MOUSEMOVE, 1, 700, 600);
                     post(h, WM_LBUTTONUP, 0, 700, 600);
                 }
-                post(h, WM_KEYDOWN, VK_RETURN.0 as usize, 0, 0);
+                post(h, last, VK_RETURN.0 as usize, 0, 0);
             })
             .unwrap();
             println!("весь сеанс - {:?}", t.elapsed());
+            end
         };
-        run(&ask, false);
-        run(&ask, true);
+        let picture = |ask: &Ask, marks: bool| match run(ask, marks, WM_KEYDOWN) {
+            End::Picture { m, frame, to, there } => (m, frame, left(to, there)),
+            _ => panic!("Enter - это «Готово»"),
+        };
+        let (first, second) = (picture(&ask, false), picture(&ask, true));
         ask.to = ShotTo::Clipboard;
-        run(&ask, false);
-        let got = got.lock().unwrap();
-        assert_eq!(got.0.len(), 3, "выделили - сразу в буфер обмена, по разу");
-        let (first, second) = (&got.1[0], &got.1[1]);
+        let third = picture(&ask, false);
+        assert_eq!(copies.lock().unwrap().len(), 3, "выделили - сразу в буфер обмена, по разу");
+        assert_eq!(picture(&ask, false).2, Some(ShotTo::Clipboard), "положить не вышло - «Готово» кладёт ещё раз");
+        // режим экрана сменился, окно закрыли - это не одно и то же
+        assert!(matches!(run(&ask, false, WM_DISPLAYCHANGE), End::Mode { untouched: false }));
+        assert!(matches!(run(&ask, false, WM_CLOSE), End::Cancel));
         assert_eq!((first.1.width, first.1.height), (600, 400));
         assert_eq!(first.2, Some(ShotTo::File), "та же картинка уже в буфере обмена - остался файл");
-        assert_eq!(got.1[2].2, None, "только в буфер, и она уже там - второй раз не класть");
+        assert_eq!(third.2, None, "только в буфер, и она уже там - второй раз не класть");
         assert_eq!(second.2, Some(ShotTo::Both), "с пометкой - новая картинка, в буфер ещё раз");
         assert_eq!(second.1.rgba[(100 * 600 + 200) * 4..][..3], [0xff, 0x3b, 0x30], "верхняя сторона рамки");
-        assert!(!OPEN.load(Ordering::SeqCst));
     }
 }

@@ -222,7 +222,7 @@ A step is a built-in action of the app, written as in the app's settings (`Actio
 | `music` | `mode` (`toggle`, `on`, `off`), `style` (`spectrum`, `level`, `pulse`), `rainbow`, `color`, `gain` (0–100): light music — the strip follows the sound the computer plays. macOS | — |
 | `lang` | `to`: `next`, `last` (like ⌃Space), or a layout id. macOS | — |
 | `delay` | `ms`, up to 10 000 | — |
-| `screenshot` | `monitor` (empty: under the mouse), `to` (`file`, `clipboard`, `both`) | — |
+| `screenshot` | `monitor` (empty: under the mouse), `to` (`file`, `clipboard`, `both`), `area` (the person selects a part of the screen and can draw on it; Windows) | — |
 | `claude` | `folder`, `terminal` (`auto`, `ghostty`, `terminal`), `voice`, `key`: Claude Code in a terminal | `shell` |
 | `raycast` | `link` (`raycast://…`), `title`. macOS | `open:raycast` |
 | `applescript` | `app` (bundle id), `script`, `launch`. macOS; see "AppleScript" | `applescript:<app>` |

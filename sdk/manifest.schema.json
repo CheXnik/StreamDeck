@@ -263,12 +263,13 @@
         {
           "if": { "properties": { "type": { "const": "screenshot" } } },
           "then": {
-            "description": "Screenshot of a monitor into the person's screenshot folder or the clipboard.",
+            "description": "Screenshot of a monitor, or of an area the person selects, into the person's screenshot folder or the clipboard.",
             "properties": {
               "monitor": { "type": "string", "description": "Empty (default): the monitor under the mouse." },
-              "to": { "anyOf": [{ "enum": ["file", "clipboard", "both"] }, { "$ref": "#/definitions/placeholder" }] }
+              "to": { "anyOf": [{ "enum": ["file", "clipboard", "both"] }, { "$ref": "#/definitions/placeholder" }] },
+              "area": { "anyOf": [{ "type": "boolean" }, { "$ref": "#/definitions/placeholder" }], "description": "The person selects a part of the screen and can draw on it; monitor is not used. Windows." }
             },
-            "propertyNames": { "enum": ["type", "monitor", "to"] }
+            "propertyNames": { "enum": ["type", "monitor", "to", "area"] }
           }
         },
         {

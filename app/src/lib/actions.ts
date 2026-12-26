@@ -62,13 +62,19 @@ export const emptyBinding = (): Binding => ({ label: '', press: [], tap: [], hol
 export const TRIGS: [Trig, string][] = [['press', 'Нажатие'], ['tap', 'Короткое'], ['hold', 'Удержание'], ['release', 'Отпускание']];
 /** Через сколько мс нажатие этой кнопки становится удержанием: своё время не меньше общего - о нём сообщает плата */
 export const holdMsOf = (b: Binding, common: number): number => Math.max(b.holdMs ?? 0, common);
+const wholeShot = (a: Action): a is ActionOf<'screenshot'> => a.type === 'screenshot' && !a.area;
+/** Положить на место кнопки другую. Своего времени удержания у неё может не быть - старое не должно остаться */
+export function putBinding(b: Binding, val: Binding): void {
+  delete b.holdMs;
+  Object.assign(b, val);
+}
 /** Снимок монитора в «Нажатии», а в «Удержании» - область: перед удержанием выйдет лишний снимок со своим щелчком */
-export const doubleShot = (b: Binding): boolean => b.press.some(a => a.type === 'screenshot' && !a.area) && b.hold.some(a => a.type === 'screenshot' && !!a.area);
+export const doubleShot = (b: Binding): boolean => b.press.some(wholeShot) && b.hold.some(a => a.type === 'screenshot' && !!a.area);
 /** Перенести его в «Короткое» - как программа при запуске (config.rs, split_shots) */
 export function splitShots(b: Binding, common: number): void {
-  const shots = b.press.filter(a => a.type === 'screenshot' && !a.area);
-  b.press = b.press.filter(a => !shots.includes(a));
-  if (!b.tap.some(a => a.type === 'screenshot' && !a.area)) b.tap.push(...shots);
+  const shots = b.press.filter(wholeShot);
+  b.press = b.press.filter(a => !wholeShot(a));
+  for (const s of shots) if (!b.tap.some(a => wholeShot(a) && a.monitor === s.monitor && a.to === s.to)) b.tap.push(s);   // такой же уже есть - второй не нужен
   if (!b.holdMs && common < 250) b.holdMs = 300;
 }
 export const trigName = (t: Trig): string => TRIGS.find(x => x[0] === t)![1];

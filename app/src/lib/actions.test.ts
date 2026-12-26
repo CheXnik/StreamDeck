@@ -1,6 +1,7 @@
 import { describe as group, expect, it } from 'vitest';
+import type { Action } from '../gen/Action';
 import type { Binding } from '../gen/Binding';
-import { ACTIONS, actTitle, describe, doubleShot, emptyBinding, faceOf, holdMsOf, isEmpty, needsDelay, newAction, splitShots, summary, type DescribeCtx } from './actions';
+import { ACTIONS, actTitle, describe, doubleShot, emptyBinding, faceOf, holdMsOf, isEmpty, needsDelay, newAction, putBinding, splitShots, summary, type DescribeCtx } from './actions';
 
 const ctx: DescribeCtx = { langName: id => id === 'com.apple.keylayout.Russian' ? 'Русская' : id, pageName: n => n === 1 ? 'Медиа' : n === 2 ? '' : undefined, monLabel: () => 'монитор 1' };
 
@@ -26,6 +27,19 @@ group('actions', () => {
     expect(describe({ type: 'screenshot', monitor: '', to: 'both', area: true }, ctx)).toBe('область с пометками, в папку и буфер');
     expect(describe({ type: 'claude', folder: '/Users/me/Projects/StreamDeck/', terminal: 'auto', voice: true, key: 'space' }, ctx)).toBe('папка StreamDeck');
     expect(describe({ type: 'raycast', link: 'raycast://extensions/raycast/system-actions/lock-screen', title: '' }, ctx)).toBe('raycast/system-actions/lock…');
+  });
+  it('перенос снимка в «Короткое» не теряет другой снимок', () => {
+    const shot = (monitor: string): Action => ({ type: 'screenshot', monitor, to: 'file' });
+    const b: Binding = { ...emptyBinding(), press: [shot('1'), shot('2')], tap: [shot('2')], hold: [{ type: 'screenshot', monitor: '', to: 'file', area: true }] };
+    splitShots(b, 300);
+    expect([b.press, b.tap, b.holdMs]).toEqual([[], [shot('2'), shot('1')], undefined]);
+  });
+  it('на место кнопки со своим временем удержания - другая: чужое время не остаётся', () => {
+    const b: Binding = { ...emptyBinding(), holdMs: 800 };
+    putBinding(b, emptyBinding());
+    expect(b).toEqual(emptyBinding());
+    putBinding(b, { ...emptyBinding(), holdMs: 300 });
+    expect(b.holdMs).toBe(300);
   });
   it('кнопка: пустая, сводка, чем нарисовать', () => {
     const b: Binding = { ...emptyBinding(), tap: [{ type: 'media', key: 'next' }, { type: 'delay', ms: 100 }] };

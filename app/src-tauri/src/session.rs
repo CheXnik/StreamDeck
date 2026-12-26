@@ -407,8 +407,7 @@ impl Session {
         }
         let late = self.late[i].take(); // нажали или отпустили - ждать больше нечего
         let Some(b) = cfg.binding(page as usize, i) else { return out };
-        let page_name = &cfg.pages[page as usize].name;
-        let place = format!("Кнопка {k} · {page_name}");
+        let place = place(k, page, cfg);
         let at = |trigger| At { key: k, page: page + 1, trigger };
 
         match e {
@@ -418,9 +417,10 @@ impl Session {
                 }
                 out.extend(job(&b.press, &place, "нажатие", at(Trigger::Press)));
             }
-            KeyEvent::Hold => match b.hold_ms.and_then(|own| own.checked_sub(cfg.device.hold_ms)).filter(|&more| more > 0) {
-                Some(more) => self.late[i] = Some(Instant::now() + Duration::from_millis(more as u64)),
-                None => out.extend(self.start_hold(i, page, cfg)),
+            // плата сообщает об общем времени; у кнопки своё больше - ждать остаток
+            KeyEvent::Hold => match b.hold_ms.unwrap_or(0).saturating_sub(cfg.device.hold_ms) {
+                0 => out.extend(self.start_hold(i, page, cfg)),
+                more => self.late[i] = Some(Instant::now() + Duration::from_millis(more as u64)),
             },
             KeyEvent::Up => {
                 let held = held && late.is_none(); // отпустили раньше своего времени кнопки - это короткое нажатие
@@ -437,7 +437,7 @@ impl Session {
     fn start_hold(&mut self, i: usize, page: u8, cfg: &Config) -> Option<Out> {
         let k = i as u8 + 1;
         let b = cfg.binding(page as usize, i)?;
-        let place = format!("Кнопка {k} · {}", cfg.pages[page as usize].name);
+        let place = place(k, page, cfg);
         let Out::Run(mut j) = job(&b.hold, &place, "удержание", At { key: k, page: page + 1, trigger: Trigger::Hold })? else { return None };
         j.hold = Hold::Start(k);
         self.holding[i] = true;
@@ -472,6 +472,11 @@ impl Session {
             },
         })
     }
+}
+
+/// Начало строк журнала о кнопке. По нему окно узнаёт нажатия (src/lib/logfmt.ts, pressLine)
+fn place(k: u8, page: u8, cfg: &Config) -> String {
+    format!("Кнопка {k} · {}", cfg.pages[page as usize].name)
 }
 
 fn job(list: &[Action], place: &str, trigger: &str, at: At) -> Option<Out> {

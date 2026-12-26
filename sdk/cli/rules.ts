@@ -99,7 +99,7 @@ const PROP: { [step: string]: { [prop: string]: 'int' | 'bool' | 'choice' } } = 
   media: { key: 'choice' },
   led: { led: 'int', mode: 'choice', pattern: 'choice', ms: 'int' },
   delay: { ms: 'int' },
-  screenshot: { to: 'choice' },
+  screenshot: { to: 'choice', area: 'bool' },
   claude: { terminal: 'choice', voice: 'bool' },
   applescript: { launch: 'bool' },
 };

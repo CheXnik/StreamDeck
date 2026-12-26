@@ -43,7 +43,7 @@ export function TrigEditor({ b }: { b: Binding }) {
         <p class="hint">{trigHint(t, holdMs)}</p>
       </div>
       {/* короткое и удержание на одной кнопке: где между ними граница - у каждой кнопки может быть своё */}
-      {(t === 'tap' || t === 'hold') && b.hold.length > 0 && <Slider label="Удержание этой кнопки — через" min={common} max={Math.max(1000, common, holdMs)} step={50} value={holdMs}
+      {(t === 'tap' || t === 'hold') && b.hold.length > 0 && <Slider label="Удержание этой кнопки — через" min={common} max={Math.max(1000, common + 500, holdMs)} step={50} value={holdMs}
         fmt={v => v > common ? v + ' мс' : 'как у всех, ' + common + ' мс'} onInput={v => { if (v > common) b.holdMs = v; else delete b.holdMs; changed(); }} />}
       {doubleShot(b) && <div class="f">
         <Hint>Снимок монитора из «Нажатия» сработает и перед удержанием: выйдет два снимка и два щелчка.</Hint>

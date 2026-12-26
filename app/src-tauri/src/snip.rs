@@ -18,21 +18,28 @@ mod win;
 /// Что программе делать со снимком. Зовутся из потока окна выделения
 pub struct Ask {
     pub to: ShotTo,                                               // куда отдать по «Готово»
-    pub copy: Box<dyn Fn(Frame) + Send + Sync>,                   // выделили - сразу в буфер обмена, как «Ножницы»
+    pub copy: Box<dyn Fn(Frame) -> bool + Send + Sync>,           // выделили - сразу в буфер обмена, как «Ножницы»; true - она там
     // «Готово»: готовая картинка с пометками и куда её; None - она уже в буфере обмена, и больше никуда не надо
     pub done: Box<dyn Fn(Monitor, Frame, Option<ShotTo>) + Send>,
     pub fail: Box<dyn Fn(String) + Send>,                         // не открылось или сломалось по дороге
 }
 
-/// Открыть выделение на всех мониторах. Не ждёт человека: окна живут в своём потоке
-#[cfg(windows)]
-pub fn open(ask: Ask) -> Result<(), String> {
-    win::open(ask)
+/// Что осталось отдать, если эта самая картинка уже в буфере обмена (there): второй раз не класть - в истории буфера (Win+V)
+/// была бы пара
+fn left(to: ShotTo, there: bool) -> Option<ShotTo> {
+    match to {
+        ShotTo::Both if there => Some(ShotTo::File),
+        ShotTo::Clipboard if there => None,
+        to => Some(to),
+    }
 }
 
+/// Открыть выделение на всех мониторах. Не ждёт человека: окна живут в своём потоке
+#[cfg(windows)]
+pub use win::open;
+
 #[cfg(not(windows))]
-pub fn open(ask: Ask) -> Result<(), String> {
-    let Ask { to: _, copy: _, done: _, fail: _ } = ask;
+pub fn open(_: Ask) -> Result<(), String> {
     Err("выделить область пока можно только на Windows".into())
 }
 
@@ -173,6 +180,14 @@ pub struct Bar {
     pub area: Area,
     pub items: Vec<(Btn, Area)>,
     pub seps: Vec<f32>, // x разделителей групп
+    pub k: f32,         // её масштаб: как у монитора, а на узком - мельче, чтобы влезла
+}
+
+impl Bar {
+    /// Кнопка под точкой
+    fn at(&self, p: Pt) -> Option<Btn> {
+        self.items.iter().find(|(_, a)| a.has(p)).map(|(b, _)| *b)
+    }
 }
 
 
@@ -291,7 +306,7 @@ impl Editor {
     }
 
     pub fn can_undo(&self) -> bool {
-        !self.marks.is_empty()
+        !self.marks.is_empty() || self.edit.as_ref().is_some_and(|(_, s)| !s.is_empty())
     }
 
     pub fn can_redo(&self) -> bool {
@@ -315,10 +330,7 @@ impl Editor {
     pub fn down(&mut self, p: Pt, double: bool) -> Act {
         let p = self.inside(p);
         if let Some(bar) = self.bar().filter(|b| b.area.has(p)) {
-            return match bar.items.iter().find(|(_, a)| a.has(p)) {
-                Some((b, _)) => self.press(*b),
-                None => Act::Nothing,
-            };
+            return bar.at(p).map_or(Act::Nothing, |b| self.press(b));
         }
         if self.edit.is_some() {
             self.commit_text(); // щелчок мимо - текст готов
@@ -364,7 +376,7 @@ impl Editor {
         let p = self.inside(p);
         match self.drag {
             Drag::No => {
-                let over = self.bar().and_then(|b| b.items.iter().find(|(_, a)| a.has(p)).map(|(b, _)| *b));
+                let over = self.bar().and_then(|b| b.at(p));
                 if over == self.hover {
                     return Act::Nothing;
                 }
@@ -463,8 +475,10 @@ impl Editor {
             }
             Btn::Color(i) => self.color = i,
             Btn::Size(i) => self.size = i,
-            Btn::Undo => return self.key(Key::Undo),
-            Btn::Redo => return self.key(Key::Redo),
+            Btn::Undo | Btn::Redo => {
+                self.commit_text(); // печатали - «Отменить» убирает этот текст, «Вернуть» его вернёт
+                self.key(if b == Btn::Undo { Key::Undo } else { Key::Redo });
+            }
             Btn::Done => {
                 self.commit_text();
                 return Act::Done(None);
@@ -572,14 +586,13 @@ impl Editor {
             return None;
         }
         let near = |a: f32, b: f32| (a - b).abs() <= d;
-        // у маленького выделения края рядом: ближний важнее
-        let (l, r) = (near(p.x, s.l), near(p.x, s.r));
-        let (t, b) = (near(p.y, s.t), near(p.y, s.b));
+        // у маленького выделения края рядом: берётся тот, на чьей половине точка
+        let m = s.mid();
         let e = Edges {
-            l: l && !(r && p.x > s.mid().x),
-            r: r && !(l && p.x <= s.mid().x),
-            t: t && !(b && p.y > s.mid().y),
-            b: b && !(t && p.y <= s.mid().y),
+            l: near(p.x, s.l) && p.x <= m.x,
+            r: near(p.x, s.r) && p.x > m.x,
+            t: near(p.y, s.t) && p.y <= m.y,
+            b: near(p.y, s.b) && p.y > m.y,
         };
         (e != Edges::default()).then_some(e)
     }
@@ -598,7 +611,7 @@ impl Editor {
             Drag::No => {}
         }
         if let Some(bar) = self.bar().filter(|b| b.area.has(p)) {
-            return if bar.items.iter().any(|(_, a)| a.has(p)) { Pointer::Hand } else { Pointer::Arrow };
+            return if bar.at(p).is_some() { Pointer::Hand } else { Pointer::Arrow };
         }
         if let Some(e) = self.edge_at(p) {
             return by_edges(e);
@@ -621,16 +634,20 @@ impl Editor {
     /// Панель: под выделением, посередине (справа «Закрыть» теснился у угла выделения - просьба человека 2026-12-27); не влезла - над ним, а выделен почти весь монитор - внутри, снизу
     pub fn bar(&self) -> Option<Bar> {
         let s = self.sel.filter(|_| !self.sizing())?;
-        let k = self.scale;
-        let (pad, height, sep, gap, edge) = (6.0 * k, 46.0 * k, 13.0 * k, 10.0 * k, 8.0 * k);
+        const PAD: f32 = 6.0;
+        const SEP: f32 = 13.0;
+        const EDGE: f32 = 8.0;
+        // ширина кнопки и сами кнопки, при масштабе 100 %
         let groups: [(f32, Vec<Btn>); 5] = [
-            (34.0 * k, TOOLS.map(Btn::Tool).to_vec()),
-            (26.0 * k, (0..COLORS.len()).map(Btn::Color).collect()),
-            (28.0 * k, (0..SIZES).map(Btn::Size).collect()),
-            (34.0 * k, vec![Btn::Undo, Btn::Redo]),
-            (34.0 * k, vec![Btn::Done, Btn::Close]),
+            (34.0, TOOLS.map(Btn::Tool).to_vec()),
+            (26.0, (0..COLORS.len()).map(Btn::Color).collect()),
+            (28.0, (0..SIZES).map(Btn::Size).collect()),
+            (34.0, vec![Btn::Undo, Btn::Redo]),
+            (34.0, vec![Btn::Done, Btn::Close]),
         ];
-        let width = 2.0 * pad + groups.iter().map(|(w, v)| w * v.len() as f32).sum::<f32>() + sep * (groups.len() - 1) as f32;
+        let width = 2.0 * PAD + groups.iter().map(|(w, v)| w * v.len() as f32).sum::<f32>() + SEP * (groups.len() - 1) as f32;
+        let k = self.scale.min(self.w / (width + 2.0 * EDGE)); // узкий монитор с крупным масштабом: «Готово» ушло бы за край
+        let (pad, height, sep, gap, edge, width) = (PAD * k, 46.0 * k, SEP * k, 10.0 * k, EDGE * k, width * k);
         let x = (s.mid().x - width / 2.0).min(self.w - width - edge).max(edge).round();
         let below = s.b + gap;
         let above = s.t - gap - height;
@@ -649,11 +666,11 @@ impl Editor {
                 at += sep;
             }
             for b in v {
-                items.push((*b, Area::new(at, y + pad, at + w, y + height - pad)));
-                at += w;
+                items.push((*b, Area::new(at, y + pad, at + w * k, y + height - pad)));
+                at += w * k;
             }
         }
-        Some(Bar { area: Area::new(x, y, x + width, y + height), items, seps })
+        Some(Bar { area: Area::new(x, y, x + width, y + height), items, seps, k })
     }
 }
 
@@ -685,8 +702,9 @@ fn tiny(s: &Shape) -> bool {
 // ================================================ // ПИКСЕЛИ
 /// Вырезать область из кадра - те же пиксели, без пересчёта
 pub fn crop(f: &Frame, a: Area) -> Frame {
-    let (l, t) = ((a.l.max(0.0) as usize).min(f.width as usize), (a.t.max(0.0) as usize).min(f.height as usize));
-    let (r, b) = ((a.r.max(0.0) as usize).clamp(l, f.width as usize), (a.b.max(0.0) as usize).clamp(t, f.height as usize));
+    // `as usize` сам превращает отрицательное в 0
+    let (l, t) = ((a.l as usize).min(f.width as usize), (a.t as usize).min(f.height as usize));
+    let (r, b) = ((a.r as usize).clamp(l, f.width as usize), (a.b as usize).clamp(t, f.height as usize));
     let row = f.width as usize * 4;
     let mut rgba = Vec::with_capacity((r - l) * (b - t) * 4);
     for y in t..b {
@@ -852,6 +870,35 @@ mod tests {
     }
 
     #[test]
+    fn undo_button_works_while_typing() {
+        let mut e = selected();
+        e.key(Key::Pick(Tool::Arrow));
+        drag(&mut e, (150.0, 150.0), (250.0, 200.0));
+        e.key(Key::Pick(Tool::Text));
+        // ещё ничего не напечатали - уходит стрелка
+        e.down(pt(300.0, 150.0), false);
+        e.up();
+        assert_eq!(click(&mut e, Btn::Undo), Act::Redraw);
+        assert_eq!((e.marks.len(), e.edit.is_none(), e.can_undo()), (0, true, false));
+        click(&mut e, Btn::Redo);
+        // напечатали - сначала уходит текст, и его можно вернуть
+        e.down(pt(300.0, 150.0), false);
+        e.up();
+        e.typed('ы');
+        click(&mut e, Btn::Undo);
+        assert_eq!((e.marks.len(), e.can_redo()), (1, true));
+        click(&mut e, Btn::Redo);
+        assert_eq!(e.marks[1].shape, Shape::Text(pt(300.0, 150.0), "ы".into()));
+    }
+
+    #[test]
+    fn same_picture_goes_to_the_clipboard_once() {
+        assert_eq!([ShotTo::File, ShotTo::Clipboard, ShotTo::Both].map(|to| left(to, true)), [Some(ShotTo::File), None, Some(ShotTo::File)]);
+        // положить не вышло - «Готово» попробует ещё раз
+        assert_eq!([ShotTo::File, ShotTo::Clipboard, ShotTo::Both].map(|to| left(to, false)), [Some(ShotTo::File), Some(ShotTo::Clipboard), Some(ShotTo::Both)]);
+    }
+
+    #[test]
     fn drawing_is_not_lost_by_accident() {
         let mut e = selected();
         e.key(Key::Pick(Tool::Box));
@@ -914,6 +961,19 @@ mod tests {
                 // кнопки не налезают друг на друга
                 assert!(bar.items.windows(2).all(|w| w[0].1.r <= w[1].1.l + 0.01));
             }
+        }
+    }
+
+    // Стоящий на боку Full HD при 175 %: панель шире экрана - вся становится мельче
+    #[test]
+    fn bar_fits_a_narrow_monitor() {
+        let mut e = Editor::new(1080, 1920, 1.75);
+        for (l, r) in [(0.0, 60.0), (300.0, 700.0), (1000.0, 1080.0)] {
+            e.sel = Some(Area::new(l, 500.0, r, 900.0));
+            let bar = e.bar().unwrap();
+            assert!(bar.k < 1.75 && bar.area.l >= 0.0 && bar.area.r <= 1080.0, "{bar:?}");
+            assert!(bar.items.iter().all(|(_, a)| a.l >= bar.area.l && a.r <= bar.area.r));
+            assert_eq!(bar.at(bar.items.last().unwrap().1.mid()), Some(Btn::Close));
         }
     }
 

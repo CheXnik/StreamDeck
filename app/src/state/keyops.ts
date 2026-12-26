@@ -3,7 +3,7 @@
 import { invoke } from '../api/tauri';
 import type { Action } from '../gen/Action';
 import type { Binding } from '../gen/Binding';
-import { emptyBinding, isEmpty, needsDelay } from '../lib/actions';
+import { emptyBinding, isEmpty, needsDelay, putBinding } from '../lib/actions';
 import { clone } from '../lib/format';
 import { renewUids } from '../lib/plugins';
 import { MOD } from '../lib/platform';
@@ -25,10 +25,10 @@ export function keyCopy(): void {
 
 function keyPut(val: Binding, text: string): void {
   const b = curKey(), old = clone(b);
-  Object.assign(b, clone(val));
+  putBinding(b, clone(val));
   openAct.value = null; pickOpen.value = false; trig.value = '';
   save();
-  toast(text, ['Отменить', () => { Object.assign(b, old); save(); }]);
+  toast(text, ['Отменить', () => { putBinding(b, old); save(); }]);
 }
 
 // у вставленной копии - свои экземпляры действий плагинов (uid)

@@ -464,9 +464,11 @@ impl Runner {
         snip::open(snip::Ask {
             to,
             copy: Box::new(move |f| {
-                if let Err(e) = (env2.clipboard)(f) {
+                let r = (env2.clipboard)(f);
+                if let Err(e) = &r {
                     hub2.log(Level::Error, format!("Скриншот: не удалось положить в буфер обмена: {e}"));
                 }
+                r.is_ok()
             }),
             done: Box::new(move |m, f, to| {
                 click(&hub);

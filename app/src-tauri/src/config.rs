@@ -563,7 +563,6 @@ impl Config {
         serde_json::to_string(&leds).unwrap_or_default()
     }
 
-    /// Привести к тому, что умеет плата: 1..MAX_PAGES страниц, по NUM_KEYS кнопок и NUM_LEDS светодиодов
     /// Снимок монитора в «Нажатии», а в «Удержании» - область: перед каждым удержанием делался бы лишний снимок, со вторым
     /// щелчком. Такой снимок переносится в «Короткое»; граница между ними, если общая слишком мала, - 300 мс.
     /// Сколько кнопок поправлено. Зовётся при запуске; в окне о том же - TrigEditor
@@ -575,11 +574,12 @@ impl Config {
             if !b.hold.iter().any(|a| matches!(a, Action::Screenshot { area: true, .. })) || !b.press.iter().any(shot) {
                 continue;
             }
-            let (shots, rest) = std::mem::take(&mut b.press).into_iter().partition(|a| shot(a));
+            let (shots, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut b.press).into_iter().partition(shot);
             b.press = rest;
-            let shots: Vec<Action> = shots;
-            if !b.tap.iter().any(shot) {
-                b.tap.extend(shots);
+            for s in shots {
+                if !b.tap.contains(&s) { // такой же там уже есть - второй не нужен; другой (монитор, куда) терять нельзя
+                    b.tap.push(s);
+                }
             }
             if b.hold_ms.is_none() && common < 250 {
                 b.hold_ms = Some(300);
@@ -589,6 +589,7 @@ impl Config {
         n
     }
 
+    /// Привести к тому, что умеет плата: 1..MAX_PAGES страниц, по NUM_KEYS кнопок и NUM_LEDS светодиодов
     pub fn normalized(mut self) -> Config {
         if self.pages.is_empty() {
             self.pages.push(Page::default());
@@ -844,6 +845,11 @@ mod tests {
         c.pages[0].keys[0] = Binding { press: vec![shot(false)], tap: vec![shot(false)], hold: vec![shot(true)], ..Default::default() };
         assert_eq!(c.split_shots(), 1);
         assert_eq!((c.pages[0].keys[0].tap.len(), c.pages[0].keys[0].hold_ms), (1, None));
+        // там снимок другого монитора - остаются оба
+        let other = Action::Screenshot { monitor: "2".into(), to: ShotTo::Clipboard, area: false };
+        c.pages[0].keys[0] = Binding { press: vec![shot(false)], tap: vec![other.clone()], hold: vec![shot(true)], ..Default::default() };
+        assert_eq!(c.split_shots(), 1);
+        assert_eq!(c.pages[0].keys[0].tap, [other, shot(false)]);
     }
 
     #[test]

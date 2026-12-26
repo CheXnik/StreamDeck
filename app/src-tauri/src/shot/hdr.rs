@@ -7,9 +7,7 @@
 //   пикселя, чтобы не съезжали оттенки);
 // - HDR (`write_png`) - PNG 16 бит в PQ и BT.2020 (как HDR10) с меткой cICP: всё, что было на экране, без потерь.
 //   В HDR его показывают Chrome и Edge; программа, которая метку не читает, покажет его блёклым.
-use super::Frame;
-use std::fs;
-use std::io::BufWriter;
+use super::{png_file, Frame};
 use std::ops::Range;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -17,9 +15,6 @@ use std::thread;
 
 /// scRGB: 1.0 - это 80 нит
 pub const SCRGB_NITS: f32 = 80.0;
-/// Белый SDR, если Windows его не сказала: опорный белый BT.2408
-#[cfg_attr(not(windows), allow(dead_code))] // кадр HDR пока снимает только Windows
-pub const DEFAULT_WHITE: f32 = 203.0;
 /// Самое яркое, что сжимается в белый SDR, - 99.9 % пикселей не ярче: солнце и искры в кадре
 /// не должны затемнять всё остальное. Пиксели ярче становятся белыми
 const TOP_SHARE: f64 = 0.999;
@@ -34,13 +29,6 @@ pub struct HdrFrame {
     pub peak: f32,    // сколько монитор может показать, нит (EDID); 0 - неизвестно
 }
 
-/// Как кадр переведён в SDR - для журнала
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Tone {
-    pub top: f32,       // самое яркое в кадре (нит), что сжато в белый; ярче - белое
-    pub squeezed: bool, // были блики ярче белого SDR - их сжимала кривая
-}
-
 /// Строки RGBA half float с шагом pitch байт (видеокарта выравнивает строки) -> числа подряд
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn half_rows(src: &[u8], width: u32, height: u32, pitch: usize) -> Vec<u16> {
@@ -53,25 +41,26 @@ pub fn half_rows(src: &[u8], width: u32, height: u32, pitch: usize) -> Vec<u16> 
 }
 
 impl HdrFrame {
-    /// Обычный кадр (8 бит, sRGB): белый SDR - белый, блики сжаты кривой BT.2390
-    pub fn to_sdr(&self) -> (Frame, Tone) {
+    /// Обычный кадр (8 бит, sRGB): белый SDR - белый, блики сжаты кривой BT.2390. И до скольких нит они сжаты (ярче - белое);
+    /// None - ярче белого ничего не было
+    pub fn to_sdr(&self) -> (Frame, Option<f32>) {
         let (w, h) = (self.width as usize, self.height as usize);
         let white = self.white;
         let top = self.top();
         let curve = Curve::new(top, white);
         let mut rgba = vec![0u8; w * h * 4];
-        par_rows(&mut rgba, w * 4, h, |y0, out| {
+        par_rows(&mut rgba, w * 4, |y0, out| {
             for (i, o) in out.chunks_exact_mut(4).enumerate() {
                 let [mut r, mut g, mut b] = into_gamut(self.nits(y0 * w + i));
                 let m = r.max(g).max(b);
-                if m > curve.knee {
-                    let k = curve.apply(m) / m;
+                if let Some(c) = curve.as_ref().filter(|c| m > c.knee) {
+                    let k = c.apply(m) / m;
                     (r, g, b) = (r * k, g * k, b * k);
                 }
                 o.copy_from_slice(&[srgb8(r / white), srgb8(g / white), srgb8(b / white), 255]);
             }
         });
-        (Frame { width: self.width, height: self.height, rgba }, Tone { top, squeezed: curve.knee.is_finite() })
+        (Frame { width: self.width, height: self.height, rgba }, curve.map(|_| top))
     }
 
     /// Свет пикселя i в нитах (BT.709; бывает меньше нуля - цвета шире BT.709)
@@ -120,7 +109,7 @@ impl HdrFrame {
 pub fn write_png(path: &Path, f: &HdrFrame) -> Result<(), String> {
     let (w, h) = (f.width as usize, f.height as usize);
     let mut data = vec![0u8; w * h * 6];
-    let stats = par_rows(&mut data, w * 6, h, |y0, out| {
+    let stats = par_rows(&mut data, w * 6, |y0, out| {
         let (mut max, mut sum) = (0.0f32, 0.0f64);
         for (i, o) in out.chunks_exact_mut(6).enumerate() {
             let c = to_bt2020(f.nits(y0 * w + i)).map(|v| v.clamp(0.0, 10000.0));
@@ -137,23 +126,15 @@ pub fn write_png(path: &Path, f: &HdrFrame) -> Result<(), String> {
     let max_cll = stats.iter().fold(0.0f32, |a, s| a.max(s.0));
     let max_fall = stats.iter().map(|s| s.1).sum::<f64>() / (w * h).max(1) as f64;
 
-    let result = (|| -> Result<(), Box<dyn std::error::Error>> {
-        let mut enc = png::Encoder::new(BufWriter::new(fs::File::create(path)?), f.width, f.height);
-        enc.set_color(png::ColorType::Rgb);
+    png_file(path, f.width, f.height, |mut enc| {
         enc.set_depth(png::BitDepth::Sixteen);
-        enc.set_compression(png::Compression::Fast);
         let mut wr = enc.write_header()?;
         // метки - до данных (IDAT). cICP главнее sRGB/iCCP, поэтому тех здесь нет
         wr.write_chunk(png::chunk::cICP, &[9, 16, 0, 1])?; // BT.2020, PQ, RGB, полный диапазон
         let cll = |nits: f64| ((nits.clamp(0.0, 10000.0) * 10000.0).round() as u32).to_be_bytes(); // в 0.0001 нит
         wr.write_chunk(png::chunk::cLLI, &[cll(max_cll as f64), cll(max_fall)].concat())?;
         wr.write_image_data(&data)?;
-        wr.finish()?;
-        Ok(())
-    })();
-    result.map_err(|e| {
-        let _ = fs::remove_file(path); // недописанный файл не оставляем
-        format!("не удалось записать {}: {e}", path.display())
+        Ok(wr.finish()?)
     })
 }
 
@@ -227,27 +208,26 @@ fn pq_inv(e: f64) -> f64 {
 /// Кривая BT.2390 (EETF): свет от 0 до top сжимается в 0..white. Тёмное и средние тона не меняются (до knee),
 /// выше - сплайн в сигнале PQ, который приходит в white ровно на top
 struct Curve {
-    knee: f32, // нит; ниже - как есть. INFINITY - сжимать нечего
+    knee: f32, // нит; ниже - как есть
     lw: f64,   // PQ самого яркого (top)
     max_lum: f64,
     ks: f64,
 }
 
 impl Curve {
-    fn new(top: f32, white: f32) -> Curve {
+    /// None - сжимать нечего: всё не ярче белого
+    fn new(top: f32, white: f32) -> Option<Curve> {
         if top <= white * 1.01 {
-            return Curve { knee: f32::INFINITY, lw: 1.0, max_lum: 1.0, ks: 1.0 };
+            return None;
         }
         let lw = pq(top as f64 / 10000.0);
         let max_lum = pq(white as f64 / 10000.0) / lw;
         let ks = (1.5 * max_lum - 0.5).max(0.0);
-        Curve { knee: (pq_inv(ks * lw) * 10000.0) as f32, lw, max_lum, ks }
+        Some(Curve { knee: (pq_inv(ks * lw) * 10000.0) as f32, lw, max_lum, ks })
     }
 
+    /// Только для света ярче knee
     fn apply(&self, nits: f32) -> f32 {
-        if nits <= self.knee {
-            return nits;
-        }
         let e = (pq(nits as f64 / 10000.0) / self.lw).min(1.0);
         let t = (e - self.ks) / (1.0 - self.ks);
         let (t2, t3) = (t * t, t * t * t);
@@ -274,11 +254,11 @@ fn par_ranges<R: Send>(height: usize, f: impl Fn(Range<usize>) -> R + Sync) -> V
 }
 
 /// Выход по строкам (row значений в строке) по потокам: f(первая строка, кусок выхода) -> итог каждого куска
-fn par_rows<T: Send, R: Send>(out: &mut [T], row: usize, height: usize, f: impl Fn(usize, &mut [T]) -> R + Sync) -> Vec<R> {
-    let per = height.div_ceil(threads()).max(1);
+fn par_rows<T: Send, R: Send>(out: &mut [T], row: usize, f: impl Fn(usize, &mut [T]) -> R + Sync) -> Vec<R> {
     if out.is_empty() {
         return vec![];
     }
+    let per = (out.len() / row).div_ceil(threads());
     thread::scope(|s| {
         let f = &f;
         let jobs: Vec<_> = out.chunks_mut(per * row).enumerate().map(|(i, part)| s.spawn(move || f(i * per, part))).collect();
@@ -290,6 +270,7 @@ fn par_rows<T: Send, R: Send>(out: &mut [T], row: usize, height: usize, f: impl 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     /// f32 -> half (к ближайшему): так кадр делает видеокарта
     fn to_half(v: f32) -> u16 {
@@ -346,8 +327,8 @@ mod tests {
     fn sdr_content_round_trips() {
         for white in [80.0, 203.0, 240.0, 480.0] {
             let px: Vec<[f32; 3]> = (0..=255u8).map(|k| [srgb_to_linear(k) * white, srgb_to_linear(255 - k) * white, srgb_to_linear(k / 2) * white]).collect();
-            let (f, tone) = frame(&px, 256, white, 1000.0).to_sdr();
-            assert!(!tone.squeezed, "белый {white}: сжимать нечего");
+            let (f, squeezed) = frame(&px, 256, white, 1000.0).to_sdr();
+            assert_eq!(squeezed, None, "белый {white}: сжимать нечего");
             for k in 0..=255u8 {
                 assert_eq!(&f.rgba[k as usize * 4..k as usize * 4 + 4], &[k, 255 - k, k / 2, 255], "белый {white}, k {k}");
             }
@@ -358,8 +339,8 @@ mod tests {
     fn highlights_squeezed_not_clipped() {
         // ступени от 0 до 1000 нит, белый 200, монитор 1000: блики различимы, яркое - белое, тени не тронуты
         let px: Vec<[f32; 3]> = (0..=1000).map(|n| [n as f32; 3]).collect();
-        let (f, tone) = frame(&px, 1001, 200.0, 1000.0).to_sdr();
-        assert!(tone.squeezed);
+        let (f, squeezed) = frame(&px, 1001, 200.0, 1000.0).to_sdr();
+        assert!(squeezed.is_some());
         let v: Vec<u8> = f.rgba.chunks_exact(4).map(|p| p[0]).collect();
         assert!(v.windows(2).all(|w| w[0] <= w[1]), "не убывает");
         assert_eq!(v[1000], 255);
@@ -378,8 +359,8 @@ mod tests {
         let mut px = vec![[400.0f32; 3]; 20000];
         px[16] = [5000.0; 3];
         px[200 * 30 + 2] = [5000.0; 3];
-        let (f, tone) = frame(&px, 200, 200.0, 0.0).to_sdr();
-        assert!(tone.squeezed && tone.top < 410.0, "top {}", tone.top);
+        let (f, squeezed) = frame(&px, 200, 200.0, 0.0).to_sdr();
+        assert!(squeezed.is_some_and(|top| top < 410.0), "{squeezed:?}");
         assert_eq!(f.rgba[16 * 4], 255);
         assert!(f.rgba[0] >= 253, "400 нит - самое яркое после искр: белое, а не {}", f.rgba[0]);
     }

@@ -13,7 +13,7 @@ use ts_rs::TS;
 use std::fs;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 mod hdr;
@@ -93,15 +93,19 @@ pub struct Stamp {
 
 /// Все мониторы, слева направо (на macOS - вызывать с главного потока: названия даёт AppKit)
 pub fn monitors() -> Result<Vec<Monitor>, String> {
-    let mut list = os::monitors(true)?;
+    numbered(true)
+}
+
+/// Они же с номерами; names - узнать и названия
+fn numbered(names: bool) -> Result<Vec<Monitor>, String> {
+    let mut list = os::monitors(names)?;
     number(&mut list);
     Ok(list)
 }
 
 /// Снять монитор: id из списка, "" - тот, где сейчас курсор
 pub fn capture(id: &str) -> Result<(Monitor, Shot), String> {
-    let mut list = os::monitors(false)?;
-    number(&mut list);
+    let list = numbered(false)?;
     let want = if id.is_empty() { os::cursor_monitor().ok_or("не понять, на каком мониторе курсор")? } else { id.to_string() };
     let m = list.into_iter().find(|m| m.id == want).ok_or("этот монитор не подключён: выбери другой в действии «Скриншот»")?;
     let shot = os::capture(&m)?;
@@ -109,17 +113,17 @@ pub fn capture(id: &str) -> Result<(Monitor, Shot), String> {
 }
 
 /// Снять все мониторы сразу, обычными кадрами (HDR переведён в SDR) - для выделения области (snip.rs).
-/// Не снялся один (его целиком заняла игра) - остаются остальные; ни одного - ошибка первого
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn capture_all() -> Result<Vec<(Monitor, Frame)>, String> {
-    let mut list = os::monitors(false)?;
-    number(&mut list);
+/// Не снялся один (его целиком заняла игра) - остаются остальные; ни одного - ошибка первого.
+/// d3d - устройство видеокарты, на котором потом рисует выделение: заводить своё каждому монитору долго
+#[cfg(windows)]
+pub fn capture_all(d3d: &windows::Win32::Graphics::Direct3D11::ID3D11Device) -> Result<Vec<(Monitor, Frame)>, String> {
+    let list = numbered(false)?;
     std::thread::scope(|s| {
         let jobs: Vec<_> = list
             .into_iter()
             .map(|m| {
                 s.spawn(move || {
-                    let f = match os::capture(&m) {
+                    let f = match win::capture_on(&m, Some(d3d)) {
                         Ok(Shot::Sdr(f)) => f,
                         Ok(Shot::Hdr(h)) => to_sdr(&m, &h),
                         Err(e) => {
@@ -161,7 +165,8 @@ fn files(shot: &Shot, to: ShotTo, hdr: ShotHdr) -> (bool, bool) {
     }
 }
 
-/// Отдать снимок: PNG в папку dir и/или в буфер обмена. Вернёт, куда отдано, - для журнала
+/// Отдать снимок: PNG в папку dir и/или в буфер обмена. Вернёт, куда отдано, - для журнала. Буфер обмена - первым: папка бывает
+/// медленной или недоступной, а картинку уже вставляют. Не вышло одно - остальное всё равно делается
 pub fn deliver(m: &Monitor, shot: Shot, to: ShotTo, cfg: &Screenshots, dir: &Path, env: &Env, at: Stamp) -> Result<String, String> {
     let (sdr_file, hdr_file) = files(&shot, to, cfg.hdr);
     let clip = matches!(to, ShotTo::Clipboard | ShotTo::Both);
@@ -169,28 +174,40 @@ pub fn deliver(m: &Monitor, shot: Shot, to: ShotTo, cfg: &Screenshots, dir: &Pat
         Shot::Sdr(f) => (Some(f), None),
         Shot::Hdr(h) => (if sdr_file || clip { Some(to_sdr(m, &h)) } else { None }, Some(h)),
     };
-    let mut done = vec![];
-    if sdr_file || hdr_file {
-        fs::create_dir_all(dir).map_err(|e| format!("не создать папку {}: {e}", dir.display()))?;
+    let (mut done, mut bad) = (vec![], vec![]);
+    let mut note = |what: String, r: Result<(), String>| match r {
+        Ok(()) => done.push(what),
+        Err(e) => bad.push(e),
+    };
+    if let (true, Some(f)) = (clip, &sdr) {
+        note("буфер обмена".into(), (env.clipboard)(f.clone()).map_err(|e| format!("не удалось положить в буфер обмена: {e}")));
+    }
+    if !(sdr_file || hdr_file) {
+        // файлы не нужны
+    } else if let Err(e) = fs::create_dir_all(dir) {
+        note(String::new(), Err(format!("не создать папку {}: {e}", dir.display())));
+    } else {
         let ends: Vec<&str> = [(sdr_file, ".png"), (hdr_file, HDR_END)].into_iter().filter(|e| e.0).map(|e| e.1).collect();
-        let base = free_base(dir, &file_name(&cfg.name, at, m.n), &ends);
+        let base = reserve(dir, &file_name(&cfg.name, at, m.n), &ends);
         if let (true, Some(f)) = (sdr_file, &sdr) {
             let path = dir.join(format!("{base}.png"));
-            write_png(&path, f)?;
-            done.push(path.display().to_string());
+            note(path.display().to_string(), write_png(&path, f));
         }
         if let (true, Some(h)) = (hdr_file, &hdr) {
             let (path, t) = (dir.join(format!("{base}{HDR_END}")), Instant::now());
-            hdr::write_png(&path, h)?;
-            diag::info("shot", format!("{}: HDR PNG written in {} ms", m.title(), t.elapsed().as_millis()));
-            done.push(path.display().to_string());
+            let r = hdr::write_png(&path, h);
+            if r.is_ok() {
+                diag::info("shot", format!("{}: HDR PNG written in {} ms", m.title(), t.elapsed().as_millis()));
+            }
+            note(path.display().to_string(), r);
         }
     }
-    if let (true, Some(f)) = (clip, sdr) {
-        (env.clipboard)(f).map_err(|e| format!("не удалось положить в буфер обмена: {e}"))?;
-        done.push("буфер обмена".to_string());
+    let (done, bad) = (done.join(" и "), bad.join("; "));
+    match (bad.is_empty(), done.is_empty()) {
+        (true, _) => Ok(done),
+        (false, true) => Err(bad),
+        (false, false) => Err(format!("{bad}. Получилось: {done}")),
     }
-    Ok(done.join(" и "))
 }
 
 /// Конец имени файла с HDR: «Скриншот … HDR.png» рядом с обычным «Скриншот ….png»
@@ -199,7 +216,7 @@ pub const HDR_END: &str = " HDR.png";
 /// Кадр HDR -> обычный; как перевели - в технический журнал (по нему видно, если снимок вышел не таким)
 fn to_sdr(m: &Monitor, h: &HdrFrame) -> Frame {
     let t = Instant::now();
-    let (f, tone) = h.to_sdr();
+    let (f, squeezed) = h.to_sdr();
     diag::info(
         "shot",
         format!(
@@ -209,7 +226,7 @@ fn to_sdr(m: &Monitor, h: &HdrFrame) -> Frame {
             h.height,
             h.white,
             h.peak,
-            if tone.squeezed { format!("highlights up to {:.0} nits squeezed into white", tone.top) } else { "nothing brighter than white".into() },
+            squeezed.map_or("nothing brighter than white".into(), |top| format!("highlights up to {top:.0} nits squeezed into white")),
             t.elapsed().as_millis()
         ),
     );
@@ -272,16 +289,29 @@ pub fn free_base(dir: &Path, base: &str, ends: &[&str]) -> String {
     (2..).map(|i| format!("{base} ({i})")).find(|b| free(b)).expect("свободное имя найдётся")
 }
 
+/// Свободное имя, и сразу занять его пустыми файлами: снимки пишутся каждый в своём потоке, и пока первый кодируется,
+/// второй в ту же секунду увидел бы имя свободным. Не записался снимок - пустой файл уберёт png_file
+fn reserve(dir: &Path, base: &str, ends: &[&str]) -> String {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let base = free_base(dir, base, ends);
+    for e in ends {
+        let _ = fs::File::create(dir.join(format!("{base}{e}"))); // не вышло - об этом скажет сама запись
+    }
+    base
+}
+
 
 // ================================================ // ПИКСЕЛИ И PNG
 /// Строки BGRA с шагом pitch байт (видеокарта выравнивает строки) -> RGBA подряд, непрозрачный
 #[cfg_attr(not(windows), allow(dead_code))] // кадр BGRA отдаёт DXGI; macOS сразу рисует в RGBA
 pub fn bgra_to_rgba(src: &[u8], width: u32, height: u32, pitch: usize) -> Vec<u8> {
     let row = width as usize * 4;
-    let mut out = Vec::with_capacity(row * height as usize);
-    for y in 0..height as usize {
-        for px in src[y * pitch..y * pitch + row].chunks_exact(4) {
-            out.extend_from_slice(&[px[2], px[1], px[0], 255]);
+    let mut out = vec![0; row * height as usize];
+    // место уже есть - компилятор переставляет байты пачками: кадр 4K в разы быстрее, чем дописывать по пикселю
+    for (y, line) in out.chunks_exact_mut(row.max(1)).enumerate() {
+        for (o, px) in line.chunks_exact_mut(4).zip(src[y * pitch..y * pitch + row].chunks_exact(4)) {
+            o.copy_from_slice(&[px[2], px[1], px[0], 255]);
         }
     }
     out
@@ -320,20 +350,28 @@ pub fn rotate_px<T: Copy + Default>(px: Vec<T>, width: u32, height: u32, n: usiz
 
 /// PNG без потерь: 8 бит, RGB (прозрачности у экрана нет), помечен как sRGB
 pub fn write_png(path: &Path, f: &Frame) -> Result<(), String> {
-    let result = (|| -> Result<(), Box<dyn std::error::Error>> {
-        let mut enc = png::Encoder::new(BufWriter::new(fs::File::create(path)?), f.width, f.height);
-        enc.set_color(png::ColorType::Rgb);
+    png_file(path, f.width, f.height, |mut enc| {
         enc.set_depth(png::BitDepth::Eight);
         enc.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
-        enc.set_compression(png::Compression::Fast); // без потерь при любом сжатии; Fast - быстро и не сильно больше
         let mut w = enc.write_header()?;
         let rgb: Vec<u8> = f.rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
         w.write_image_data(&rgb)?;
-        w.finish()?;
-        Ok(())
-    })();
-    result.map_err(|e| {
-        let _ = fs::remove_file(path); // недописанный файл не оставляем
+        Ok(w.finish()?)
+    })
+}
+
+type PngEncoder = png::Encoder<'static, BufWriter<fs::File>>;
+
+/// Файл PNG (RGB): write дописывает своё - глубину, метки, пиксели. Не вышло - недописанный файл не остаётся
+fn png_file(path: &Path, width: u32, height: u32, write: impl FnOnce(PngEncoder) -> Result<(), Box<dyn std::error::Error>>) -> Result<(), String> {
+    let made = fs::File::create(path).map_err(Into::into).and_then(|f| {
+        let mut enc = png::Encoder::new(BufWriter::new(f), width, height);
+        enc.set_color(png::ColorType::Rgb);
+        enc.set_compression(png::Compression::Fast); // без потерь при любом сжатии; Fast - быстро и не сильно больше
+        write(enc)
+    });
+    made.map_err(|e| {
+        let _ = fs::remove_file(path);
         format!("не удалось записать {}: {e}", path.display())
     })
 }
@@ -446,6 +484,16 @@ mod tests {
     }
 
     #[test]
+    fn shots_at_once_get_their_own_names() {
+        let dir = std::env::temp_dir().join(format!("streamdeck-names-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut names = std::thread::scope(|s| [(); 8].map(|_| s.spawn(|| reserve(&dir, "s", &[HDR_END]))).map(|j| j.join().unwrap()));
+        names.sort();
+        assert_eq!(names, ["s", "s (2)", "s (3)", "s (4)", "s (5)", "s (6)", "s (7)", "s (8)"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn hdr_setting_picks_files() {
         let sdr = Shot::Sdr(Frame { width: 1, height: 1, rgba: vec![0; 4] });
         let hdr = Shot::Hdr(HdrFrame { width: 1, height: 1, px: vec![0; 4], white: 200.0, peak: 0.0 });
@@ -455,6 +503,31 @@ mod tests {
         assert_eq!(files(&hdr, ShotTo::File, ShotHdr::Sdr), (true, false));
         assert_eq!(files(&hdr, ShotTo::File, ShotHdr::Hdr), (false, true));
         assert_eq!(files(&hdr, ShotTo::Clipboard, ShotHdr::Both), (false, false));
+    }
+
+    #[test]
+    fn broken_folder_does_not_lose_the_picture() {
+        let dir = std::env::temp_dir().join(format!("streamdeck-deliver-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let busy = dir.join("файл, а не папка");
+        fs::write(&busy, b"x").unwrap();
+        let m = Monitor { id: "m".into(), n: 1, name: String::new(), x: 0, y: 0, width: 1, height: 1, primary: true, hdr: false };
+        let f = Frame { width: 1, height: 1, rgba: vec![1, 2, 3, 255] };
+        let got = Arc::new(Mutex::new(vec![]));
+        let put = got.clone();
+        let mut env = Env { default_folder: dir.clone(), clipboard: Arc::new(move |f| Ok(put.lock().unwrap().push(f))) };
+        let go = |env: &Env, to, folder: &Path| deliver(&m, Shot::Sdr(f.clone()), to, &Screenshots::default(), folder, env, T);
+        // папки нет и не создать - картинка всё равно в буфере обмена
+        let e = go(&env, ShotTo::Both, &busy).unwrap_err();
+        assert!(e.starts_with("не создать папку") && e.ends_with("Получилось: буфер обмена"), "{e}");
+        assert_eq!(*got.lock().unwrap(), [f.clone()]);
+        // буфер обмена занят - файл всё равно записан
+        env.clipboard = Arc::new(|_| Err("занят".into()));
+        let e = go(&env, ShotTo::Both, &dir).unwrap_err();
+        assert!(e.starts_with("не удалось положить в буфер обмена: занят") && e.ends_with(".png"), "{e}");
+        assert_eq!(fs::read_dir(&dir).unwrap().filter(|x| x.as_ref().unwrap().path().extension().is_some_and(|x| x == "png")).count(), 1);
+        assert_eq!(go(&env, ShotTo::Clipboard, &busy), Err("не удалось положить в буфер обмена: занят".into()));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -512,8 +585,8 @@ mod tests {
             let f = match &shot {
                 Shot::Sdr(f) => f.clone(),
                 Shot::Hdr(h) => {
-                    let (f, tone) = h.to_sdr();
-                    println!("  HDR: белый SDR {} нит, монитор до {} нит, {tone:?}, в SDR за {:?}", h.white, h.peak, t.elapsed() - grab);
+                    let (f, squeezed) = h.to_sdr();
+                    println!("  HDR: белый SDR {} нит, монитор до {} нит, сжато до {squeezed:?}, в SDR за {:?}", h.white, h.peak, t.elapsed() - grab);
                     hdr::write_png(&dir.join(format!("monitor-{}{HDR_END}", m.n)), h).unwrap();
                     f
                 }
