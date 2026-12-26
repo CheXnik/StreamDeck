@@ -70,12 +70,24 @@ pub struct Screenshots {
     pub folder: String, // "" - «Изображения/Screenshots» пользователя
     pub name: String,   // шаблон имени файла без .png: %Y %m %d %H %M %S - дата и время, %N - номер монитора
     pub sound: String,  // "" - без звука, иначе путь к WAV или MP3
+    pub hdr: ShotHdr,   // что класть в папку, когда у монитора включён HDR
 }
 
 impl Default for Screenshots {
     fn default() -> Self {
-        Screenshots { folder: String::new(), name: "Скриншот %Y-%m-%d %H-%M-%S".into(), sound: String::new() }
+        Screenshots { folder: String::new(), name: "Скриншот %Y-%m-%d %H-%M-%S".into(), sound: String::new(), hdr: ShotHdr::Both }
     }
+}
+
+// Снимок монитора с HDR (shot/hdr.rs). В буфер обмена всегда идёт SDR: программы, куда вставляют, HDR не понимают
+#[derive(TS, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[ts(export)]
+#[serde(rename_all = "lowercase")]
+pub enum ShotHdr {
+    #[default]
+    Both, // обычный PNG (HDR переведён в SDR) и рядом «… HDR.png» - как на экране (решение человека 2026-12-21)
+    Sdr,  // только обычный PNG
+    Hdr,  // только «… HDR.png»
 }
 
 // Как светится светомузыка (music.rs) - из действия «Светомузыка», которым её включили
@@ -231,6 +243,11 @@ pub struct Binding {
     pub tap: Vec<Action>,     // короткое нажатие: отпустили, не дождавшись удержания
     pub hold: Vec<Action>,    // удержание (срабатывает, не дожидаясь отпускания)
     pub release: Vec<Action>, // отпускание после любого нажатия (конец push-to-talk)
+    // своё время до удержания, мс - когда общее (device.holdMs) этой кнопке мало: для push-to-talk хватает и 100 мс,
+    // а короткое нажатие пальцем длится в среднем 110. Меньше общего не бывает: об удержании сообщает плата
+    #[serde(rename = "holdMs", skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hold_ms: Option<u16>,
 }
 
 impl Binding {
@@ -319,12 +336,16 @@ pub enum Action {
         #[serde(default)]
         ms: u32,
     },
-    // снимок монитора: monitor - id из списка мониторов, "" - тот, где сейчас курсор
+    // снимок монитора: monitor - id из списка мониторов, "" - тот, где сейчас курсор.
+    // area - выделить область мышью и нарисовать пометки (snip.rs): снимаются все мониторы, monitor не смотрим
     Screenshot {
         #[serde(default)]
         monitor: String,
         #[serde(default)]
         to: ShotTo,
+        #[serde(default, skip_serializing_if = "is_false")]
+        #[ts(optional, as = "Option<bool>")]
+        area: bool,
     },
     // Claude Code в папке, в новом окне терминала. В удержании с voice - сразу голосовой ввод, пока держат кнопку
     Claude {
@@ -486,9 +507,9 @@ impl Action {
                 id => format!("язык {}", id.rsplit('.').next().unwrap_or(id)), // com.apple.keylayout.Russian -> Russian
             },
             Action::Delay { ms } => format!("пауза {ms} мс"),
-            Action::Screenshot { monitor, to } => format!(
+            Action::Screenshot { monitor, to, area } => format!(
                 "скриншот{} {}",
-                if monitor.is_empty() { " монитора под курсором" } else { "" },
+                if *area { " области" } else if monitor.is_empty() { " монитора под курсором" } else { "" },
                 match to {
                     ShotTo::File => "в папку",
                     ShotTo::Clipboard => "в буфер обмена",
@@ -543,6 +564,31 @@ impl Config {
     }
 
     /// Привести к тому, что умеет плата: 1..MAX_PAGES страниц, по NUM_KEYS кнопок и NUM_LEDS светодиодов
+    /// Снимок монитора в «Нажатии», а в «Удержании» - область: перед каждым удержанием делался бы лишний снимок, со вторым
+    /// щелчком. Такой снимок переносится в «Короткое»; граница между ними, если общая слишком мала, - 300 мс.
+    /// Сколько кнопок поправлено. Зовётся при запуске; в окне о том же - TrigEditor
+    pub fn split_shots(&mut self) -> usize {
+        let common = self.device.hold_ms;
+        let mut n = 0;
+        for b in self.pages.iter_mut().flat_map(|p| &mut p.keys) {
+            let shot = |a: &Action| matches!(a, Action::Screenshot { area: false, .. });
+            if !b.hold.iter().any(|a| matches!(a, Action::Screenshot { area: true, .. })) || !b.press.iter().any(shot) {
+                continue;
+            }
+            let (shots, rest) = std::mem::take(&mut b.press).into_iter().partition(|a| shot(a));
+            b.press = rest;
+            let shots: Vec<Action> = shots;
+            if !b.tap.iter().any(shot) {
+                b.tap.extend(shots);
+            }
+            if b.hold_ms.is_none() && common < 250 {
+                b.hold_ms = Some(300);
+            }
+            n += 1;
+        }
+        n
+    }
+
     pub fn normalized(mut self) -> Config {
         if self.pages.is_empty() {
             self.pages.push(Page::default());
@@ -558,6 +604,9 @@ impl Config {
         d.color_eq = d.color_eq.min(100);
         d.menu_key = d.menu_key.min(NUM_KEYS as u8);
         d.hold_ms = d.hold_ms.clamp(100, 5000);
+        for b in self.pages.iter_mut().flat_map(|p| &mut p.keys) {
+            b.hold_ms = b.hold_ms.map(|ms| ms.clamp(100, 5000));
+        }
         d.page_show_ms = d.page_show_ms.min(10_000);
         d.press_ms = d.press_ms.clamp(100, 3000);
         d.sleep_sec = d.sleep_sec.clamp(5, 300);
@@ -759,14 +808,52 @@ mod tests {
     #[test]
     fn screenshot_from_ui_json() {
         let a: Vec<Action> = serde_json::from_str(r#"[{"type":"screenshot"},{"type":"screenshot","monitor":"m2","to":"both"}]"#).unwrap();
-        assert_eq!(a[0], Action::Screenshot { monitor: String::new(), to: ShotTo::File });
-        assert_eq!(a[1], Action::Screenshot { monitor: "m2".into(), to: ShotTo::Both });
+        assert_eq!(a[0], Action::Screenshot { monitor: String::new(), to: ShotTo::File, area: false });
+        assert_eq!(a[1], Action::Screenshot { monitor: "m2".into(), to: ShotTo::Both, area: false });
         assert_eq!(a[0].describe(), "скриншот монитора под курсором в папку");
+        // область: в файле настроек поле есть, только когда включено - старые кнопки пишутся как раньше
+        let area: Action = serde_json::from_str(r#"{"type":"screenshot","to":"both","area":true}"#).unwrap();
+        assert_eq!(area, Action::Screenshot { monitor: String::new(), to: ShotTo::Both, area: true });
+        assert_eq!(area.describe(), "скриншот области в папку и буфер обмена");
+        assert_eq!(serde_json::to_value(&a[0]).unwrap(), serde_json::json!({"type":"screenshot","monitor":"","to":"file"}));
         // старый config.json без раздела скриншотов читается, раздел - по умолчанию
         let c: Config = serde_json::from_str(r#"{"pages":[]}"#).unwrap();
         assert_eq!(c.screenshots, Screenshots::default());
         let s: Screenshots = serde_json::from_str(r#"{"folder":"D:\\Shots"}"#).unwrap();
-        assert_eq!((s.folder.as_str(), s.name.as_str()), ("D:\\Shots", "Скриншот %Y-%m-%d %H-%M-%S"));
+        assert_eq!((s.folder.as_str(), s.name.as_str(), s.hdr), ("D:\\Shots", "Скриншот %Y-%m-%d %H-%M-%S", ShotHdr::Both));
+        let s: Screenshots = serde_json::from_str(r#"{"hdr":"sdr"}"#).unwrap();
+        assert_eq!(s.hdr, ShotHdr::Sdr);
+    }
+
+    #[test]
+    fn screenshot_does_not_fire_before_the_hold() {
+        let shot = |area| Action::Screenshot { monitor: String::new(), to: ShotTo::File, area };
+        let key = Action::Hotkey { keys: "a".into(), mode: KeyMode::Tap, repeat: false };
+        let mut c = Config::default();
+        c.device.hold_ms = 100;
+        c.pages[0].keys[0] = Binding { press: vec![key.clone(), shot(false)], hold: vec![shot(true)], ..Default::default() };
+        c.pages[0].keys[1] = Binding { press: vec![shot(false)], hold: vec![key.clone()], ..Default::default() }; // удержание о другом - не трогаем
+        let other = c.pages[0].keys[1].clone();
+        assert_eq!(c.split_shots(), 1);
+        let b = &c.pages[0].keys[0];
+        assert_eq!((b.press.clone(), b.tap.clone(), b.hold.clone(), b.hold_ms), (vec![key], vec![shot(false)], vec![shot(true)], Some(300)));
+        assert_eq!(c.pages[0].keys[1], other);
+        assert_eq!(c.split_shots(), 0); // второй раз переносить нечего
+        // снимок в «Коротком» уже есть - второй не нужен; своё время кнопки и просторное общее остаются
+        c.device.hold_ms = 600;
+        c.pages[0].keys[0] = Binding { press: vec![shot(false)], tap: vec![shot(false)], hold: vec![shot(true)], ..Default::default() };
+        assert_eq!(c.split_shots(), 1);
+        assert_eq!((c.pages[0].keys[0].tap.len(), c.pages[0].keys[0].hold_ms), (1, None));
+    }
+
+    #[test]
+    fn own_hold_time_of_a_button() {
+        let b: Binding = serde_json::from_str(r#"{"label":"","press":[],"tap":[],"hold":[],"release":[],"holdMs":300}"#).unwrap();
+        assert_eq!(b.hold_ms, Some(300));
+        assert!(serde_json::to_value(Binding::default()).unwrap().get("holdMs").is_none()); // не задано - в файле нет
+        let mut c = Config::default();
+        c.pages[0].keys[0].hold_ms = Some(5);
+        assert_eq!(c.normalized().pages[0].keys[0].hold_ms, Some(100));
     }
 
     // Claude Code: из окна приходит только папка - остальное по умолчанию (свой терминал, голос, Space)

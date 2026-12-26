@@ -246,7 +246,8 @@ export const DEMO_CONFIG: Config = {
             {
               "type": "screenshot",
               "monitor": "",
-              "to": "file"
+              "to": "both",
+              "area": true
             }
           ],
           "release": []
@@ -409,7 +410,8 @@ export const DEMO_CONFIG: Config = {
   "screenshots": {
     "folder": "",
     "name": "Скриншот %Y-%m-%d в %H.%M.%S (%N)",
-    "sound": ""
+    "sound": "",
+    "hdr": "both"
   },
   "look": {
     "case": "#1c1f24",

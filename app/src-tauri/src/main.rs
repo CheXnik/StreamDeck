@@ -40,6 +40,7 @@ mod secrets;
 mod session;
 mod shipped;
 mod shot;
+mod snip;
 mod sound;
 mod state;
 mod thumb;
@@ -967,6 +968,12 @@ fn main() {
             let moved = shipped::migrate(&mut config);
             if moved > 0 {
                 diag::info("plugin", format!("{moved} built-in Claude Code / Raycast actions moved to their plugins"));
+            }
+            let split = config.split_shots();
+            if split > 0 {
+                diag::info("app", format!("{split} button(s): monitor screenshot moved from press to tap, the hold takes an area"));
+            }
+            if moved + split > 0 {
                 if let Err(e) = config::save(&config_path, &config) {
                     diag::warn("plugin", format!("config with moved actions not saved: {e}"));
                 }

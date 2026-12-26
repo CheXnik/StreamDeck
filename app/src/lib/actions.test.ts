@@ -1,6 +1,6 @@
 import { describe as group, expect, it } from 'vitest';
 import type { Binding } from '../gen/Binding';
-import { ACTIONS, actTitle, describe, emptyBinding, faceOf, isEmpty, needsDelay, newAction, summary, type DescribeCtx } from './actions';
+import { ACTIONS, actTitle, describe, doubleShot, emptyBinding, faceOf, holdMsOf, isEmpty, needsDelay, newAction, splitShots, summary, type DescribeCtx } from './actions';
 
 const ctx: DescribeCtx = { langName: id => id === 'com.apple.keylayout.Russian' ? 'Русская' : id, pageName: n => n === 1 ? 'Медиа' : n === 2 ? '' : undefined, monLabel: () => 'монитор 1' };
 
@@ -17,6 +17,13 @@ group('actions', () => {
     expect(describe({ type: 'page', to: '7' }, ctx)).toBe('страница 7');
     expect(describe({ type: 'page', to: 'next' }, ctx)).toBe('следующая');
     expect(describe({ type: 'lang', to: 'com.apple.keylayout.Russian' }, ctx)).toBe('Русская');
+    const b: Binding = { ...emptyBinding(), press: [{ type: 'screenshot', monitor: '', to: 'file' }], hold: [{ type: 'screenshot', monitor: '', to: 'clipboard', area: true }] };
+    expect(doubleShot(b)).toBe(true);
+    splitShots(b, 100);
+    expect([doubleShot(b), b.press.length, b.tap.length, b.hold.length, b.holdMs]).toEqual([false, 0, 1, 1, 300]);
+    expect([holdMsOf(emptyBinding(), 100), holdMsOf({ ...emptyBinding(), holdMs: 300 }, 100), holdMsOf({ ...emptyBinding(), holdMs: 300 }, 600)]).toEqual([100, 300, 600]);
+    expect(describe({ type: 'screenshot', monitor: '', to: 'file' }, ctx)).toBe('монитор под курсором, в папку');
+    expect(describe({ type: 'screenshot', monitor: '', to: 'both', area: true }, ctx)).toBe('область с пометками, в папку и буфер');
     expect(describe({ type: 'claude', folder: '/Users/me/Projects/StreamDeck/', terminal: 'auto', voice: true, key: 'space' }, ctx)).toBe('папка StreamDeck');
     expect(describe({ type: 'raycast', link: 'raycast://extensions/raycast/system-actions/lock-screen', title: '' }, ctx)).toBe('raycast/system-actions/lock…');
   });

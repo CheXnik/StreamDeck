@@ -3,7 +3,8 @@
 // в пикселях, а не в точках), без курсора. Нужно разрешение «Запись экрана»: macOS привязывает его к подписи
 // программы, как «Универсальный доступ» (тот же сертификат StreamDeck Local Signing).
 // Список дисплеев и курсор - из CoreGraphics (с любого потока), названия - из AppKit (только с главного потока).
-use super::{Frame, Monitor};
+// HDR (EDR) macOS при таком снимке сама переводит в SDR, поэтому здесь всегда обычный кадр: «… HDR.png» пока только на Windows.
+use super::{Frame, Monitor, Shot};
 use block2::RcBlock;
 use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::NSScreen;
@@ -64,7 +65,7 @@ pub fn cursor_monitor() -> Option<String> {
     ids().into_iter().find(|(x, _)| *x == d).map(|(_, id)| id)
 }
 
-pub fn capture(m: &Monitor) -> Result<Frame, String> {
+pub fn capture(m: &Monitor) -> Result<Shot, String> {
     if !CGPreflightScreenCaptureAccess() {
         CGRequestScreenCaptureAccess(); // системный запрос: macOS покажет его сама, один раз
         return Err(NO_PERMISSION.into());
@@ -101,7 +102,7 @@ pub fn capture(m: &Monitor) -> Result<Frame, String> {
         unsafe { SCScreenshotManager::captureImageWithFilter_configuration_completionHandler(&filter, &config, Some(&*done)) };
     });
     unsafe { SCShareableContent::getShareableContentWithCompletionHandler(&found) };
-    rx.recv_timeout(WAIT).map_err(|_| "macOS не отдала снимок за 5 секунд".to_string())?
+    rx.recv_timeout(WAIT).map_err(|_| "macOS не отдала снимок за 5 секунд".to_string())?.map(Shot::Sdr)
 }
 
 /// Дисплеи и их постоянные id. Номер дисплея (CGDirectDisplayID) меняется при переподключении, поэтому id -

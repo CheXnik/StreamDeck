@@ -38,7 +38,7 @@ use crate::plugins::{self, Plan, Step};
 use crate::raycast;
 use crate::session::Look;
 use crate::state::{Hub, Level};
-use crate::{shot, sound};
+use crate::{shot, snip, sound};
 use enigo::{Direction, Enigo, Key, Keyboard, NewConError, Settings};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -190,6 +190,29 @@ struct Runner {
     held_runs: Vec<(u8, String, u64)>, // run плагинов в удержании: кнопка, плагин, номер run - на отпускание end
 }
 
+/// Звук скриншота, если он выбран
+fn click(hub: &Hub) {
+    let sound = hub.config().screenshots.sound.trim().to_string();
+    if !sound.is_empty() {
+        if let Err(e) = sound::play(&expand_home(&sound)) {
+            hub.log(Level::Warn, format!("Звук скриншота: {e}"));
+        }
+    }
+}
+
+/// Снимок - в папку и/или в буфер обмена, итог - в журнал. Кодировать PNG долго: зовётся не из потока действий
+fn deliver(hub: &Hub, env: &shot::Env, m: &shot::Monitor, snap: shot::Shot, to: ShotTo, at: shot::Stamp) {
+    let cfg = hub.config().screenshots.clone();
+    let dir = match cfg.folder.trim() {
+        "" => env.default_folder.clone(),
+        f => PathBuf::from(expand_home(f)),
+    };
+    match shot::deliver(m, snap, to, &cfg, &dir, env, at) {
+        Ok(done) => hub.log(Level::Info, format!("Скриншот: {} → {done}", m.title())),
+        Err(e) => hub.log(Level::Error, format!("Скриншот: {} — {e}", m.title())),
+    }
+}
+
 /// Светомузыка после действия «Светомузыка»: on - включена ли сейчас. None - выключена
 fn music_after(mode: LedMode, on: bool, look: MusicLook) -> Option<MusicLook> {
     match mode {
@@ -289,7 +312,8 @@ impl Runner {
                 self.pause(Duration::from_millis((*ms).min(MAX_DELAY_MS) as u64));
                 Ok(())
             }
-            Action::Screenshot { monitor, to } => self.screenshot(monitor, *to),
+            Action::Screenshot { to, area: true, .. } => self.area(*to),
+            Action::Screenshot { monitor, to, area: false } => self.screenshot(monitor, *to),
             Action::Raycast { link, title } => {
                 let link = raycast::link(&straight_quotes(link))?;
                 let what = format!("команда Raycast «{}»", if title.trim().is_empty() { &link } else { title.trim() });
@@ -426,23 +450,33 @@ impl Runner {
     /// Снять монитор здесь (это быстро), щёлкнуть звуком, а PNG и буфер обмена - в своём потоке
     fn screenshot(&self, monitor: &str, to: ShotTo) -> Result<(), String> {
         let at = shot::now();
-        let (m, frame) = shot::capture(monitor)?;
-        let cfg = self.hub.config().screenshots.clone();
-        if !cfg.sound.trim().is_empty() {
-            if let Err(e) = sound::play(&expand_home(cfg.sound.trim())) {
-                self.hub.log(Level::Warn, format!("Звук скриншота: {e}"));
-            }
-        }
-        let dir = match cfg.folder.trim() {
-            "" => self.shots.default_folder.clone(),
-            f => PathBuf::from(expand_home(f)),
-        };
+        let (m, snap) = shot::capture(monitor)?;
         let (hub, env) = (self.hub.clone(), self.shots.clone());
-        thread::spawn(move || match shot::deliver(&m, frame, to, &cfg, &dir, &env, at) {
-            Ok(done) => hub.log(Level::Info, format!("Скриншот: {} → {done}", m.title())),
-            Err(e) => hub.log(Level::Error, format!("Скриншот: {} — {e}", m.title())),
-        });
+        click(&hub);
+        thread::spawn(move || deliver(&hub, &env, &m, snap, to, at));
         Ok(())
+    }
+
+    /// Выделить область и пометить: окна живут в своём потоке, кнопки тем временем работают
+    fn area(&self, to: ShotTo) -> Result<(), String> {
+        let (hub, env) = (self.hub.clone(), self.shots.clone());
+        let (hub2, hub3, env2) = (hub.clone(), hub.clone(), env.clone());
+        snip::open(snip::Ask {
+            to,
+            copy: Box::new(move |f| {
+                if let Err(e) = (env2.clipboard)(f) {
+                    hub2.log(Level::Error, format!("Скриншот: не удалось положить в буфер обмена: {e}"));
+                }
+            }),
+            done: Box::new(move |m, f, to| {
+                click(&hub);
+                match to {
+                    Some(to) => deliver(&hub, &env, &m, shot::Shot::Sdr(f), to, shot::now()),
+                    None => hub.log(Level::Info, format!("Скриншот: {} → буфер обмена", m.title())),
+                }
+            }),
+            fail: Box::new(move |e| hub3.log(Level::Error, format!("Скриншот: {e}"))),
+        })
     }
 
     /// Кнопку k отпустили: отпустить её сочетания (в обратном порядке) и погасить её светодиоды

@@ -143,6 +143,15 @@ export default definePlugin({
         if ((await sd.fs.stat(sd.path.join(sd.paths.data, 'none'))) !== null) throw new Error('stat');
       });
       await step('path', () => { if (sd.path.basename(f) !== 'note.md' || sd.path.dirname(f) !== sd.path.join(sd.paths.data, 'x')) throw new Error(f); });
+      await step('сеть и диск', () => {
+        const { join, dirname } = sd.path;
+        const all = sd.os === 'windows' ? [
+          [join('\\\\nas\\vault', 'Daily', '..', 'a.md'), '\\\\nas\\vault\\a.md'], [join('\\\\nas\\vault', '..', '..', 'a'), '\\\\nas\\vault\\a'],
+          [join('\\\\?\\C:\\x', 'y'), '\\\\?\\C:\\x\\y'], [join('/', 'a', 'b'), '\\a\\b'], [join('C:/x', '../y'), 'C:\\y'], [join('a', '..', '..', 'b'), '..\\b'],
+          [dirname('\\\\nas\\vault\\a.md'), '\\\\nas\\vault\\'], [dirname('C:\\a'), 'C:\\'], [dirname('C:\\a\\b'), 'C:\\a'], [dirname('a'), '.'],
+        ] : [[join('/a', '../b'), '/b'], [join('//a', 'b'), '/a/b'], [dirname('/a'), '/'], [dirname('/a/b'), '/a'], [dirname('a'), '.']];
+        for (const [got, want] of all) if (got !== want) throw new Error(got + ' вместо ' + want);
+      });
       await step('utf8', () => {
         const enc = new TextEncoder().encode('ё');
         if (enc.length !== 2 || new TextDecoder().decode(enc) !== 'ё') throw new Error('ё');

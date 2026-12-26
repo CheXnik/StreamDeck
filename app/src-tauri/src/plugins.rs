@@ -2484,16 +2484,18 @@ mod tests {
             "permissions": ["open:https", "fs.read:{home}/Notes"],
             "actions": [{"id": "go", "name": "Go", "fields": [{"key": "to", "type": "text", "label": "Куда"}, {"key": "dir", "type": "folder", "label": "Папка", "access": "read"}],
                 "run": [{"type": "open", "target": "{{to}}"}]}]}));
-        let roots = Roots { home: PathBuf::from("/h"), app_data: PathBuf::from("/h/ad"), documents: PathBuf::from("/h/d") };
+        // путь целиком: на Windows - с диском, иначе он не полный
+        let at = |p: &str| if cfg!(windows) { format!("C:{}", p.replace('/', "\\")) } else { p.to_string() };
+        let roots = Roots { home: at("/h").into(), app_data: at("/h/ad").into(), documents: at("/h/d").into() };
         let run = |to: &str, picked: &[PathBuf]| {
             let s = json!({ "to": to }).as_object().unwrap().clone();
             steps_of(&m, "go", &s, Os::Mac, picked, &roots).map(|_| ())
         };
         assert!(run("https://example.com", &[]).is_ok());
         assert!(run("obsidian://open", &[]).unwrap_err().contains("open:obsidian"));
-        assert!(run("/h/Notes/a.md", &[]).is_ok());
-        assert!(run("/h/Notes2/a.md", &[]).unwrap_err().contains("не разрешено открывать"));
-        assert!(run("/x/picked/sub", &[PathBuf::from("/x/picked")]).is_ok());
+        assert!(run(&at("/h/Notes/a.md"), &[]).is_ok());
+        assert!(run(&at("/h/Notes2/a.md"), &[]).unwrap_err().contains("не разрешено открывать"));
+        assert!(run(&at("/x/picked/sub"), &[at("/x/picked").into()]).is_ok());
         assert!(run("Calculator", &[]).unwrap_err().contains("по имени"));
     }
 

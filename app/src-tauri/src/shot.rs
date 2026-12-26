@@ -1,22 +1,30 @@
 // ================================================ // СКРИНШОТ
 // Снимок одного монитора: PNG без потерь в папку и/или картинка в буфер обмена. Снимают системные API -
 // Windows: DXGI Desktop Duplication (shot/win.rs), macOS: ScreenCaptureKit (shot/mac.rs). Здесь общее и проверяемое
-// тестами: номера мониторов, имя файла, перевод пикселей, поворот, PNG.
+// тестами: номера мониторов, имя файла, перевод пикселей, поворот, PNG. Монитор с HDR Windows отдаёт кадром HDR,
+// из него - обычный PNG и/или «… HDR.png» (shot/hdr.rs, настройка «Снимок HDR»).
 //
 // Снимок идёт в потоке действий (он быстрый), а PNG и буфер обмена - в своём потоке: кодирование кадра 4K занимает
 // заметное время, а следующие действия ждать не должны.
-use crate::config::{Screenshots, ShotTo};
+use crate::config::{Screenshots, ShotHdr, ShotTo};
+use crate::diag;
 use serde::Serialize;
 use ts_rs::TS;
 use std::fs;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
+
+mod hdr;
+pub use hdr::HdrFrame;
 
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]
 use win as os;
+#[cfg(windows)]
+pub use win::DpiAware;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
@@ -57,6 +65,14 @@ pub struct Frame {
     pub rgba: Vec<u8>,
 }
 
+/// Снимок монитора: обычный кадр или, если у монитора включён HDR, кадр HDR (пока только Windows)
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shot {
+    Sdr(Frame),
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Hdr(HdrFrame),
+}
+
 /// Что снимку нужно от программы: папка по умолчанию и буфер обмена (он у Tauri)
 #[derive(Clone)]
 pub struct Env {
@@ -83,33 +99,121 @@ pub fn monitors() -> Result<Vec<Monitor>, String> {
 }
 
 /// Снять монитор: id из списка, "" - тот, где сейчас курсор
-pub fn capture(id: &str) -> Result<(Monitor, Frame), String> {
+pub fn capture(id: &str) -> Result<(Monitor, Shot), String> {
     let mut list = os::monitors(false)?;
     number(&mut list);
     let want = if id.is_empty() { os::cursor_monitor().ok_or("не понять, на каком мониторе курсор")? } else { id.to_string() };
     let m = list.into_iter().find(|m| m.id == want).ok_or("этот монитор не подключён: выбери другой в действии «Скриншот»")?;
-    let frame = os::capture(&m)?;
-    Ok((m, frame))
+    let shot = os::capture(&m)?;
+    Ok((m, shot))
+}
+
+/// Снять все мониторы сразу, обычными кадрами (HDR переведён в SDR) - для выделения области (snip.rs).
+/// Не снялся один (его целиком заняла игра) - остаются остальные; ни одного - ошибка первого
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn capture_all() -> Result<Vec<(Monitor, Frame)>, String> {
+    let mut list = os::monitors(false)?;
+    number(&mut list);
+    std::thread::scope(|s| {
+        let jobs: Vec<_> = list
+            .into_iter()
+            .map(|m| {
+                s.spawn(move || {
+                    let f = match os::capture(&m) {
+                        Ok(Shot::Sdr(f)) => f,
+                        Ok(Shot::Hdr(h)) => to_sdr(&m, &h),
+                        Err(e) => {
+                            diag::warn("shot", format!("{}: not captured: {e}", m.title()));
+                            return Err(e);
+                        }
+                    };
+                    Ok((m, f))
+                })
+            })
+            .collect();
+        any_of(jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Err("снимок экрана не удался".into()))))
+    })
+}
+
+/// Всё, что получилось; не получилось ничего - первая ошибка
+#[cfg_attr(not(windows), allow(dead_code))]
+fn any_of<T>(all: impl Iterator<Item = Result<T, String>>) -> Result<Vec<T>, String> {
+    let (mut good, mut bad) = (vec![], None);
+    for r in all {
+        match r {
+            Ok(x) => good.push(x),
+            Err(e) => bad = bad.or(Some(e)),
+        }
+    }
+    if good.is_empty() { Err(bad.unwrap_or_else(|| "мониторов не видно".into())) } else { Ok(good) }
 }
 
 pub fn now() -> Stamp {
     os_time::local()
 }
 
-/// Отдать снимок: PNG в папку dir и/или в буфер обмена. Вернёт, куда отдано, - для журнала
-pub fn deliver(m: &Monitor, frame: Frame, to: ShotTo, cfg: &Screenshots, dir: &Path, env: &Env, at: Stamp) -> Result<String, String> {
-    let mut done = vec![];
-    if matches!(to, ShotTo::File | ShotTo::Both) {
-        fs::create_dir_all(dir).map_err(|e| format!("не создать папку {}: {e}", dir.display()))?;
-        let path = free_path(dir, &file_name(&cfg.name, at, m.n));
-        write_png(&path, &frame)?;
-        done.push(path.display().to_string());
+/// Что сделать из снимка: (обычный PNG в папку, «… HDR.png» в папку). Буфер обмена - всегда обычный кадр
+fn files(shot: &Shot, to: ShotTo, hdr: ShotHdr) -> (bool, bool) {
+    let file = matches!(to, ShotTo::File | ShotTo::Both);
+    match shot {
+        Shot::Sdr(_) => (file, false),
+        Shot::Hdr(_) => (file && hdr != ShotHdr::Hdr, file && hdr != ShotHdr::Sdr),
     }
-    if matches!(to, ShotTo::Clipboard | ShotTo::Both) {
-        (env.clipboard)(frame).map_err(|e| format!("не удалось положить в буфер обмена: {e}"))?;
+}
+
+/// Отдать снимок: PNG в папку dir и/или в буфер обмена. Вернёт, куда отдано, - для журнала
+pub fn deliver(m: &Monitor, shot: Shot, to: ShotTo, cfg: &Screenshots, dir: &Path, env: &Env, at: Stamp) -> Result<String, String> {
+    let (sdr_file, hdr_file) = files(&shot, to, cfg.hdr);
+    let clip = matches!(to, ShotTo::Clipboard | ShotTo::Both);
+    let (sdr, hdr) = match shot {
+        Shot::Sdr(f) => (Some(f), None),
+        Shot::Hdr(h) => (if sdr_file || clip { Some(to_sdr(m, &h)) } else { None }, Some(h)),
+    };
+    let mut done = vec![];
+    if sdr_file || hdr_file {
+        fs::create_dir_all(dir).map_err(|e| format!("не создать папку {}: {e}", dir.display()))?;
+        let ends: Vec<&str> = [(sdr_file, ".png"), (hdr_file, HDR_END)].into_iter().filter(|e| e.0).map(|e| e.1).collect();
+        let base = free_base(dir, &file_name(&cfg.name, at, m.n), &ends);
+        if let (true, Some(f)) = (sdr_file, &sdr) {
+            let path = dir.join(format!("{base}.png"));
+            write_png(&path, f)?;
+            done.push(path.display().to_string());
+        }
+        if let (true, Some(h)) = (hdr_file, &hdr) {
+            let (path, t) = (dir.join(format!("{base}{HDR_END}")), Instant::now());
+            hdr::write_png(&path, h)?;
+            diag::info("shot", format!("{}: HDR PNG written in {} ms", m.title(), t.elapsed().as_millis()));
+            done.push(path.display().to_string());
+        }
+    }
+    if let (true, Some(f)) = (clip, sdr) {
+        (env.clipboard)(f).map_err(|e| format!("не удалось положить в буфер обмена: {e}"))?;
         done.push("буфер обмена".to_string());
     }
     Ok(done.join(" и "))
+}
+
+/// Конец имени файла с HDR: «Скриншот … HDR.png» рядом с обычным «Скриншот ….png»
+pub const HDR_END: &str = " HDR.png";
+
+/// Кадр HDR -> обычный; как перевели - в технический журнал (по нему видно, если снимок вышел не таким)
+fn to_sdr(m: &Monitor, h: &HdrFrame) -> Frame {
+    let t = Instant::now();
+    let (f, tone) = h.to_sdr();
+    diag::info(
+        "shot",
+        format!(
+            "{}: HDR frame {}x{}, SDR white {:.0} nits, display peak {:.0} nits, {} in {} ms",
+            m.title(),
+            h.width,
+            h.height,
+            h.white,
+            h.peak,
+            if tone.squeezed { format!("highlights up to {:.0} nits squeezed into white", tone.top) } else { "nothing brighter than white".into() },
+            t.elapsed().as_millis()
+        ),
+    );
+    f
 }
 
 /// Номера слева направо (при равенстве - сверху вниз): так их видно на столе
@@ -158,13 +262,14 @@ pub fn file_name(pattern: &str, t: Stamp, n: usize) -> String {
     }
 }
 
-/// Свободное имя: «имя.png», занято - «имя (2).png» и т.д. (два снимка в одну секунду)
-pub fn free_path(dir: &Path, base: &str) -> PathBuf {
-    let first = dir.join(format!("{base}.png"));
-    if !first.exists() {
-        return first;
+/// Свободное имя без конца: «имя», а если «имя.png» (или «имя HDR.png» - все концы из ends) занято - «имя (2)» и т.д.
+/// (два снимка в одну секунду). Пара обычный + HDR получает одно имя
+pub fn free_base(dir: &Path, base: &str, ends: &[&str]) -> String {
+    let free = |b: &str| ends.iter().all(|e| !dir.join(format!("{b}{e}")).exists());
+    if free(base) {
+        return base.to_string();
     }
-    (2..).map(|i| dir.join(format!("{base} ({i}).png"))).find(|p| !p.exists()).expect("свободное имя найдётся")
+    (2..).map(|i| format!("{base} ({i})")).find(|b| free(b)).expect("свободное имя найдётся")
 }
 
 
@@ -185,13 +290,20 @@ pub fn bgra_to_rgba(src: &[u8], width: u32, height: u32, pitch: usize) -> Vec<u8
 /// Повернуть кадр по часовой стрелке на 90, 180 или 270 градусов
 #[cfg_attr(not(windows), allow(dead_code))] // поворачивает только DXGI; ScreenCaptureKit отдаёт кадр как на экране
 pub fn rotate(f: Frame, degrees: u32) -> Frame {
-    let (w, h) = (f.width as usize, f.height as usize);
+    let (rgba, width, height) = rotate_px(f.rgba, f.width, f.height, 4, degrees);
+    Frame { width, height, rgba }
+}
+
+/// То же для любых пикселей (по n чисел на пиксель: RGBA 8 бит или HDR): (пиксели, ширина, высота)
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn rotate_px<T: Copy + Default>(px: Vec<T>, width: u32, height: u32, n: usize, degrees: u32) -> (Vec<T>, u32, u32) {
+    let (w, h) = (width as usize, height as usize);
     let (nw, nh) = match degrees % 360 {
-        0 => return f,
+        0 => return (px, width, height),
         180 => (w, h),
         _ => (h, w),
     };
-    let mut out = vec![0u8; f.rgba.len()];
+    let mut out = vec![T::default(); px.len()];
     for y in 0..h {
         for x in 0..w {
             let (nx, ny) = match degrees % 360 {
@@ -199,11 +311,11 @@ pub fn rotate(f: Frame, degrees: u32) -> Frame {
                 180 => (w - 1 - x, h - 1 - y),
                 _ => (y, w - 1 - x), // 270
             };
-            let (s, d) = ((y * w + x) * 4, (ny * nw + nx) * 4);
-            out[d..d + 4].copy_from_slice(&f.rgba[s..s + 4]);
+            let (s, d) = ((y * w + x) * n, (ny * nw + nx) * n);
+            out[d..d + n].copy_from_slice(&px[s..s + n]);
         }
     }
-    Frame { width: nw as u32, height: nh as u32, rgba: out }
+    (out, nw as u32, nh as u32)
 }
 
 /// PNG без потерь: 8 бит, RGB (прозрачности у экрана нет), помечен как sRGB
@@ -287,7 +399,7 @@ mod os_time {
 // ================================================ // ДРУГИЕ ОС
 #[cfg(not(any(windows, target_os = "macos")))]
 mod os {
-    use super::{Frame, Monitor};
+    use super::{Monitor, Shot};
     const NO: &str = "скриншоты пока умеют только Windows и macOS";
 
     pub fn monitors(_names: bool) -> Result<Vec<Monitor>, String> {
@@ -296,7 +408,7 @@ mod os {
     pub fn cursor_monitor() -> Option<String> {
         None
     }
-    pub fn capture(_m: &Monitor) -> Result<Frame, String> {
+    pub fn capture(_m: &Monitor) -> Result<Shot, String> {
         Err(NO.into())
     }
 }
@@ -322,11 +434,34 @@ mod tests {
     fn same_second_gets_number() {
         let dir = std::env::temp_dir().join(format!("streamdeck-shot-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        let first = free_path(&dir, "s");
-        assert_eq!(first, dir.join("s.png"));
-        fs::write(&first, b"x").unwrap();
-        assert_eq!(free_path(&dir, "s"), dir.join("s (2).png"));
+        let both = [".png", HDR_END];
+        assert_eq!(free_base(&dir, "s", &both), "s");
+        fs::write(dir.join("s.png"), b"x").unwrap();
+        assert_eq!(free_base(&dir, "s", &[".png"]), "s (2)");
+        assert_eq!(free_base(&dir, "s", &[HDR_END]), "s");
+        // пара получает одно имя: занят любой из двух - дальше
+        fs::write(dir.join("s (2) HDR.png"), b"x").unwrap();
+        assert_eq!(free_base(&dir, "s", &both), "s (3)");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hdr_setting_picks_files() {
+        let sdr = Shot::Sdr(Frame { width: 1, height: 1, rgba: vec![0; 4] });
+        let hdr = Shot::Hdr(HdrFrame { width: 1, height: 1, px: vec![0; 4], white: 200.0, peak: 0.0 });
+        // обычный монитор: настройка HDR ни при чём
+        assert_eq!(files(&sdr, ShotTo::File, ShotHdr::Hdr), (true, false));
+        assert_eq!(files(&hdr, ShotTo::Both, ShotHdr::Both), (true, true));
+        assert_eq!(files(&hdr, ShotTo::File, ShotHdr::Sdr), (true, false));
+        assert_eq!(files(&hdr, ShotTo::File, ShotHdr::Hdr), (false, true));
+        assert_eq!(files(&hdr, ShotTo::Clipboard, ShotHdr::Both), (false, false));
+    }
+
+    #[test]
+    fn one_busy_monitor_does_not_stop_the_rest() {
+        assert_eq!(any_of([Err("занят".to_string()), Ok(2)].into_iter()), Ok(vec![2]));
+        assert_eq!(any_of::<u8>([Err("занят".to_string()), Err("другой".into())].into_iter()), Err("занят".into()));
+        assert!(any_of::<u8>(std::iter::empty()).is_err());
     }
 
     #[test]
@@ -362,7 +497,7 @@ mod tests {
     }
 
     // Настоящий снимок всех мониторов этого компьютера - вручную: cargo test real_capture -- --ignored --nocapture
-    // PNG кладутся в папку из SHOT_DIR (или во временную)
+    // PNG кладутся в папку из SHOT_DIR (или во временную); монитор с HDR - два файла, обычный и HDR
     #[test]
     #[ignore]
     fn real_capture() {
@@ -371,13 +506,22 @@ mod tests {
         let list = monitors().unwrap();
         assert!(!list.is_empty());
         for m in &list {
-            let t = std::time::Instant::now();
-            let (got, f) = capture(&m.id).unwrap();
+            let t = Instant::now();
+            let (got, shot) = capture(&m.id).unwrap();
             let grab = t.elapsed();
-            let path = dir.join(format!("monitor-{}.png", m.n));
-            write_png(&path, &f).unwrap();
+            let f = match &shot {
+                Shot::Sdr(f) => f.clone(),
+                Shot::Hdr(h) => {
+                    let (f, tone) = h.to_sdr();
+                    println!("  HDR: белый SDR {} нит, монитор до {} нит, {tone:?}, в SDR за {:?}", h.white, h.peak, t.elapsed() - grab);
+                    hdr::write_png(&dir.join(format!("monitor-{}{HDR_END}", m.n)), h).unwrap();
+                    f
+                }
+            };
+            write_png(&dir.join(format!("monitor-{}.png", m.n)), &f).unwrap();
             println!("{} {}x{} hdr={} id={} | кадр {}x{} за {grab:?}, PNG за {:?}", got.title(), m.width, m.height, m.hdr, m.id, f.width, f.height, t.elapsed() - grab);
             assert_eq!(got.id, m.id);
+            assert_eq!(matches!(shot, Shot::Hdr(_)), m.hdr && cfg!(windows), "кадр HDR - у монитора с HDR");
             assert!(f.rgba.chunks_exact(4).any(|p| p[0] > 16 || p[1] > 16 || p[2] > 16), "кадр чёрный");
         }
         let (m, _) = capture("").unwrap();

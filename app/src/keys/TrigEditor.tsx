@@ -3,11 +3,12 @@
 // события по порядку: раскрываются, переставляются, заменяются. У пустого события сразу список «что добавить»
 import { useEffect, useRef } from 'preact/hooks';
 import type { Binding } from '../gen/Binding';
-import { TRIGS, trigHint, type Trig } from '../lib/actions';
+import { doubleShot, holdMsOf, splitShots, TRIGS, trigHint, type Trig } from '../lib/actions';
 import { num } from '../lib/format';
 import { C } from '../state/app';
 import { save } from '../state/config';
 import { openAct, pickOpen, swapAt, trig } from '../state/ui';
+import { Hint, Slider } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import { moved, useSortable } from '../ui/sortable';
 import { ActionRow } from './ActionRow';
@@ -18,7 +19,7 @@ import { Wave } from './Wave';
 export const curTrig = (b: Binding): Trig => trig.value || (TRIGS.find(([t]) => b[t].length) || TRIGS[0])[0];
 
 export function TrigEditor({ b }: { b: Binding }) {
-  const t = curTrig(b);
+  const t = curTrig(b), common = C().device.holdMs, holdMs = holdMsOf(b, common);
   // выбрали вкладку сами - она и остаётся, даже если в ней не останется действий
   useEffect(() => { if (!trig.peek()) trig.value = t; });
   const list = b[t], changed = () => { save(); };
@@ -30,7 +31,7 @@ export function TrigEditor({ b }: { b: Binding }) {
       <div class="f">
         <div class="lab"><span>Когда</span></div>
         <div class="when">
-          <Wave t={t} holdMs={C().device.holdMs} />
+          <Wave t={t} holdMs={holdMs} />
           <div class="wtabs" role="group" aria-label="Когда срабатывает">
             {TRIGS.map(([w, name]) => (
               <button type="button" class={w === t ? 'on' : ''} aria-pressed={w === t} onClick={() => { trig.value = w; openAct.value = null; pickOpen.value = false; }}>
@@ -39,8 +40,15 @@ export function TrigEditor({ b }: { b: Binding }) {
             ))}
           </div>
         </div>
-        <p class="hint">{trigHint(t, C().device.holdMs)}</p>
+        <p class="hint">{trigHint(t, holdMs)}</p>
       </div>
+      {/* короткое и удержание на одной кнопке: где между ними граница - у каждой кнопки может быть своё */}
+      {(t === 'tap' || t === 'hold') && b.hold.length > 0 && <Slider label="Удержание этой кнопки — через" min={common} max={Math.max(1000, common, holdMs)} step={50} value={holdMs}
+        fmt={v => v > common ? v + ' мс' : 'как у всех, ' + common + ' мс'} onInput={v => { if (v > common) b.holdMs = v; else delete b.holdMs; changed(); }} />}
+      {doubleShot(b) && <div class="f">
+        <Hint>Снимок монитора из «Нажатия» сработает и перед удержанием: выйдет два снимка и два щелчка.</Hint>
+        <button type="button" class="btn" style="margin-top:8px" onClick={() => { splitShots(b, common); trig.value = 'tap'; openAct.value = null; changed(); }}>Перенести в «Короткое»</button>
+      </div>}
       <div class="f">
         <div class="lab"><span>{list.length > 1 ? 'Что сделать, по порядку' : 'Что сделать'}</span>
           {list.length > 0 && !pickOpen.value && <button type="button" class="add" title="Добавить ещё одно действие: выполнится после остальных"

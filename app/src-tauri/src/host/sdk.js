@@ -129,19 +129,21 @@ globalThis.crypto = Object.freeze({
 // ---------- пути: разделители этой ОС ----------
 const SEP = WIN ? '\\' : '/';
 const PARTS = WIN ? /[\\/]+/ : /\/+/;
-function normalize(p) {
-  let root = '';
+// Сетевая папка (\\сервер\папка) и длинный путь (\\?\C:): две косые в начале - часть корня, схлопнуть их - уже другой путь
+const NET = /^[\\/]{2}([^\\/]+)[\\/]+([^\\/]+)[\\/]*/;
+/** Начало пути, выше которого «..» не поднимается: [корень, сколько знаков он занял] */
+function rootOf(p, net = true) {
+  if (!WIN) return p.startsWith('/') ? ['/', 1] : ['', 0];
+  const n = net && NET.exec(p);
+  if (n) return ['\\\\' + n[1] + '\\' + n[2] + '\\', n[0].length];
+  const m = /^([a-zA-Z]:)?([\\/])?/.exec(p);
+  return [(m[1] || '') + (m[2] ? '\\' : ''), m[0].length];
+}
+function normalize(p, net) {
   p = String(p);
-  if (WIN) {
-    const m = /^([a-zA-Z]:)?([\\/])?/.exec(p);
-    root = (m[1] || '') + (m[2] ? '\\' : '');
-    p = p.slice(m[0].length);
-  } else if (p.startsWith('/')) {
-    root = '/';
-    p = p.slice(1);
-  }
+  const [root, taken] = rootOf(p, net);
   const out = [];
-  for (const s of p.split(PARTS)) {
+  for (const s of p.slice(taken).split(PARTS)) {
     if (!s || s === '.') continue;
     if (s === '..') {
       if (out.length && out[out.length - 1] !== '..') out.pop();
@@ -153,11 +155,14 @@ function normalize(p) {
   return root + out.join(SEP) || root || '.';
 }
 const path = Object.freeze({
-  join: (...parts) => normalize(parts.map(String).filter(x => x !== '').join(SEP)),
+  join(...parts) {
+    const list = parts.map(String).filter(x => x !== '');
+    // сетевой путь - только если так начинается первая часть: join('/', 'a', 'b') - это \a\b, а не сервер «a»
+    return normalize(list.join(SEP), /^[\\/]{2}[^\\/]/.test(list[0] || ''));
+  },
   dirname(p) {
-    const n = normalize(p), i = WIN ? Math.max(n.lastIndexOf('\\'), n.lastIndexOf('/')) : n.lastIndexOf('/');
-    if (i < 0) return '.';
-    if (i === 0 || (WIN && i === 2 && n[1] === ':')) return n.slice(0, i + 1);
+    const n = normalize(p), [root] = rootOf(n), i = n.lastIndexOf(SEP);
+    if (i < root.length) return root || '.';
     return n.slice(0, i);
   },
   basename(p) {

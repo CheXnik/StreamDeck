@@ -22,7 +22,7 @@ export const SECTIONS: SectionMeta[] = [
   { id: 'strip', name: 'Яркость', icon: 'sun', view: 'strip', group: 'Лента', badge: ['#ffc947', '#f59c0c'], words: 'свет светодиоды лента номер страницы волна' },
   { id: 'fx', name: 'Эффект нажатия', icon: 'zap', view: 'strip', badge: ['#ff7a98', '#ee3868'], words: 'анимация нажатие свет волна' },
   { id: 'color', name: 'Точность цветов', icon: 'palette', view: 'strip', badge: ['#cb85ff', '#9242ea'], words: 'баланс белого цвета калибровка палитра' },
-  { id: 'shots', name: 'Скриншоты', icon: 'screenshot', view: 'home', group: 'Программа', badge: ['#45d8c8', '#13a796'], words: 'снимок экрана скриншот папка звук' },
+  { id: 'shots', name: 'Скриншоты', icon: 'screenshot', view: 'home', group: 'Программа', badge: ['#45d8c8', '#13a796'], words: 'снимок экрана скриншот папка звук hdr sdr' },
   { id: 'ui', name: 'Оформление', icon: 'window', view: 'home', badge: ['#8592ff', '#515de9'], words: 'прозрачность стекло размытие окно тема' },
   { id: 'app', name: 'Запуск и версия', icon: 'power', view: 'home', badge: ['#9a9fa5', '#666b71'], words: 'автозапуск запуск версия журнал настройки' },
 ];

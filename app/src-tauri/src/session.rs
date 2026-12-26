@@ -28,6 +28,7 @@ use crate::state::Level;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use serde_json::{json, Value};
+use std::time::{Duration, Instant};
 
 const DOT_DIM: u32 = 40; // яркость точек остальных страниц - как DOT_DIM в прошивке (Effects.cpp)
 const SLEEP_SET_PROTO: u32 = 8; // время сна в set (sleep) - с этой версии протокола; старой плате его не слать
@@ -84,6 +85,7 @@ pub struct Session {
     held_leds: Vec<(u8, [Option<Look>; NUM_LEDS])>, // светодиоды удержания: кнопка и её светодиоды, последняя - сверху
     awaiting_set: bool,                  // отправили set, ждём state в ответ
     press_page: [Option<u8>; NUM_KEYS], // на какой странице нажали кнопку
+    late: [Option<Instant>; NUM_KEYS],   // плата уже сообщила об удержании, а своё время кнопки (Binding::hold_ms) ещё не вышло
     holding: [bool; NUM_KEYS],           // у кнопки началось удержание - на отпускание нужен его конец
     sent: Vec<Value>,                    // что сейчас на ленте платы: последние отправленные команды
     led_sig: String,                     // действия «Светодиод» в настройках (Config::led_actions_signature)
@@ -102,6 +104,7 @@ impl Session {
             held_leds: vec![],
             awaiting_set: false,
             press_page: [None; NUM_KEYS],
+            late: [None; NUM_KEYS],
             holding: [false; NUM_KEYS],
             sent: vec![],
             led_sig: cfg.led_actions_signature(),
@@ -115,6 +118,7 @@ impl Session {
         self.bt = false; // без связи по USB плате не скажешь, что нажать
         self.awaiting_set = false;
         self.press_page = [None; NUM_KEYS];
+        self.late = [None; NUM_KEYS];
         self.sent.clear();
         (0..NUM_KEYS).filter_map(|i| self.end_hold(i)).collect()
     }
@@ -401,6 +405,7 @@ impl Session {
         if e == KeyEvent::Up {
             self.press_page[i] = None;
         }
+        let late = self.late[i].take(); // нажали или отпустили - ждать больше нечего
         let Some(b) = cfg.binding(page as usize, i) else { return out };
         let page_name = &cfg.pages[page as usize].name;
         let place = format!("Кнопка {k} · {page_name}");
@@ -413,14 +418,12 @@ impl Session {
                 }
                 out.extend(job(&b.press, &place, "нажатие", at(Trigger::Press)));
             }
-            KeyEvent::Hold => {
-                if let Some(Out::Run(mut j)) = job(&b.hold, &place, "удержание", at(Trigger::Hold)) {
-                    j.hold = Hold::Start(k);
-                    self.holding[i] = true;
-                    out.push(Out::Run(j));
-                }
-            }
+            KeyEvent::Hold => match b.hold_ms.and_then(|own| own.checked_sub(cfg.device.hold_ms)).filter(|&more| more > 0) {
+                Some(more) => self.late[i] = Some(Instant::now() + Duration::from_millis(more as u64)),
+                None => out.extend(self.start_hold(i, page, cfg)),
+            },
             KeyEvent::Up => {
+                let held = held && late.is_none(); // отпустили раньше своего времени кнопки - это короткое нажатие
                 // удержания на кнопке нет - долгое нажатие тоже считается коротким, иначе оно просто потеряется
                 if !held || b.hold.is_empty() {
                     out.extend(job(&b.tap, &place, "короткое нажатие", at(Trigger::Tap)));
@@ -429,6 +432,31 @@ impl Session {
             }
         }
         out
+    }
+
+    fn start_hold(&mut self, i: usize, page: u8, cfg: &Config) -> Option<Out> {
+        let k = i as u8 + 1;
+        let b = cfg.binding(page as usize, i)?;
+        let place = format!("Кнопка {k} · {}", cfg.pages[page as usize].name);
+        let Out::Run(mut j) = job(&b.hold, &place, "удержание", At { key: k, page: page + 1, trigger: Trigger::Hold })? else { return None };
+        j.hold = Hold::Start(k);
+        self.holding[i] = true;
+        Some(Out::Run(j))
+    }
+
+    /// Когда начнётся ближайшее удержание со своим временем кнопки: к этому моменту позвать late_holds
+    pub fn next_hold(&self) -> Option<Instant> {
+        self.late.iter().flatten().min().copied()
+    }
+
+    /// Удержания, у которых своё время кнопки вышло
+    pub fn late_holds(&mut self, now: Instant, cfg: &Config) -> Vec<Out> {
+        (0..NUM_KEYS)
+            .filter_map(|i| {
+                self.late[i].take_if(|t| *t <= now)?;
+                self.start_hold(i, self.press_page[i]?, cfg)
+            })
+            .collect()
     }
 
     /// Действие «страница»: "next", "prev", "first" или номер с 1 -> номер страницы на плате с 0
@@ -624,6 +652,41 @@ mod tests {
         assert_eq!(holds(&out), vec![Hold::Start(2)]);
         // отпустили - только конец удержания, короткого нажатия нет
         assert_eq!(holds(&s.on_message(key(2, KeyEvent::Up, 0, true), &cfg)), vec![Hold::End(2)]);
+    }
+
+    // Своё время кнопки: плата сообщает об удержании по общему, а действие ждёт своего. Отпустили раньше - короткое
+    #[test]
+    fn button_with_its_own_hold_time() {
+        let mut cfg = config();
+        cfg.device.hold_ms = 100;
+        cfg.pages[0].keys[1].hold_ms = Some(300);
+        let mut s = Session::new(&cfg);
+        let soon = |ms| Instant::now() + Duration::from_millis(ms);
+        s.on_message(key(2, KeyEvent::Down, 0, false), &cfg);
+        assert!(runs(&s.on_message(key(2, KeyEvent::Hold, 0, false), &cfg)).is_empty());
+        assert!(s.next_hold().unwrap() > Instant::now());
+        assert!(s.late_holds(Instant::now(), &cfg).is_empty());
+        let out = s.on_message(key(2, KeyEvent::Up, 0, true), &cfg); // плата считает это удержанием, кнопка - ещё нет
+        assert_eq!(runs(&out)[0].0, vec![hk("b")]);
+        assert_eq!(holds(&out), vec![Hold::No]);
+        assert!(s.next_hold().is_none() && s.late_holds(soon(900), &cfg).is_empty(), "удержание не догоняет после отпускания");
+        // додержали - удержание, один раз; страницу при этом могли переключить
+        s.on_message(key(2, KeyEvent::Down, 0, false), &cfg);
+        s.on_message(key(2, KeyEvent::Hold, 0, false), &cfg);
+        s.set_page(1);
+        let out = s.late_holds(soon(250), &cfg);
+        assert_eq!((runs(&out)[0].0.clone(), holds(&out)), (vec![hk("c")], vec![Hold::Start(2)]));
+        assert!(s.late_holds(soon(900), &cfg).is_empty());
+        assert_eq!(holds(&s.on_message(key(2, KeyEvent::Up, 0, true), &cfg)), vec![Hold::End(2)]);
+        // своё не больше общего - сразу, как у всех; связь пропала - ждать нечего
+        cfg.pages[0].keys[1].hold_ms = Some(100);
+        s.on_message(key(2, KeyEvent::Down, 0, false), &cfg);
+        assert_eq!(holds(&s.on_message(key(2, KeyEvent::Hold, 0, false), &cfg)), vec![Hold::Start(2)]);
+        cfg.pages[0].keys[1].hold_ms = Some(300);
+        s.on_message(key(2, KeyEvent::Down, 0, false), &cfg);
+        s.on_message(key(2, KeyEvent::Hold, 0, false), &cfg);
+        s.reset();
+        assert!(s.next_hold().is_none());
     }
 
     // Удержание действует, пока держат: на отпускание - конец удержания, и только один раз

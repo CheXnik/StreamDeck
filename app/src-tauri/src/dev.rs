@@ -121,8 +121,9 @@ mod tests {
 
     #[test]
     fn second_start_arguments() {
-        assert_eq!(parse_args(&args(&["/Applications/StreamDeck.app/Contents/MacOS/streamdeck", "--dev-link", "/p/hello"])), Some(DevArg::Link("/p/hello".into())));
-        assert_eq!(parse_args(&args(&["streamdeck", "--dev-reload", "/p/hello"])), Some(DevArg::Reload("/p/hello".into())));
+        let folder = if cfg!(windows) { "C:\\p\\hello" } else { "/p/hello" }; // путь целиком в каждой системе свой
+        assert_eq!(parse_args(&args(&["/Applications/StreamDeck.app/Contents/MacOS/streamdeck", "--dev-link", folder])), Some(DevArg::Link(folder.into())));
+        assert_eq!(parse_args(&args(&["streamdeck", "--dev-reload", folder])), Some(DevArg::Reload(folder.into())));
         assert_eq!(parse_args(&args(&["streamdeck", "--dev-reload"])), None);
         assert_eq!(parse_args(&args(&["streamdeck", "--dev-link", "relative/path"])), None);
         assert_eq!(parse_args(&args(&["streamdeck", "--hidden"])), None);

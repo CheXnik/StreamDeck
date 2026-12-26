@@ -23,6 +23,7 @@ import type { PluginInfo } from '../gen/PluginInfo';
 import type { PluginKeyState } from '../gen/PluginKeyState';
 import type { PluginLogLine } from '../gen/PluginLogLine';
 import type { PluginOption } from '../gen/PluginOption';
+import { holdMsOf } from '../lib/actions';
 import { DEMO_CONFIG } from './config';
 import { DEMO_DEV, DEMO_FILE, DEMO_MEETINGS, DEMO_PLUGINS, DEMO_RAYCAST, demoCatalog, demoFromCatalog } from './plugins';
 
@@ -219,7 +220,7 @@ export function installDemo(): void {
         push();
       }
       say(place + ': удержание');
-    }, config.device.holdMs);
+    }, holdMsOf(bnd, config.device.holdMs));
     run(bnd.press, place + ': нажатие');
   }
   function keyUp(k: number): void {

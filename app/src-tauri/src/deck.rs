@@ -142,10 +142,17 @@ impl Deck {
             if self.conn.is_none() && self.flashing.is_none() && Instant::now() >= self.next_try {
                 self.connect();
             }
-            match rx.recv_timeout(Duration::from_millis(100)) {
+            // удержание со своим временем кнопки начинается вовремя, а не на следующем круге
+            let wait = Duration::from_millis(100);
+            let wait = self.session.next_hold().map_or(wait, |t| t.saturating_duration_since(Instant::now()).min(wait));
+            match rx.recv_timeout(wait) {
                 Ok(m) => self.on_msg(m),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
+            }
+            if self.session.next_hold().is_some_and(|t| t <= Instant::now()) {
+                let outs = self.session.late_holds(Instant::now(), &self.hub.config());
+                self.apply(outs);
             }
             self.tick();
         }

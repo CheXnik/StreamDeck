@@ -35,7 +35,7 @@ export const ACT_GROUPS: [string, ActionType[]][] = [['Клавиатура', ['
 export const ACT_INFO: Record<string, [string, string, string]> = {
   hotkey: ['#9a9fa5', '#666b71', MAC ? '⌘C, ⌘V и любое другое' : 'Ctrl+C, Ctrl+V и любое другое'], text: ['#4c9dff', '#1566f2', 'Вписать готовую фразу'],
   media: ['#ff7a98', '#ee3868', 'Пауза, треки, громкость'], open: ['#3fb0ff', '#0a72ea', 'Сайт, файл, папку или программу'],
-  run: ['#6e737a', '#3f4349', 'Выполнить команду в фоне'], screenshot: ['#45d8c8', '#13a796', 'Снимок монитора в папку или буфер'],
+  run: ['#6e737a', '#3f4349', 'Выполнить команду в фоне'], screenshot: ['#45d8c8', '#13a796', 'Снимок монитора или области с пометками'],
   lang: ['#8592ff', '#515de9', 'Переключить раскладку'], claude: ['#ff9357', '#ee5d1c', 'Терминал с Claude в папке проекта'],
   raycast: ['#ff6b63', '#e0352b', 'Любая команда Raycast'], page: ['#cb85ff', '#9242ea', 'Перейти на другую страницу кнопок'],
   led: ['#ffc947', '#f59c0c', 'Зажечь или погасить индикатор'], ledsAuto: ['#9a9fa5', '#666b71', 'Вернуть ленте подсветку страницы'],
@@ -60,6 +60,17 @@ export function newAction(type: ActionType): Action {
 export const emptyBinding = (): Binding => ({ label: '', press: [], tap: [], hold: [], release: [] });
 
 export const TRIGS: [Trig, string][] = [['press', 'Нажатие'], ['tap', 'Короткое'], ['hold', 'Удержание'], ['release', 'Отпускание']];
+/** Через сколько мс нажатие этой кнопки становится удержанием: своё время не меньше общего - о нём сообщает плата */
+export const holdMsOf = (b: Binding, common: number): number => Math.max(b.holdMs ?? 0, common);
+/** Снимок монитора в «Нажатии», а в «Удержании» - область: перед удержанием выйдет лишний снимок со своим щелчком */
+export const doubleShot = (b: Binding): boolean => b.press.some(a => a.type === 'screenshot' && !a.area) && b.hold.some(a => a.type === 'screenshot' && !!a.area);
+/** Перенести его в «Короткое» - как программа при запуске (config.rs, split_shots) */
+export function splitShots(b: Binding, common: number): void {
+  const shots = b.press.filter(a => a.type === 'screenshot' && !a.area);
+  b.press = b.press.filter(a => !shots.includes(a));
+  if (!b.tap.some(a => a.type === 'screenshot' && !a.area)) b.tap.push(...shots);
+  if (!b.holdMs && common < 250) b.holdMs = 300;
+}
 export const trigName = (t: Trig): string => TRIGS.find(x => x[0] === t)![1];
 export const trigHint = (t: Trig, holdMs: number): string => ({
   press: 'Срабатывает сразу, как только кнопку нажали.',
@@ -124,7 +135,7 @@ export function describe(a: Action, ctx: DescribeCtx, mac = MAC): string {
     case 'ledsAuto': return 'лента снова как у страницы';
     case 'music': return { toggle: 'вкл/выкл', on: 'включить', off: 'выключить' }[a.mode || 'toggle'] + (a.mode === 'off' ? '' : ', ' + { spectrum: 'спектр', level: 'уровень', pulse: 'пульс' }[a.style]);
     case 'delay': return a.ms + ' мс';
-    case 'screenshot': return (a.monitor ? ctx.monLabel(a.monitor) : 'монитор под курсором') + { file: ', в папку', clipboard: ', в буфер', both: ', в папку и буфер' }[a.to || 'file'];
+    case 'screenshot': return (a.area ? 'область с пометками' : a.monitor ? ctx.monLabel(a.monitor) : 'монитор под курсором') + { file: ', в папку', clipboard: ', в буфер', both: ', в папку и буфер' }[a.to || 'file'];
     case 'claude': {
       const name = (a.folder || '').trim().replace(/[\\/]+$/, '').split(/[\\/]/).pop();
       return name ? 'папка ' + short(name, 18) : 'папка не задана';

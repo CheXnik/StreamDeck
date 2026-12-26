@@ -439,6 +439,14 @@ mod tests {
             std::os::unix::fs::symlink(d.join("other"), d.join("vault/out")).unwrap();
             assert_eq!(call("writeText", &d.join("vault/out/x"), "y").unwrap_err().code, "permission");
         }
+        // Windows: вместо ссылки - junction, его делает любой пользователь (mklink не понимает \\?\ в начале пути)
+        #[cfg(windows)]
+        {
+            let plain = |p: PathBuf| s(&p).trim_start_matches(r"\\?\").to_string();
+            let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).args([plain(d.join("vault").join("out")), plain(d.join("other"))]).output().unwrap();
+            assert!(made.status.success(), "{made:?}");
+            assert_eq!(call("writeText", &d.join("vault/out/x"), "y").unwrap_err().code, "permission");
+        }
         // нет файла - not-found, stat - null
         assert_eq!(call("readText", &d.join("vault/none.md"), "").unwrap_err().code, "not-found");
         assert!(matches!(call("stat", &d.join("vault/none.md"), ""), Ok(OpOut::Json(Value::Null))));

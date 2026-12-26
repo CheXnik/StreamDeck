@@ -1,6 +1,6 @@
 [package]
 name = "streamdeck"
-version = "0.19.3"
+version = "0.21.3"
 description = "Программа для StreamDeck на ESP32-C3: бинды кнопок по страницам, подсветка"
 edition = "2021"
 
@@ -32,7 +32,7 @@ getrandom = "0.3"                                     # OAuth PKCE, crypto.getRa
 jsonschema = { version = "0.66", default-features = false }   # тест: проверка манифеста в plugins.rs согласна с sdk/manifest.schema.json
 
 # Windows: снимок экрана (DXGI Desktop Duplication, COM), названия мониторов, стекло окна, порт платы; реестр -
-# есть ли программа плагина (схема ссылок). Крейт уже был в сборке через Tauri
+# есть ли программа плагина (схема ссылок); выделение области экрана (Direct2D, DirectWrite). Крейт уже был в сборке через Tauri
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
     "Foundation",
@@ -42,9 +42,11 @@ windows = { version = "0.62", features = [
     "UI_ViewManagement",
     "Win32_Devices_Communication",
     "Win32_Foundation",
+    "Win32_Graphics_Direct2D",
     "Win32_Graphics_Direct2D_Common",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_DirectWrite",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
@@ -54,13 +56,18 @@ windows = { version = "0.62", features = [
     "Win32_Security",
     "Win32_Security_Credentials",
     "Win32_Storage_FileSystem",
+    "Win32_System_Com",
     "Win32_System_IO",
+    "Win32_System_LibraryLoader",
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
+    "Win32_System_SystemServices",
     "Win32_System_Threading",
     "Win32_System_WinRT_Composition",
     "Win32_System_WinRT_Graphics_Direct2D",
     "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
 windows-core = "0.62"                                 # из семейства windows: макрос implement, списки и векторы WinRT
